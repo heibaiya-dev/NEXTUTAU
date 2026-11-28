@@ -1,53 +1,24 @@
-# OpenUtau Lunai
+# NEXTUTAU
 
-**OpenUtau Lunai** is a fork of [OpenUtau](https://github.com/openutau/OpenUtau) aimed at making DiffSinger easier and more enjoyable to use. Classic UTAU and all other voicebank types OpenUtau already supports still work as usual.
+NEXTUTAU 是基于 [OpenUtau-鹿乃](https://github.com/keirokeer/OpenUtau-lunai) 的歌声合成编辑器，使用原生 .NET / Avalonia 桌面界面。感谢 OpenUtau、OpenUtau-Lunai 及其贡献者提供的基础awa。
 
-[Release](https://github.com/keirokeer/OpenUtau-lunai/releases/latest) · [Download](https://lunaiproject.github.io/editor)
+## 当前功能
 
-![OpenUtau Lunai](Misc/openutau-lunai.jpg)
+ai自动扒谱
+Agents侧边栏
+各种杂七杂八的功能
 
-## Features
+## 构建
 
-Extras in this fork:
+需要 .NET 10 SDK：
 
-- **Refreshed UI**: redesigned welcome screen, piano roll, and dockable panels for convenient work
-- **Singer Hub**: browse and install DiffSinger voicebanks from the app
-- **DiffSinger quality presets**: quick HQ / MQ / LQ render profiles
-- **Key & scale**: project key with in-scale highlighting on the piano roll
-- **Harmony generation**: create harmony tracks from a part
-- **Pitch Follow**: the piano roll follows the notes while playing
-- **Live Pitch**: pitch updates as you edit notes and lyrics
-- **Synthesizer V (`.svp`) import**
-- Custom themes, track colors, and more
-
-
-
-## Download
-
-- [lunaiproject.github.io/editor](https://lunaiproject.github.io/editor)
-- [GitHub Releases](https://github.com/keirokeer/OpenUtau-lunai/releases/latest)
-
-Windows, macOS, and Linux. In-app updates when a new release is out.
-
-## Upstream
-
-Based on [openutau/OpenUtau](https://github.com/openutau/OpenUtau). Alongside Lunai-specific work, this fork also includes many features from upstream pull requests that are not yet released or merged into the original repository.
-
-Credit belongs to the original OpenUtau project and to everyone listed in **Help → About OpenUtau**. See also the [Getting Started wiki](https://github.com/stakira/OpenUtau/wiki/Getting-Started).
-
-## Support
-
-Join our [Discord](https://discord.gg/GKSxrSd7mB) and ask in **#help**, or open an issue here.
-
-## Building
-
-```sh
-dotnet build OpenUtau/OpenUtau.csproj
-dotnet test OpenUtau.Test/OpenUtau.Test.csproj
+```powershell
+dotnet restore OpenUtau/OpenUtau.csproj
+dotnet build OpenUtau/OpenUtau.csproj -c Debug
 ```
 
 
 
-## License
+## 许可与来源
 
-Same as upstream OpenUtau (`LICENSE.txt`).
+本项目沿用上游 [LICENSE.txt](LICENSE.txt) 许可。OpenUtau-Lunai 与 OpenUtau 的名称、著作权声明和第三方组件许可仍归其各自作者所有；本仓库并非其官方发行版>w<。

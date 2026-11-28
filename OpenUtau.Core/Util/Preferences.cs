@@ -172,7 +172,7 @@ namespace OpenUtau.Core.Util {
             }
         }
 
-        private static void Load() {
+        public static void Load() {
             try {
                 PathManager.Inst.TryMigratePortableFromTfmOutputFolders();
                 PathManager.Inst.TryMigrateFromLegacyOpenUtau();
@@ -339,6 +339,8 @@ namespace OpenUtau.Core.Util {
             public int AutosaveIntervalSec = 30;
             public bool DeleteAutoSaveOnClose = false;
             public string ThemeName = "Dark";
+            /// <summary>Follow the platform light/dark appearance; ThemeName remains the manual fallback.</summary>
+            public bool FollowSystemTheme = true;
             public string UiFontPath = string.Empty;
             public string UiFontFamily = string.Empty;
             public bool UseUiFontForNotes = false;
@@ -419,6 +421,11 @@ namespace OpenUtau.Core.Util {
             public string SkipUpdate = string.Empty;
             public string AdditionalSingerPath = string.Empty;
             public bool InstallToAdditionalSingersPath = true;
+            // NEXTUTAU Agents：可选的 OpenAI 兼容大模型。Key 仅存本机用户配置。
+            public bool AssistantUseLlm = false;
+            public string AssistantLlmEndpoint = string.Empty;
+            public string AssistantLlmModel = string.Empty;
+            public string AssistantLlmKey = string.Empty;
             public bool LoadDeepFolderSinger = true;
             public bool PreferCommaSeparator = false;
             public bool ResamplerLogging = false;

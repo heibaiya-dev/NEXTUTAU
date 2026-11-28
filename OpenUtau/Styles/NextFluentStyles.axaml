@@ -1,0 +1,122 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- NEXTUTAU 全局 WinUI 3 Fluent 皮肤。保留项目原有控件类名和音乐画布。 -->
+  <Style Selector="Window">
+    <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, sans-serif"/>
+    <Setter Property="Background" Value="{DynamicResource WorkspaceCanvasBrush}"/>
+  </Style>
+  <Style Selector="TextBlock">
+    <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, sans-serif"/>
+  </Style>
+
+  <!-- 标准 Fluent 按钮：4px 圆角、32px 高、明确按压/焦点反馈。 -->
+  <Style Selector="Button:not(.clear):not(.chip):not(.tool):not(.transportChip), RepeatButton, ToggleButton:not(.transportChip)">
+    <Setter Property="CornerRadius" Value="4"/>
+    <Setter Property="Padding" Value="12,5"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/>
+    <Setter Property="Background" Value="{DynamicResource FluentControlBrush}"/>
+    <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.12"/>
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.12"/>
+        <DoubleTransition Property="Opacity" Duration="0:0:0.09"/>
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Button:not(.clear):not(.chip):not(.tool):not(.transportChip):pointerover,
+                   RepeatButton:pointerover, ToggleButton:not(.transportChip):pointerover">
+    <Setter Property="Background" Value="{DynamicResource FluentControlHoverBrush}"/>
+  </Style>
+  <Style Selector="Button:not(.clear):not(.chip):not(.tool):not(.transportChip):pressed,
+                   RepeatButton:pressed, ToggleButton:not(.transportChip):pressed">
+    <Setter Property="Background" Value="{DynamicResource FluentControlPressedBrush}"/>
+    <Setter Property="Opacity" Value="0.78"/>
+  </Style>
+  <Style Selector="Button.accent">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentBrush}"/>
+    <Setter Property="Foreground" Value="#FFFFFF"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentAccentBrush}"/>
+  </Style>
+  <Style Selector="Button.accent:pointerover">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentHoverBrush}"/>
+  </Style>
+  <Style Selector="Button:focus-visible, ToggleButton:focus-visible, ComboBox:focus-visible,
+                   TextBox:focus-visible, ListBoxItem:focus-visible">
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentAccentBrush}"/>
+    <Setter Property="BorderThickness" Value="2"/>
+  </Style>
+
+  <!-- 输入控件：白底/深色控件底，2px accent 下缘焦点。 -->
+  <Style Selector="TextBox">
+    <Setter Property="CornerRadius" Value="4"/>
+    <Setter Property="MinHeight" Value="32"/>
+    <Setter Property="Padding" Value="10,5"/>
+    <Setter Property="Background" Value="{DynamicResource FluentControlBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="SelectionBrush" Value="{DynamicResource FluentAccentSoftBrush}"/>
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.12"/>
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.12"/>
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentAccentBrush}"/>
+    <Setter Property="BorderThickness" Value="0,0,0,2"/>
+  </Style>
+  <Style Selector="ComboBox">
+    <Setter Property="CornerRadius" Value="4"/>
+    <Setter Property="MinHeight" Value="32"/>
+    <Setter Property="Background" Value="{DynamicResource FluentControlBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/>
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.12"/>
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="ComboBox:pointerover">
+    <Setter Property="Background" Value="{DynamicResource FluentControlHoverBrush}"/>
+  </Style>
+
+  <!-- 列表、菜单、浮层统一 4/8px 圆角与低对比描边。 -->
+  <Style Selector="ListBoxItem, ComboBoxItem, MenuItem">
+    <Setter Property="CornerRadius" Value="4"/>
+    <Setter Property="MinHeight" Value="32"/>
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.12"/>
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="ListBoxItem:pointerover, ComboBoxItem:pointerover">
+    <Setter Property="Background" Value="{DynamicResource FluentControlHoverBrush}"/>
+  </Style>
+  <Style Selector="ListBoxItem:selected, ComboBoxItem:selected">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+  </Style>
+  <Style Selector="MenuFlyoutPresenter, FlyoutPresenter, ContextMenu, ToolTip">
+    <Setter Property="CornerRadius" Value="8"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Background" Value="{DynamicResource FluentFlyoutBrush}"/>
+  </Style>
+  <Style Selector="Border.workspaceCard, Border.workspaceDockTop, Border.workspaceDockTracks,
+                   Border.workspaceDockPianoHost">
+    <Setter Property="CornerRadius" Value="8"/>
+  </Style>
+  <Style Selector="Border.workspaceCard">
+    <Setter Property="Background" Value="{DynamicResource WorkspaceCardBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/>
+  </Style>
+  <Style Selector="ProgressBar">
+    <Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/>
+  </Style>
+  <Style Selector="ScrollBar">
+    <Setter Property="Background" Value="Transparent"/>
+  </Style>
+</Styles>

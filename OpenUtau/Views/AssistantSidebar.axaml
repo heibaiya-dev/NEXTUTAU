@@ -1,0 +1,588 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:avm="using:OpenUtau.App.ViewModels.Assistant"
+             mc:Ignorable="d" d:DesignWidth="360" d:DesignHeight="760"
+             x:Class="OpenUtau.App.Views.AssistantSidebar"
+             x:DataType="avm:AssistantSidebarViewModel">
+  <UserControl.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="/Styles/AgentResources.axaml"/>
+      </ResourceDictionary.MergedDictionaries>
+    </ResourceDictionary>
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <!-- Fluent 分段页签：36px 行高、4px 圆角、accent 底部指示器。 -->
+    <Style Selector="RadioButton.segment">
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Focusable" Value="True"/>
+      <Setter Property="Height" Value="40"/>
+      <Setter Property="Margin" Value="0"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+      <Setter Property="Transitions">
+        <Transitions>
+          <BrushTransition Property="Foreground" Duration="0:0:0.14"/>
+        </Transitions>
+      </Setter>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border Name="TabSurface" Background="Transparent" CornerRadius="4,4,0,0">
+              <StackPanel Background="Transparent">
+                <ContentPresenter Content="{TemplateBinding Content}"
+                                  Foreground="{TemplateBinding Foreground}"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center"
+                                  Margin="10,8"/>
+                <Border Name="Indicator" Height="2" Width="28" CornerRadius="1"
+                        HorizontalAlignment="Center" Background="Transparent">
+                  <Border.Transitions>
+                    <Transitions>
+                      <DoubleTransition Property="Opacity" Duration="0:0:0.16"/>
+                    </Transitions>
+                  </Border.Transitions>
+                </Border>
+              </StackPanel>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style Selector="RadioButton.segment:pointerover /template/ Border#TabSurface">
+      <Setter Property="Background" Value="{DynamicResource AgentSubtleBrush}"/>
+    </Style>
+    <Style Selector="RadioButton.segment:checked">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{DynamicResource AgentAccentBrush}"/>
+    </Style>
+    <Style Selector="RadioButton.segment:checked /template/ Border#Indicator">
+      <Setter Property="Background" Value="{DynamicResource AgentAccentBrush}"/>
+    </Style>
+
+    <!-- 侧栏操作按实际热区保持可聚焦，避免主窗口的紧凑工具栏样式吞掉键盘焦点。 -->
+    <Style Selector="Button.agentGhost, ToggleButton.agentGhost">
+      <Setter Property="Focusable" Value="True"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="MinWidth" Value="0"/>
+      <Setter Property="Margin" Value="0"/>
+      <Setter Property="Padding" Value="10,0"/>
+      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+    <Style Selector="Button.agentGhost:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     ToggleButton.agentGhost:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AgentHoverBrush}"/>
+      <Setter Property="CornerRadius" Value="6"/>
+    </Style>
+    <Style Selector="Button.agentGhost:focus-visible, ToggleButton.agentGhost:focus-visible, RadioButton.segment:focus-visible">
+      <Setter Property="BorderBrush" Value="{DynamicResource AgentAccentBrush}"/>
+      <Setter Property="BorderThickness" Value="2"/>
+    </Style>
+    <Style Selector="Button.agentIcon">
+      <Setter Property="Width" Value="36"/>
+      <Setter Property="Height" Value="36"/>
+      <Setter Property="MinHeight" Value="36"/>
+      <Setter Property="Padding" Value="0"/>
+    </Style>
+
+    <!-- 快捷指令：标准 Fluent 32px 次按钮。 -->
+    <Style Selector="Button.chip">
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="Focusable" Value="True"/>
+      <Setter Property="MinWidth" Value="0"/>
+      <Setter Property="Padding" Value="10,0"/>
+      <Setter Property="Margin" Value="0"/>
+      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Background" Value="{DynamicResource AgentSubtleBrush}"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
+      <Setter Property="Transitions">
+        <Transitions>
+          <BrushTransition Property="Background" Duration="0:0:0.12"/>
+          <BrushTransition Property="BorderBrush" Duration="0:0:0.12"/>
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Button.chip:pointerover">
+      <Setter Property="Background" Value="{DynamicResource AgentHoverBrush}"/>
+    </Style>
+    <Style Selector="Button.chip:pressed">
+      <Setter Property="Opacity" Value="0.72"/>
+    </Style>
+
+    <!-- 保持输入文字区与外层输入卡同色；焦点时保留 Fluent 强调色下划线。 -->
+    <Style Selector="TextBox.agentComposerInput /template/ Border#PART_BorderElement,
+                     TextBox.agentComposerInput:pointerover /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="CornerRadius" Value="6"/>
+    </Style>
+    <Style Selector="TextBox.agentComposerInput:focus /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource AgentAccentBrush}"/>
+      <Setter Property="BorderThickness" Value="0,0,0,2"/>
+    </Style>
+
+    <Style Selector="Border.agentCard">
+      <Setter Property="Background" Value="{DynamicResource AgentSubtleBrush}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Padding" Value="12"/>
+    </Style>
+    <Style Selector="TextBlock.agentCaption">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+    </Style>
+
+    <!-- 操作清单的一行：两行文字，高度自适应。 -->
+    <Style Selector="Button.tool">
+      <Setter Property="Height" Value="NaN"/>
+      <Setter Property="MinWidth" Value="0"/>
+      <Setter Property="Margin" Value="0,1"/>
+      <Setter Property="Padding" Value="8,5"/>
+      <Setter Property="CornerRadius" Value="4"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
+    </Style>
+
+    <!-- 状态色块（子代理卡片左侧的圆点）。 -->
+    <Style Selector="Border.dot">
+      <Setter Property="Width" Value="9"/>
+      <Setter Property="Height" Value="9"/>
+      <Setter Property="CornerRadius" Value="5"/>
+      <Setter Property="HorizontalAlignment" Value="Center"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+  </UserControl.Styles>
+
+  <Border Name="AgentSurface" Width="360" Padding="0" CornerRadius="8"
+          Background="{DynamicResource AgentSurfaceBrush}"
+          BorderBrush="{DynamicResource AgentStrokeBrush}"
+          BorderThickness="1" ClipToBounds="True">
+    <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="0">
+
+      <!-- Fluent 面板标题 -->
+      <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" Margin="16,14,12,8" ColumnSpacing="4">
+        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+          <TextBlock Text="Agents" FontSize="17" FontWeight="SemiBold"/>
+          <TextBlock Text="工程助手" Classes="agentCaption"/>
+        </StackPanel>
+        <Button Grid.Column="1" Name="AgentModelButton" Classes="agentGhost" Content="模型"
+                Click="OnModelSettingsClick" ToolTip.Tip="配置并测试模型"/>
+        <Button Grid.Column="2" Name="AgentCloseButton" Classes="agentGhost agentIcon"
+                Click="OnCloseClick" ToolTip.Tip="收起 Agents"
+                AutomationProperties.Name="收起 Agents">
+          <Path Width="14" Height="14" Stretch="Uniform"
+                Fill="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                Data="M18.3 5.71 16.89 4.3 12 9.17 7.11 4.3 5.7 5.71 10.59 10.59 5.7 15.47 7.11 16.89 12 12 16.89 16.89 18.3 15.47 13.41 10.59Z"/>
+        </Button>
+      </Grid>
+
+      <!-- 三页切换 -->
+      <Border Grid.Row="1" Padding="12,0,12,0"
+              BorderBrush="{DynamicResource AgentStrokeBrush}" BorderThickness="0,0,0,1">
+        <Grid ColumnDefinitions="*,*,*">
+          <RadioButton Grid.Column="0" Name="AgentOperateTab" Classes="segment" GroupName="AssistantTabs" Content="操作"
+                       IsChecked="{Binding IsOperateTab, Mode=TwoWay}"/>
+          <RadioButton Grid.Column="1" Name="AgentSubagentsTab" Classes="segment" GroupName="AssistantTabs" Content="子代理"
+                       IsChecked="{Binding IsAgentsTab, Mode=TwoWay}"/>
+          <RadioButton Grid.Column="2" Name="AgentTranscribeTab" Classes="segment" GroupName="AssistantTabs" Content="扒谱"
+                       IsChecked="{Binding IsTranscribeTab, Mode=TwoWay}"/>
+        </Grid>
+      </Border>
+
+      <!-- 工程上下文只描述当前选择，不虚报模型或引擎的连接状态。 -->
+      <Border Grid.Row="2" Margin="16,10,16,0" Padding="0,2">
+        <TextBlock Text="{Binding Chat.ContextLine}" FontSize="12" TextTrimming="CharacterEllipsis"
+                   Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                   ToolTip.Tip="{Binding Chat.ContextLine}"/>
+      </Border>
+
+      <Grid Grid.Row="3" Margin="16,10,16,14">
+        <Grid Name="OperatePage" IsVisible="{Binding IsOperateTab}" RowDefinitions="*,Auto,Auto,Auto" RowSpacing="8">
+          <ScrollViewer Grid.Row="0" Name="ChatScroller" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="12" Margin="0,6,0,12">
+              <!-- DSH 风格：空会话给出可点的建议，发送后让位于真实消息。 -->
+              <StackPanel IsVisible="{Binding Chat.IsEmpty}" Spacing="12" Margin="0,12,0,4">
+                <TextBlock Text="从这里开始" FontSize="20" FontWeight="SemiBold"/>
+                <TextBlock Text="描述你想对工程做的操作。执行步骤和结果会显示在这里。"
+                           FontSize="13" TextWrapping="Wrap"
+                           Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                <TextBlock Text="试试这些指令" Classes="agentCaption" Margin="0,4,0,0"/>
+                <WrapPanel ItemSpacing="6" LineSpacing="6">
+                  <Button Classes="chip" Content="工程概况" Click="OnQuickPromptClick"/>
+                  <Button Classes="chip" Content="给选中的音加颤音" Click="OnQuickPromptClick"/>
+                  <Button Classes="chip" Content="这条轨开 EQ，高频 +4" Click="OnQuickPromptClick"/>
+                  <Button Classes="chip" Content="用 RMVPE 扒谱" Tag="transcribe" Click="OnQuickPromptClick"/>
+                </WrapPanel>
+              </StackPanel>
+              <ItemsControl ItemsSource="{Binding Chat.Messages}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="avm:AssistantMessageViewModel">
+                  <Grid Margin="0,0,0,8">
+                    <!-- 用户：右侧胶囊 -->
+                    <Border IsVisible="{Binding IsUser}" HorizontalAlignment="Right" MaxWidth="290"
+                            CornerRadius="8,8,4,8" Padding="12,8"
+                            Background="{DynamicResource AgentAccentSoftBrush}">
+                      <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="13"
+                                 Foreground="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
+                    </Border>
+                    <!-- 助手：左侧卡片 -->
+                    <Border IsVisible="{Binding IsAssistant}" HorizontalAlignment="Left"
+                            MaxWidth="320" Classes="agentCard">
+                      <StackPanel Spacing="6">
+                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="13"/>
+                        <ProgressBar IsVisible="{Binding IsPending}" IsIndeterminate="True" Height="2"/>
+                        <TextBlock Text="{Binding PlanText}" IsVisible="{Binding HasPlan}"
+                                   TextWrapping="Wrap" FontSize="11"
+                                   Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                        <StackPanel Spacing="4" IsVisible="{Binding HasSteps}">
+                          <ToggleButton IsChecked="{Binding IsExpanded, Mode=TwoWay}"
+                                        HorizontalAlignment="Left" Height="26" MinWidth="0"
+                                        Padding="10,0" CornerRadius="8" FontSize="11"
+                                        Background="{DynamicResource WorkspaceCardBrush}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                              <TextBlock Text="明细" FontSize="11"/>
+                              <TextBlock Text="{Binding StepCountText}" FontSize="11"
+                                         Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                            </StackPanel>
+                          </ToggleButton>
+                          <ItemsControl ItemsSource="{Binding Steps}" IsVisible="{Binding IsExpanded}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="avm:AssistantStepViewModel">
+                                <Grid ColumnDefinitions="14,*" Margin="0,2" ToolTip.Tip="{Binding ToolTipText}">
+                                  <TextBlock Text="{Binding Glyph}" IsVisible="{Binding Ok}"
+                                             FontSize="11" FontWeight="Bold" Foreground="#2E9E5B"/>
+                                  <TextBlock Text="{Binding Glyph}" IsVisible="{Binding !Ok}"
+                                             FontSize="11" FontWeight="Bold" Foreground="#E5484D"/>
+                                  <TextBlock Grid.Column="1" Text="{Binding Summary}" FontSize="11"
+                                             TextWrapping="Wrap"/>
+                                </Grid>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </StackPanel>
+                        <TextBlock Text="执行未完成" IsVisible="{Binding IsError}" FontSize="10"
+                                   Foreground="#E5484D"/>
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- 操作清单是按需展开的工具抽屉，不占据主要对话空间。 -->
+          <StackPanel Grid.Row="1" Spacing="6">
+            <ToggleButton Name="AgentToolDrawerToggle" Classes="agentGhost"
+                          IsChecked="{Binding Chat.ShowTools, Mode=TwoWay}" HorizontalAlignment="Left"
+                          ToolTip.Tip="展开或收起可用操作">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="操作清单" FontSize="12"/>
+                <TextBlock Text="{Binding Chat.ToolCountText}" FontSize="12"
+                           Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+              </StackPanel>
+            </ToggleButton>
+            <Border IsVisible="{Binding Chat.ShowTools}" CornerRadius="6" Padding="8"
+                    Background="{DynamicResource SystemControlBackgroundAltHighBrush}">
+              <Grid RowDefinitions="Auto,Auto" RowSpacing="6">
+                <TextBox Text="{Binding Chat.ToolSearch, Mode=TwoWay}"
+                         PlaceholderText="搜索操作，例如「音量」「颤音」"
+                         Height="28" MinHeight="28" FontSize="11"/>
+                <ScrollViewer Grid.Row="1" MaxHeight="200" VerticalScrollBarVisibility="Auto">
+                  <ItemsControl ItemsSource="{Binding Chat.ToolGroups}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="avm:AssistantToolGroupViewModel">
+                        <StackPanel Spacing="2" Margin="0,0,0,6">
+                          <TextBlock Text="{Binding Title}" FontSize="10" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                          <ItemsControl ItemsSource="{Binding Items}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="avm:AssistantToolItemViewModel">
+                                <Button Classes="tool" Command="{Binding RunCommand}"
+                                        ToolTip.Tip="{Binding ToolTipText}">
+                                  <StackPanel Spacing="1">
+                                    <TextBlock Text="{Binding Title}" FontSize="12"/>
+                                    <TextBlock Text="{Binding Name}" FontSize="9" FontFamily="monospace"
+                                               Opacity="0.7"/>
+                                    <TextBlock Text="{Binding Description}" FontSize="10"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                                  </StackPanel>
+                                </Button>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Grid>
+            </Border>
+          </StackPanel>
+
+          <!-- 执行状态 -->
+          <Grid Grid.Row="2" ColumnDefinitions="Auto,*" ColumnSpacing="8"
+                IsVisible="{Binding Chat.IsRunning}" Margin="2,0">
+            <ProgressBar Width="16" Height="3" IsIndeterminate="True" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="1" Text="{Binding Chat.StatusText}" FontSize="12"
+                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+          </Grid>
+
+          <!-- 始终停靠底部的 DSH 式输入卡：输入区与模型/发送状态各占一行。 -->
+          <Border Grid.Row="3" Name="AgentComposer" Padding="10,8" CornerRadius="12"
+                  Background="{DynamicResource AgentSubtleBrush}"
+                  BorderBrush="{DynamicResource AgentStrokeBrush}" BorderThickness="1">
+            <Grid RowDefinitions="Auto,Auto" RowSpacing="6">
+              <TextBox Name="ChatInputBox" Classes="agentComposerInput" Text="{Binding Chat.Input, Mode=TwoWay}"
+                       PlaceholderText="向 Agents 描述你的任务…"
+                       AcceptsReturn="True" TextWrapping="Wrap" Height="NaN"
+                       MinHeight="54" MaxHeight="150" MaxLength="2000" FontSize="13"
+                       Background="Transparent" BorderThickness="0" Padding="2"
+                       VerticalContentAlignment="Top" KeyDown="OnChatInputKeyDown"
+                       AutomationProperties.Name="Agents 任务输入"/>
+              <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <Button Name="AgentComposerModelButton" Classes="agentGhost" HorizontalAlignment="Left"
+                        MaxWidth="225" Padding="2,0,8,0" Content="{Binding Chat.ModelShortStatus}"
+                        Click="OnModelSettingsClick" ToolTip.Tip="{Binding Chat.ModelStatus}"/>
+                <Button Grid.Column="1" Name="AgentSendButton" Classes="accent" Content="发送"
+                        Focusable="True" Height="36" MinWidth="56" Padding="14,0"
+                        Command="{Binding Chat.SendCommand}" IsVisible="{Binding Chat.IsIdle}"/>
+                <Button Grid.Column="1" Name="AgentCancelButton" Content="停止"
+                        Focusable="True" Height="36" MinWidth="56" Padding="14,0"
+                        Command="{Binding Chat.CancelCommand}" IsVisible="{Binding Chat.IsRunning}"/>
+              </Grid>
+            </Grid>
+          </Border>
+        </Grid>
+
+        <!-- ===================== 子代理 ===================== -->
+        <Grid Name="AgentsPage" IsVisible="{Binding IsAgentsTab}" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12">
+
+          <StackPanel Grid.Row="0" Spacing="8">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <StackPanel Spacing="2">
+                <TextBlock Text="子代理" FontSize="15" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding Agents.AgentsCountText}" Classes="agentCaption"/>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <TextBlock Text="并发" Classes="agentCaption" VerticalAlignment="Center"/>
+                <ComboBox ItemsSource="{Binding Agents.ConcurrencyOptions}"
+                          SelectedIndex="{Binding Agents.ConcurrencyIndex, Mode=TwoWay}"
+                          MinWidth="56" Height="32" VerticalAlignment="Center"
+                          AutomationProperties.Name="子代理并发数"/>
+              </StackPanel>
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <Button Classes="agentGhost" Content="全部取消" Command="{Binding Agents.CancelAllCommand}"/>
+              <Button Classes="agentGhost" Content="清除已完成" Command="{Binding Agents.ClearFinishedCommand}"/>
+            </StackPanel>
+          </StackPanel>
+
+          <Border Grid.Row="1" Classes="agentCard">
+            <StackPanel Spacing="8">
+              <TextBlock Text="创建任务" FontSize="13" FontWeight="SemiBold"/>
+              <TextBox Text="{Binding Agents.NewTitle, Mode=TwoWay}"
+                       PlaceholderText="名称（可选）" Height="32" MinHeight="32" FontSize="12"
+                       AutomationProperties.Name="子代理名称"/>
+              <TextBox Text="{Binding Agents.NewInstruction, Mode=TwoWay}"
+                       PlaceholderText="描述需要委派的任务…"
+                       AcceptsReturn="True" TextWrapping="Wrap" Height="NaN"
+                       MinHeight="56" MaxHeight="100" FontSize="13"
+                       AutomationProperties.Name="子代理任务"/>
+              <Button Classes="accent" Content="创建子代理" Focusable="True"
+                      Command="{Binding Agents.CreateCommand}"
+                      HorizontalAlignment="Right" Height="36" Padding="14,0" FontSize="12"/>
+            </StackPanel>
+          </Border>
+
+          <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding Agents.Agents}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="avm:AssistantAgentViewModel">
+                  <Border Classes="agentCard" Margin="0,0,0,8">
+                    <StackPanel Spacing="6">
+                      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                        <Grid Grid.Column="0" Width="10" Height="12">
+                          <Border Classes="dot" Background="#9AA0A6" IsVisible="{Binding IsQueued}"/>
+                          <Border Classes="dot" Background="{DynamicResource AccentBrush1}"
+                                  IsVisible="{Binding IsRunning}"/>
+                          <Border Classes="dot" Background="#C08A2E" IsVisible="{Binding IsWaiting}"/>
+                          <Border Classes="dot" Background="#2E9E5B" IsVisible="{Binding IsSucceeded}"/>
+                          <Border Classes="dot" Background="#E5484D" IsVisible="{Binding IsFailed}"/>
+                          <Border Classes="dot" Background="#7F8489" IsVisible="{Binding IsCancelled}"/>
+                        </Grid>
+                        <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="12"
+                                   FontWeight="SemiBold" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Grid.Column="2" Text="{Binding StatusText}" FontSize="12"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                      </Grid>
+
+                      <TextBlock Text="{Binding StatusLine}" FontSize="12" TextWrapping="Wrap"
+                                 Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <ProgressBar Value="{Binding Progress}" Minimum="0" Maximum="100"
+                                     Height="4" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="{Binding ProgressText}" FontSize="10"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                      </Grid>
+
+                      <TextBlock Text="{Binding LogTail}" IsVisible="{Binding HasLogTail}"
+                                 FontSize="10" FontFamily="monospace" TextWrapping="NoWrap"
+                                 TextTrimming="CharacterEllipsis"
+                                 Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+
+                      <TextBlock Text="{Binding ResultText}" IsVisible="{Binding HasResult}"
+                                 FontSize="10" TextWrapping="Wrap"/>
+
+                      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                        <ToggleButton IsChecked="{Binding IsLogExpanded, Mode=TwoWay}"
+                                      Height="24" MinWidth="0" Padding="10,0" CornerRadius="6"
+                                      FontSize="10" Content="日志"
+                                      Background="{DynamicResource WorkspaceCardBrush}"/>
+                        <Button Grid.Column="2" Classes="clear" Content="取消"
+                                Command="{Binding CancelCommand}" IsEnabled="{Binding CanCancel}"
+                                Height="24" MinWidth="0" Padding="10,0" FontSize="10"/>
+                      </Grid>
+
+                      <Border IsVisible="{Binding IsLogExpanded}" CornerRadius="4" Padding="6"
+                              Background="{DynamicResource WorkspaceCardBrush}">
+                        <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto">
+                          <TextBlock Text="{Binding LogText}" IsVisible="{Binding HasLog}"
+                                     FontSize="10" TextWrapping="Wrap"
+                                     FontFamily="Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace"/>
+                        </ScrollViewer>
+                      </Border>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+
+          <Panel Grid.Row="2" IsVisible="{Binding Agents.IsEmpty}" IsHitTestVisible="False"
+                 VerticalAlignment="Top" Margin="0,16,0,0">
+            <TextBlock Text="还没有子代理任务。创建后可在这里查看状态和日志。"
+                       FontSize="12" TextWrapping="Wrap" TextAlignment="Center"
+                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+          </Panel>
+
+          <StackPanel Grid.Row="3" Spacing="3">
+            <TextBlock Text="{Binding Agents.AgentsCountText}" FontSize="10"
+                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+            <TextBlock Text="{Binding Agents.StatusHint}" FontSize="10" TextWrapping="Wrap"
+                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+          </StackPanel>
+        </Grid>
+
+        <!-- ===================== 扒谱 ===================== -->
+        <ScrollViewer Name="TranscribePage" IsVisible="{Binding IsTranscribeTab}" VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="8">
+
+            <Border CornerRadius="6" Padding="10"
+                    Background="{DynamicResource SystemControlBackgroundAltHighBrush}">
+              <StackPanel Spacing="6">
+                <Button  Content="选择音频…" Click="OnPickAudioClick"
+                        HorizontalAlignment="Left" Height="30" MinWidth="0" Padding="12,0" FontSize="11"/>
+                <TextBlock Text="{Binding Transcribe.AudioDisplay}" FontSize="10" TextWrapping="Wrap"
+                           Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                <TextBlock Text="{Binding Transcribe.EngineText}" FontSize="10"
+                           IsVisible="{Binding Transcribe.IsEngineReady}" Foreground="#2E9E5B"/>
+                <TextBlock Text="{Binding Transcribe.EngineText}" FontSize="10"
+                           IsVisible="{Binding Transcribe.IsEngineMissing}" Foreground="#E5484D"/>
+              </StackPanel>
+            </Border>
+
+            <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto"
+                  ColumnSpacing="8" RowSpacing="6">
+              <TextBlock Text="最小时值 (ms)" FontSize="11" VerticalAlignment="Center"/>
+              <TextBox Grid.Column="1" Text="{Binding Transcribe.MinNoteMs, Mode=TwoWay}"
+                       Height="28" MinHeight="28" FontSize="11" TextAlignment="Right"/>
+
+              <TextBlock Grid.Row="1" Text="分离半音" FontSize="11" VerticalAlignment="Center"/>
+              <TextBox Grid.Row="1" Grid.Column="1"
+                       Text="{Binding Transcribe.SplitSemitones, Mode=TwoWay}"
+                       Height="28" MinHeight="28" FontSize="11" TextAlignment="Right"/>
+
+              <TextBlock Grid.Row="2" Text="时间偏移 (s)" FontSize="11" VerticalAlignment="Center"/>
+              <TextBox Grid.Row="2" Grid.Column="1"
+                       Text="{Binding Transcribe.OffsetSeconds, Mode=TwoWay}"
+                       Height="28" MinHeight="28" FontSize="11" TextAlignment="Right"/>
+
+              <TextBlock Grid.Row="3" Text="默认歌词" FontSize="11" VerticalAlignment="Center"/>
+              <TextBox Grid.Row="3" Grid.Column="1"
+                       Text="{Binding Transcribe.DefaultLyric, Mode=TwoWay}"
+                       Height="28" MinHeight="28" FontSize="11"/>
+
+              <TextBlock Grid.Row="4" Text="量化 / 网格" FontSize="11" VerticalAlignment="Center"/>
+              <Grid Grid.Row="4" Grid.Column="1" ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                <CheckBox Content="量化" FontSize="11" VerticalAlignment="Center"
+                          IsChecked="{Binding Transcribe.Quantize, Mode=TwoWay}"/>
+                <ComboBox Grid.Column="1" ItemsSource="{Binding Transcribe.QuantizeDivisors}"
+                          SelectedIndex="{Binding Transcribe.QuantizeDivisorIndex, Mode=TwoWay}"
+                          Height="28" HorizontalAlignment="Stretch"/>
+              </Grid>
+
+              <TextBlock Grid.Row="5" Text="写入目标" FontSize="11" VerticalAlignment="Center"/>
+              <ComboBox Grid.Row="5" Grid.Column="1" ItemsSource="{Binding Transcribe.TargetOptions}"
+                        SelectedIndex="{Binding Transcribe.SelectedTargetIndex, Mode=TwoWay}"
+                        Height="28" HorizontalAlignment="Stretch"/>
+            </Grid>
+
+            <Grid ColumnDefinitions="*,8,*">
+              <Button Classes="accent" Content="开始扒谱"
+                      Command="{Binding Transcribe.StartCommand}"
+                      IsEnabled="{Binding Transcribe.CanRun}"
+                      HorizontalAlignment="Stretch" Height="34" FontSize="12"/>
+              <Button Grid.Column="2"  Content="取消"
+                      Command="{Binding Transcribe.CancelCommand}"
+                      IsEnabled="{Binding Transcribe.IsRunning}"
+                      HorizontalAlignment="Stretch" Height="34" FontSize="12"/>
+            </Grid>
+
+            <ProgressBar Value="{Binding Transcribe.Progress}" Minimum="0" Maximum="100"
+                         Height="4" IsVisible="{Binding Transcribe.IsRunning}"/>
+
+            <TextBlock Text="{Binding Transcribe.ContextHint}" IsVisible="{Binding Transcribe.IsHintVisible}"
+                       FontSize="10" TextWrapping="Wrap"
+                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+
+            <TextBlock Text="{Binding Transcribe.StatusText}" FontSize="11" TextWrapping="Wrap"
+                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+
+            <Border IsVisible="{Binding Transcribe.HasResult}" CornerRadius="6" Padding="10"
+                    Background="{DynamicResource SystemControlBackgroundAltHighBrush}">
+              <StackPanel Spacing="6">
+                <TextBlock Text="扒谱结果" FontSize="11" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding Transcribe.SummaryText}" FontSize="11" TextWrapping="Wrap"/>
+                <Button Classes="accent" Content="写入工程"
+                        Command="{Binding Transcribe.WriteCommand}"
+                        IsEnabled="{Binding Transcribe.CanWrite}"
+                        HorizontalAlignment="Stretch" Height="32" FontSize="12"/>
+              </StackPanel>
+            </Border>
+
+          </StackPanel>
+        </ScrollViewer>
+
+      </Grid>
+    </Grid>
+  </Border>
+</UserControl>

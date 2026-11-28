@@ -7,12 +7,16 @@
   </PropertyGroup>
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <Product>NEXTUTAU</Product>
+    <Title>NEXTUTAU</Title>
+    <AssemblyTitle>NEXTUTAU</AssemblyTitle>
     <SatelliteResourceLanguages>none</SatelliteResourceLanguages>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
-    <Version>0.0.0</Version>
-    <AssemblyName>OpenUtau-Lunai</AssemblyName>
+    <Version>0.2.0</Version>
+    <AssemblyName>NEXTUTAU</AssemblyName>
+    <RootNamespace>OpenUtau.App</RootNamespace>
     <ApplicationIcon>Assets\open-utau.ico</ApplicationIcon>
     <PublishReadyToRun>true</PublishReadyToRun>
     <DebugType>embedded</DebugType>

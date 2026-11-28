@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -11,6 +11,7 @@ using Avalonia.Styling;
 using OpenUtau.App.Controls;
 using OpenUtau.App.Views;
 using OpenUtau.Colors;
+using OpenUtau.App.Theme;
 using Serilog;
 
 namespace OpenUtau.App {
@@ -148,9 +149,28 @@ namespace OpenUtau.App {
             if (Current == null) {
                 return;
             }
+            if (Core.Util.Preferences.Default.FollowSystemTheme) {
+                SystemThemeController.SetTheme(Current, ApplySystemTheme);
+                return;
+            }
+            ApplyTheme(Core.Util.Preferences.Default.ThemeName);
+        }
+
+        static void ApplySystemTheme(ThemeVariant platform) {
+            string themeName = SystemThemeController.ResolveThemeName(
+                followSystem: true,
+                Core.Util.Preferences.Default.ThemeName,
+                platform);
+            ApplyTheme(themeName);
+        }
+
+        static void ApplyTheme(string themeName) {
+            if (Current == null) {
+                return;
+            }
             var light = (IResourceDictionary) Current.Resources["themes-light"]!;
             var dark = (IResourceDictionary) Current.Resources["themes-dark"]!;
-            switch (Core.Util.Preferences.Default.ThemeName) {
+            switch (themeName) {
                 case BuiltInThemeLoader.LightThemeName:
                     ApplyTheme(light);
                     Current.RequestedThemeVariant = ThemeVariant.Light;
@@ -170,11 +190,11 @@ namespace OpenUtau.App {
                         Core.Util.Preferences.Default.ThemeTintColor);
                     break;
                 default:
-                    if (BuiltInThemeLoader.TryCreateThemeByName(Core.Util.Preferences.Default.ThemeName, out var builtInTheme)) {
+                    if (BuiltInThemeLoader.TryCreateThemeByName(themeName, out var builtInTheme)) {
                         ThemeApplicator.Apply(builtInTheme);
                         Current.RequestedThemeVariant = builtInTheme.IsDarkMode ? ThemeVariant.Dark : ThemeVariant.Light;
                     } else {
-                        CustomTheme.ApplyTheme(Core.Util.Preferences.Default.ThemeName);
+                        CustomTheme.ApplyTheme(themeName);
                     }
                     break;
             }

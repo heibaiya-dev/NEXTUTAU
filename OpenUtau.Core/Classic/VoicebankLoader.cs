@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -40,6 +40,8 @@ namespace OpenUtau.Classic {
 
         public VoicebankLoader(string basePath) {
             this.basePath = basePath;
+            // .NET 默认不带 Shift-JIS/GBK 等代码页；UTAU 声库大量依赖它们。
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         }
 
         public IEnumerable<Voicebank> SearchAll() {

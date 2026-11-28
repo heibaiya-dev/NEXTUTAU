@@ -1,5 +1,14 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- NEXTUTAU / WinUI 3 Fluent 语义控件色。 -->
+  <SolidColorBrush x:Key="FluentControlBrush" Color="{DynamicResource WorkspaceCardColor}"/>
+  <SolidColorBrush x:Key="FluentControlHoverBrush" Color="{DynamicResource BackgroundColorPointerOver}"/>
+  <SolidColorBrush x:Key="FluentControlPressedBrush" Color="{DynamicResource BackgroundColorPressed}"/>
+  <SolidColorBrush x:Key="FluentControlStrokeBrush" Color="{DynamicResource ForegroundColor}" Opacity="0.12"/>
+  <SolidColorBrush x:Key="FluentAccentBrush" Color="{DynamicResource SystemAccentColor}"/>
+  <SolidColorBrush x:Key="FluentAccentHoverBrush" Color="{DynamicResource SystemAccentColorLight1}"/>
+  <SolidColorBrush x:Key="FluentAccentSoftBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.12"/>
+  <SolidColorBrush x:Key="FluentFlyoutBrush" Color="{DynamicResource WorkspaceCardColor}"/>
   <SolidColorBrush x:Key="SystemRegionBrush"
                    Color="{DynamicResource BackgroundColor}"/>
   <!-- Transport / piano-roll toolbar: unified hover (off), slightly lighter than panel pointer-over. -->

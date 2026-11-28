@@ -69,6 +69,7 @@
     <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
     <StyleInclude Source="/Styles/Styles.axaml"/>
     <StyleInclude Source="/Styles/WorkspaceSectionExpanderStyles.axaml"/>
+    <StyleInclude Source="/Styles/NextFluentStyles.axaml"/>
   </Application.Styles>
   <NativeMenu.Menu>
     <NativeMenu/>

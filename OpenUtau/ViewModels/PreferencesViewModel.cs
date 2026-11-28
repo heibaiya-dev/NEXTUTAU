@@ -161,7 +161,8 @@ namespace OpenUtau.App.ViewModels {
 
         // Appearance
         [Reactive] public partial string ThemeName { get; set; }
-        [Reactive] public partial double UiScale { get; set; }
+        [Reactive] public partial bool FollowSystemTheme { get; set; }
+        public bool CanChooseTheme => !FollowSystemTheme && !IsThemeEditorOpen;        [Reactive] public partial double UiScale { get; set; }
         [Reactive] public partial string UiFontPath { get; set; }
         [Reactive] public partial string UiFontFamily { get; set; }
         [Reactive] public partial bool UseUiFontForNotes { get; set; }
@@ -645,6 +646,8 @@ namespace OpenUtau.App.ViewModels {
             RefreshDiffSingerPitchSourceOptions();
             SkipRenderingMutedTracks = Preferences.Default.SkipRenderingMutedTracks;
             ThemeName = Preferences.Default.ThemeName;
+            FollowSystemTheme = Preferences.Default.FollowSystemTheme;
+            this.RaisePropertyChanged(nameof(CanChooseTheme));
             UiScale = SnapUiScale(Preferences.Default.UiScale);
             UiFontPath = Preferences.Default.UiFontPath;
             UiFontFamily = Preferences.Default.UiFontFamily;
@@ -859,6 +862,15 @@ namespace OpenUtau.App.ViewModels {
                 .Subscribe(so => {
                     Preferences.Default.SortingOrder = so?.Name ?? null;
                     Preferences.Save();
+                });
+            this.WhenAnyValue(vm => vm.FollowSystemTheme)
+                .Skip(1)
+                .ObserveOn(AvaloniaUiScheduler.Instance)
+                .Subscribe(follow => {
+                    Preferences.Default.FollowSystemTheme = follow;
+                    Preferences.Save();
+                    this.RaisePropertyChanged(nameof(CanChooseTheme));
+                    App.SetTheme();
                 });
             this.WhenAnyValue(vm => vm.ThemeName)
                 .Subscribe(_ => SyncThemePickerSelection());

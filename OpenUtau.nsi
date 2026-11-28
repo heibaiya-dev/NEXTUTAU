@@ -3,10 +3,10 @@
 ManifestDPIAware true
 
 ; HM NIS Edit Wizard helper defines
-!define PRODUCT_NAME "OpenUtau Lunai"
+!define PRODUCT_NAME "NEXTUTAU"
 !define PRODUCT_PUBLISHER "keirokeer"
 !define PRODUCT_WEB_SITE "https://lunaiproject.github.io/editor"
-!define PRODUCT_EXE "OpenUtau-Lunai.exe"
+!define PRODUCT_EXE "NEXTUTAU.exe"
 !define PRODUCT_PROGID "OpenUtauLunaiFile"
 !define PRODUCT_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
 !define PRODUCT_UNINST_ROOT_KEY "HKLM"
@@ -63,8 +63,8 @@ FunctionEnd
 ; MUI end ------
 
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
-OutFile "OpenUtau-Lunai-win-${ARCH}.exe"
-InstallDir "$PROGRAMFILES64\OpenUtau-Lunai"
+OutFile "NEXTUTAU-win-${ARCH}.exe"
+InstallDir "$PROGRAMFILES64\NEXTUTAU"
 ; Remember last install dir for upgrades (Directory page + /D= from app updater).
 InstallDirRegKey ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "InstallLocation"
 ShowInstDetails show

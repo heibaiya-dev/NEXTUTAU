@@ -1,0 +1,55 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="OpenUtau.App.Views.AssistantModelDialog"
+        Title="Agents 大模型设置" Width="520" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" CanResize="False"
+        Background="{DynamicResource WorkspaceCanvasBrush}"
+        Icon="/Assets/open-utau.ico">
+  <Border Padding="20" Background="{DynamicResource WorkspaceCardBrush}">
+    <StackPanel Spacing="12">
+      <TextBlock Text="连接大模型" FontSize="20" FontWeight="SemiBold"/>
+      <TextBlock Text="支持 OpenAI 兼容的 /chat/completions 接口（OpenAI、DeepSeek、Kimi、通义、Ollama、LM Studio 等）。使用 Agents 必须填写 API 地址、模型名称和 API Key；模型请求会包含指令与必要的工程上下文，不会上传音频文件。"
+                 FontSize="12" TextWrapping="Wrap"
+                 Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+
+      <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+        <StackPanel Spacing="2">
+          <TextBlock Text="启用大模型" FontWeight="SemiBold"/>
+          <TextBlock Text="使用 Agents 前请启用并填写完整配置" FontSize="12"
+                     Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+        </StackPanel>
+        <ToggleSwitch Grid.Column="1" x:Name="UseLlmSwitch" OnContent="" OffContent=""/>
+      </Grid>
+
+      <StackPanel Spacing="4">
+        <TextBlock Text="API 地址" FontWeight="SemiBold"/>
+        <TextBox x:Name="EndpointBox" Watermark="https://api.openai.com/v1"/>
+        <TextBlock Text="可填到 /v1，也可直接填完整的 /chat/completions" FontSize="11"
+                   Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+      </StackPanel>
+
+      <StackPanel Spacing="4">
+        <TextBlock Text="模型名称" FontWeight="SemiBold"/>
+        <TextBox x:Name="ModelBox" Watermark="例如 gpt-4o-mini / deepseek-chat / kimi-k2"/>
+      </StackPanel>
+
+      <StackPanel Spacing="4">
+        <TextBlock Text="API Key" FontWeight="SemiBold"/>
+        <TextBox x:Name="KeyBox" PasswordChar="●" Watermark="必填（本地服务也需要填写）"/>
+        <TextBlock Text="仅保存在本机 prefs.json，不会写入工程；请求时用于服务认证。" FontSize="11"
+                   Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+      </StackPanel>
+
+      <Border x:Name="StatusPanel" IsVisible="False" Padding="10" CornerRadius="4"
+              Background="{DynamicResource AgentSubtleBrush}">
+        <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="12"/>
+      </Border>
+
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+        <Button x:Name="TestButton" Content="测试连接" Click="OnTestClick"/>
+        <Button Grid.Column="2" Content="取消" Click="OnCancelClick"/>
+        <Button Grid.Column="3" x:Name="SaveButton" Classes="accent" Content="保存" Click="OnSaveClick"/>
+      </Grid>
+    </StackPanel>
+  </Border>
+</Window>

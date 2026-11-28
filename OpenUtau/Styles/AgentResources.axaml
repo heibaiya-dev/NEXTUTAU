@@ -1,0 +1,12 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Agents 与主界面共用的 Fluent 表面层级；颜色由动态主题刷驱动。 -->
+  <SolidColorBrush x:Key="AgentSurfaceBrush" Color="{DynamicResource WorkspaceCardColor}"/>
+  <SolidColorBrush x:Key="AgentCardBrush" Color="{DynamicResource BackgroundColor}"/>
+  <SolidColorBrush x:Key="AgentSubtleBrush" Color="{DynamicResource BackgroundColorPointerOver}" Opacity="0.58"/>
+  <SolidColorBrush x:Key="AgentHoverBrush" Color="{DynamicResource BackgroundColorPointerOver}"/>
+  <SolidColorBrush x:Key="AgentStrokeBrush" Color="{DynamicResource ForegroundColor}" Opacity="0.09"/>
+  <SolidColorBrush x:Key="AgentAccentBrush" Color="{DynamicResource SystemAccentColor}"/>
+  <SolidColorBrush x:Key="AgentAccentSoftBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.11"/>
+  <SolidColorBrush x:Key="AgentSuccessBrush" Color="#107C10"/>
+</ResourceDictionary>

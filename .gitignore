@@ -1,3 +1,50 @@
+# NEXTUTAU local/private material — never publish user projects or voicebanks.
+/TestSingers/
+/.anim/
+/_backup/
+/_tools/
+/Logo/anim/
+/app/
+/kernel/
+/ARCHITECTURE.md
+**/prefs.json
+**/prefs.*.json
+**/notepresets.json
+**/CrashReports/
+**/Logs/
+**/Cache/
+**/Dependencies/
+**/LocalDependencies/
+**/ui-screenshots/
+**/*.bak
+**/*.onnx
+**/*.gguf
+**/*.safetensors
+**/*.pt
+**/*.pth
+**/*.ckpt
+**/*.env
+**/.env
+**/.env.*
+**/credentials.json
+**/secrets.json
+**/client_secret*.json
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+
+# Small upstream build assets referenced directly by checked-in .resx files.
+# User-provided inference models and voicebanks remain ignored above.
+!OpenUtau.Core/Analysis/Crepe/tiny.onnx
+!OpenUtau.Core/Classic/Data/mel.onnx
+!OpenUtau.Core/Vogen/Data/f0.man.onnx
+!OpenUtau.Core/Vogen/Data/f0.yue.onnx
+!OpenUtau.Core/Vogen/Data/g2p.man.onnx
+!OpenUtau.Core/Vogen/Data/g2p.yue.onnx
+!OpenUtau.Core/Vogen/Data/po.man.onnx
+!OpenUtau.Core/Vogen/Data/po.yue.onnx
+
 Doxyfile
 docs/
 
@@ -344,6 +391,8 @@ OpenUtau.Test/Usts/*
 .DS_Store
 *.dmg
 *.exe
+# Required embedded OpenUtau helper referenced by OpenUtau/Resources/Resources.resx.
+!OpenUtau/Resources/Unzipper.exe
 appcast.*.xml
 *.tar.gz
 .vscode/
