@@ -36,32 +36,43 @@ namespace OpenUtau.Core.Assistant.Agents {
         readonly string? endpoint;
         readonly string model;
         readonly string? apiKey;
+        readonly string? reasoningEffort;
+        readonly HttpClient http;
 
-        HttpChatPlanner(IAgentToolPort? tools, string? endpoint, string model, string? apiKey) {
+        HttpChatPlanner(IAgentToolPort? tools, string? endpoint, string model, string? apiKey,
+                string? reasoningEffort, HttpClient? http) {
             this.tools = tools;
             this.endpoint = endpoint;
             this.model = model;
             this.apiKey = apiKey;
+            this.reasoningEffort = reasoningEffort;
+            this.http = http ?? Http;
         }
 
         /// <summary>优先读取应用设置；未配置时再读进程环境变量，兼容脚本/CI。</summary>
         public static HttpChatPlanner FromEnvironment(IAgentToolPort? tools = null) {
-            var configuration = AgentModelConfiguration.Current;
-            string? endpoint = configuration.Enabled ? configuration.Endpoint : null;
+            return FromConfiguration(AgentModelConfiguration.Current, tools);
+        }
+
+        /// <summary>Construct a planner with an explicit model configuration and optional HTTP transport.</summary>
+        public static HttpChatPlanner FromConfiguration(AgentModelConfiguration configuration,
+                IAgentToolPort? tools = null, HttpClient? http = null) {
+            string? endpoint = configuration.Enabled && configuration.HasValidReasoningEffort
+                ? configuration.Endpoint : null;
             string model = configuration.Model;
             string? key = configuration.ApiKey;
             if (string.IsNullOrWhiteSpace(model)) {
                 model = DefaultModel;
             }
             if (string.IsNullOrWhiteSpace(endpoint)) {
-                return new HttpChatPlanner(tools, null, model, key);
+                return new HttpChatPlanner(tools, null, model, key, configuration.ReasoningEffort, http);
             }
             if (!Uri.TryCreate(endpoint.Trim(), UriKind.Absolute, out _)) {
                 // Endpoint strings may contain user information or query credentials.
                 Log.Warning("Ignoring invalid model endpoint configuration.");
-                return new HttpChatPlanner(tools, null, model, key);
+                return new HttpChatPlanner(tools, null, model, key, configuration.ReasoningEffort, http);
             }
-            return new HttpChatPlanner(tools, endpoint!.Trim(), model, key);
+            return new HttpChatPlanner(tools, endpoint!.Trim(), model, key, configuration.ReasoningEffort, http);
         }
 
         public string Id => "http";
@@ -108,7 +119,7 @@ namespace OpenUtau.Core.Assistant.Agents {
                 if (!string.IsNullOrWhiteSpace(apiKey)) {
                     request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + apiKey);
                 }
-                using var response = await Http.SendAsync(request, cancellationToken)
+                using var response = await http.SendAsync(request, cancellationToken)
                     .ConfigureAwait(false);
                 string payload = await response.Content.ReadAsStringAsync(cancellationToken)
                     .ConfigureAwait(false);
@@ -149,6 +160,9 @@ namespace OpenUtau.Core.Assistant.Agents {
             using (var writer = new Utf8JsonWriter(buffer)) {
                 writer.WriteStartObject();
                 writer.WriteString("model", model);
+                if (!string.IsNullOrWhiteSpace(reasoningEffort)) {
+                    writer.WriteString("reasoning_effort", reasoningEffort);
+                }
                 writer.WriteBoolean("stream", false);
                 writer.WriteNumber("temperature", 0);
                 writer.WriteStartArray("messages");

@@ -33,6 +33,9 @@ namespace OpenUtau.Core.Assistant.Agents {
             Spec(Finish, "完成当前任务", "确认任务完成并给出最终结果。不要调用其他编辑器工具后再 finish。", "{\"type\":\"object\",\"properties\":{\"summary\":{\"type\":\"string\"}},\"required\":[\"summary\"]}"),
         };
 
+        public static IReadOnlyList<AssistantToolSpec> SubAgentSpecs { get; } =
+            Specs.Where(spec => spec.Name != Spawn).ToArray();
+
         static AssistantToolSpec Spec(string name, string title, string description, string schema) =>
             new(name, AssistantToolCategory.Project, title, description, schema);
 
@@ -44,7 +47,7 @@ namespace OpenUtau.Core.Assistant.Agents {
                     ? value.GetString() ?? fallback : fallback;
             switch (name) {
                 case Spawn: {
-                    if (depth >= AgentTeamRuntime.MaxDepth) return "已达到最大委派深度，请直接完成当前子任务。";
+                    if (selfId != "lead" || depth != 0) return "只有主智能体可以创建子智能体。";
                     return spawn(String("name", "agent"), String("role", "specialist"), String("prompt"), depth + 1);
                 }
                 case List:

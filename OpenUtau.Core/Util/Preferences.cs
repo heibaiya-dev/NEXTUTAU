@@ -426,6 +426,8 @@ namespace OpenUtau.Core.Util {
             public string AssistantLlmEndpoint = string.Empty;
             public string AssistantLlmModel = string.Empty;
             public string AssistantLlmKey = string.Empty;
+            // Empty omits reasoning_effort; supported opt-in values are low, medium, high.
+            public string AssistantLlmReasoningEffort = string.Empty;
             public bool LoadDeepFolderSinger = true;
             public bool PreferCommaSeparator = false;
             public bool ResamplerLogging = false;

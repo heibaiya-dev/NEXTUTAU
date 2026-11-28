@@ -19,19 +19,27 @@ namespace OpenUtau.App.Views {
             EndpointBox.Text = Preferences.Default.AssistantLlmEndpoint;
             ModelBox.Text = Preferences.Default.AssistantLlmModel;
             KeyBox.Text = Preferences.Default.AssistantLlmKey;
+            ReasoningEffortBox.SelectedIndex = Preferences.Default.AssistantLlmReasoningEffort switch {
+                "low" => 1,
+                "medium" => 2,
+                "high" => 3,
+                _ => 0,
+            };
 
             // A successful test only applies to the exact fields that were tested.
             UseLlmSwitch.IsCheckedChanged += OnConfigurationChanged;
             EndpointBox.TextChanged += OnConfigurationChanged;
             ModelBox.TextChanged += OnConfigurationChanged;
             KeyBox.TextChanged += OnConfigurationChanged;
+            ReasoningEffortBox.SelectionChanged += OnConfigurationChanged;
         }
 
         AgentModelConfiguration ReadConfiguration() => new(
             EndpointBox.Text?.Trim() ?? string.Empty,
             ModelBox.Text?.Trim() ?? string.Empty,
             KeyBox.Text?.Trim() ?? string.Empty,
-            UseLlmSwitch.IsChecked == true);
+            UseLlmSwitch.IsChecked == true,
+            (ReasoningEffortBox.SelectedItem as ComboBoxItem)?.Tag as string);
 
         void OnConfigurationChanged(object? sender, RoutedEventArgs args) {
             StatusPanel.IsVisible = false;
@@ -49,6 +57,7 @@ namespace OpenUtau.App.Views {
             EndpointBox.IsEnabled = !testing;
             ModelBox.IsEnabled = !testing;
             KeyBox.IsEnabled = !testing;
+            ReasoningEffortBox.IsEnabled = !testing;
         }
 
         async void OnTestClick(object? sender, RoutedEventArgs args) {
@@ -140,6 +149,7 @@ namespace OpenUtau.App.Views {
             Preferences.Default.AssistantLlmEndpoint = configuration.Endpoint;
             Preferences.Default.AssistantLlmModel = configuration.Model;
             Preferences.Default.AssistantLlmKey = configuration.ApiKey;
+            Preferences.Default.AssistantLlmReasoningEffort = configuration.ReasoningEffort ?? string.Empty;
             Preferences.Save();
             Close(true);
         }

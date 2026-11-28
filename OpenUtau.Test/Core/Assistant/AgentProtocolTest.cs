@@ -57,11 +57,69 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
             new(model, port, new AgentTeamRuntime(), null,
                 (_, _, _, _) => throw new InvalidOperationException("Unexpected child"));
 
-        static SubAgentTask NewTask() => new("task-1", "测试", "检查工程");
+        static SubAgentTask NewTask() => new("task-1", "测试", "检查工程") {
+            ParentId = "lead",
+            Depth = 1,
+        };
 
         static JsonElement Messages(string body) {
             using var doc = JsonDocument.Parse(body);
             return doc.RootElement.GetProperty("messages").Clone();
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("")]
+        [InlineData("   ")]
+        [InlineData("low")]
+        [InlineData("medium")]
+        [InlineData("high")]
+        public async Task ReasoningEffortIsOptionalInBothRequests(string? effort) {
+            var configuration = TestConfiguration with { ReasoningEffort = effort };
+            var agentHandler = Sequence(FinalAnswer);
+            using var agentHttp = new HttpClient(agentHandler);
+            using var agent = new AgentModelClient(configuration, agentHttp);
+            await agent.CompleteAsync(new[] { AgentMessage.User("test") },
+                Array.Empty<AssistantToolSpec>(), CancellationToken.None);
+
+            var plannerHandler = Sequence(FinalAnswer);
+            using var plannerHttp = new HttpClient(plannerHandler);
+            var planner = HttpChatPlanner.FromConfiguration(configuration, http: plannerHttp);
+            Assert.True(planner.IsConfigured);
+            await planner.PlanAsync("test", AssistantContext.Empty, CancellationToken.None);
+
+            foreach (var body in new[] { Assert.Single(agentHandler.Bodies), Assert.Single(plannerHandler.Bodies) }) {
+                using var document = JsonDocument.Parse(body);
+                bool present = document.RootElement.TryGetProperty("reasoning_effort", out var value);
+                Assert.Equal(!string.IsNullOrWhiteSpace(effort), present);
+                if (present) Assert.Equal(effort, value.GetString());
+                Assert.Equal("unit-model", document.RootElement.GetProperty("model").GetString());
+                Assert.False(document.RootElement.GetProperty("stream").GetBoolean());
+                Assert.Equal("auto", document.RootElement.GetProperty("tool_choice").GetString());
+            }
+        }
+
+        [Theory]
+        [InlineData("LOW")]
+        [InlineData("minimal")]
+        [InlineData(" high ")]
+        public void InvalidReasoningEffortIsRejectedWithoutSending(string effort) {
+            var configuration = TestConfiguration with { ReasoningEffort = effort };
+            Assert.False(configuration.IsValid);
+            Assert.Contains("reasoning_effort", configuration.ValidationError);
+            Assert.Throws<InvalidOperationException>(() => new AgentModelClient(configuration));
+            var planner = HttpChatPlanner.FromConfiguration(configuration);
+            Assert.False(planner.IsConfigured);
+        }
+
+        [Fact]
+        public void ReasoningEffortPreferenceRoundTripsAndDefaultsToOmitted() {
+            var defaults = Newtonsoft.Json.JsonConvert.DeserializeObject<OpenUtau.Core.Util.Preferences.SerializablePreferences>("{}");
+            Assert.Equal(string.Empty, defaults!.AssistantLlmReasoningEffort);
+            defaults.AssistantLlmReasoningEffort = "high";
+            var json = Newtonsoft.Json.JsonConvert.SerializeObject(defaults);
+            var restored = Newtonsoft.Json.JsonConvert.DeserializeObject<OpenUtau.Core.Util.Preferences.SerializablePreferences>(json);
+            Assert.Equal("high", restored!.AssistantLlmReasoningEffort);
         }
 
         [Fact]

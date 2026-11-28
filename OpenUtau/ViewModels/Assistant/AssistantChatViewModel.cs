@@ -43,6 +43,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
             allSpecs = AssistantToolRegistry.Specs.ToList();
             SendCommand = ReactiveCommand.CreateFromTask(SendInputAsync);
             CancelCommand = ReactiveCommand.Create(Cancel);
+            NewSessionCommand = ReactiveCommand.Create(NewSession);
             ApplyToolFilter();
             RefreshModelStatus();
         }
@@ -60,6 +61,8 @@ namespace OpenUtau.App.ViewModels.Assistant {
         public ICommand SendCommand { get; }
 
         public ICommand CancelCommand { get; }
+
+        public ICommand NewSessionCommand { get; }
 
         /// <summary>仅反映字段是否有效，不代表已经验证服务在线。</summary>
         public string ModelStatus {
@@ -164,6 +167,19 @@ namespace OpenUtau.App.ViewModels.Assistant {
 
         public bool IsEmpty => Messages.Count == 0;
 
+        /// <summary>清空对话和草稿；运行时禁止重置，避免后台结果写入新会话。</summary>
+        public void NewSession() {
+            if (IsRunning) {
+                return;
+            }
+            Messages.Clear();
+            Input = string.Empty;
+            StatusText = string.Empty;
+            MascotState = "idle";
+            this.RaisePropertyChanged(nameof(IsEmpty));
+            NotifyContentChanged();
+        }
+
         /// <summary>
         /// 刷新当前上下文：给工具层写入同一份快照，并更新上下文条。
         /// Lead 在打开侧栏 / 切换片段 / 选择变化时调用。
@@ -225,8 +241,93 @@ namespace OpenUtau.App.ViewModels.Assistant {
             MascotState = "planning";
             StatusText = "正在生成执行计划…";
             try {
-                var activePlanner = planner ?? PlannerChain.CreateDefault(AssistantToolRegistryPort.Shared);
-                var plan = await activePlanner.PlanAsync(text, context, cts.Token);
+                if (planner == null) {
+                    var runContext = context;
+                    int failedCalls = 0;
+                    using var model = new AgentModelClient(configuration);
+                    var manager = SubAgentManager.Shared;
+                    var delegatedIds = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+                    using var cancelDelegates = cts.Token.Register(() => {
+                        foreach (var id in delegatedIds.Keys) {
+                            manager.Cancel(id);
+                        }
+                    });
+                    var teamSpecs = AgentTeamToolset.Specs.Where(spec =>
+                        spec.Name == AgentTeamToolset.Spawn || spec.Name == AgentTeamToolset.List
+                        || spec.Name == AgentTeamToolset.Send || spec.Name == AgentTeamToolset.Wait).ToArray();
+                    var modelSpecs = allSpecs.Concat(teamSpecs).ToArray();
+                    var conversation = new OperationConversation(
+                        (history, token) => model.CompleteAsync(history, modelSpecs, token),
+                        step => {
+                            cts.Token.ThrowIfCancellationRequested();
+                            var current = AgentModelConfiguration.Current;
+                            if (!current.IsValid) {
+                                RefreshModelStatus();
+                                throw new InvalidOperationException(current.ValidationError);
+                            }
+                            StatusText = $"正在执行：{Describe(step)}";
+                            MascotState = "tool";
+                            using var scope = AssistantToolRegistryPort.Shared.PushContext(runContext);
+                            return InvokeStep(step);
+                        },
+                        (step, result) => {
+                            if (!result.Ok) failedCalls++;
+                            reply.AddStep(step, result);
+                            NotifyContentChanged();
+                            MascotState = "planning";
+                            StatusText = "正在根据操作结果继续…";
+                        },
+                        async (step, token) => {
+                            string ReadString(string key) =>
+                                step.Arguments.TryGetProperty(key, out var value)
+                                && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
+                            if (step.ToolName == AgentTeamToolset.Spawn) {
+                                try {
+                                    var task = manager.SpawnFromMain(ReadString("prompt"),
+                                        ReadString("name"), ReadString("role"));
+                                    delegatedIds.TryAdd(task.Id, 0);
+                                    if (token.IsCancellationRequested) {
+                                        manager.Cancel(task.Id);
+                                        token.ThrowIfCancellationRequested();
+                                    }
+                                    return AssistantToolResult.Success($"子代理已创建：{task.Id}，{task.Title}");
+                                } catch (Exception error) when (error is ArgumentException || error is InvalidOperationException) {
+                                    return AssistantToolResult.Failure(error.Message);
+                                }
+                            }
+                            if (step.ToolName == AgentTeamToolset.List) {
+                                var currentAgents = manager.ListAgents().Where(agent => delegatedIds.ContainsKey(agent.Id));
+                                return AssistantToolResult.Success(JsonSerializer.Serialize(currentAgents));
+                            }
+                            if (step.ToolName == AgentTeamToolset.Send || step.ToolName == AgentTeamToolset.Wait) {
+                                string id = ReadString(step.ToolName == AgentTeamToolset.Wait ? "id" : "target");
+                                if (!delegatedIds.ContainsKey(id)) {
+                                    return AssistantToolResult.Failure("只能操作本轮创建的子代理。");
+                                }
+                                if (step.ToolName == AgentTeamToolset.Send) {
+                                    return AssistantToolResult.Success(manager.SendFromMain(id, ReadString("message")));
+                                }
+                                int seconds = step.Arguments.TryGetProperty("timeout_seconds", out var value)
+                                    && value.TryGetInt32(out int requested) ? Math.Clamp(requested, 1, 120) : 30;
+                                return AssistantToolResult.Success(await manager.WaitAsync(id, TimeSpan.FromSeconds(seconds), token));
+                            }
+                            token.ThrowIfCancellationRequested();
+                            var current = AgentModelConfiguration.Current;
+                            if (!current.IsValid) {
+                                RefreshModelStatus();
+                                throw new InvalidOperationException(current.ValidationError);
+                            }
+                            StatusText = $"正在执行：{Describe(step)}";
+                            MascotState = "tool";
+                            using var scope = AssistantToolRegistryPort.Shared.PushContext(runContext);
+                            return InvokeStep(step);
+                        });
+                    string answer = await conversation.RunAsync(text, runContext, cts.Token);
+                    MascotState = reply.Steps.Count == 0 ? "idle" : failedCalls == 0 ? "success" : "error";
+                    reply.Complete(answer);
+                    return;
+                }
+                var plan = await planner.PlanAsync(text, context, cts.Token);
                 if (plan.Steps.Count == 0) {
                     // 空计划可能是回答，也可能是规划失败；没有明确结果可判定。
                     MascotState = "idle";
@@ -262,9 +363,12 @@ namespace OpenUtau.App.ViewModels.Assistant {
                 reply.Complete(failed == 0
                     ? $"已完成 {plan.Steps.Count} 步。"
                     : $"完成 {plan.Steps.Count} 步，其中 {failed} 步失败。");
-            } catch (OperationCanceledException) {
+            } catch (OperationCanceledException) when (cts.IsCancellationRequested) {
                 MascotState = "idle";
                 reply.Complete("已取消。");
+            } catch (OperationCanceledException) {
+                MascotState = "error";
+                reply.Fail("模型请求超时或中断。");
             } catch (Exception e) {
                 MascotState = "error";
                 reply.Fail("执行失败：" + e.Message);

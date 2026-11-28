@@ -65,6 +65,9 @@ namespace OpenUtau.Core.Assistant.Agents {
             using var writer = new Utf8JsonWriter(buffer);
             writer.WriteStartObject();
             writer.WriteString("model", configuration.Model);
+            if (!string.IsNullOrWhiteSpace(configuration.ReasoningEffort)) {
+                writer.WriteString("reasoning_effort", configuration.ReasoningEffort);
+            }
             writer.WriteBoolean("stream", false);
             writer.WriteNumber("temperature", 0.2);
             writer.WriteStartArray("messages");

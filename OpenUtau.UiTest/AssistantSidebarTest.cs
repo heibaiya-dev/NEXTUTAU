@@ -248,6 +248,13 @@ namespace OpenUtau.UiTest {
                     Assert.Equal(0, planner.Calls);
                     Assert.Contains("API Key", chat.Messages.Last().Text);
                     Assert.True(chat.IsMascotError);
+                    string configuredEndpoint = prefs.AssistantLlmEndpoint;
+                    chat.NewSession();
+                    Assert.Empty(chat.Messages);
+                    Assert.True(chat.IsEmpty);
+                    Assert.Empty(chat.Input);
+                    Assert.True(chat.IsMascotIdle);
+                    Assert.Equal(configuredEndpoint, prefs.AssistantLlmEndpoint);
 
                     var tool = chat.ToolGroups.SelectMany(group => group.Items)
                         .First(item => item.Name == "get_project_info");

@@ -41,13 +41,16 @@ namespace OpenUtau.Core.Assistant.Agents {
                 AgentMessage.System(SystemPrompt(task)),
                 AgentMessage.User(task.Instruction + "\n\n" + DescribeContext(context)),
             };
-            team.Register(task.Id, task.Title, task.Role, task.Depth);
+            if (task.Depth != 1 || task.ParentId != "lead") {
+                throw new InvalidOperationException("子智能体只能由主智能体创建。");
+            }
+            team.SetStatus(task.Id, "running");
             task.State = SubAgentState.Running;
             task.Status = "智能体已启动，正在推理…";
             task.AppendLog($"[system] 独立上下文已创建 · 角色 {task.Role} · 深度 {task.Depth}");
             var toolset = new AgentTeamToolset(team, task.Id, task.Depth,
                 (name, role, prompt, childDepth) => SpawnChild(task, name, role, prompt, childDepth));
-            var modelTools = tools.Specs.Concat(AgentTeamToolset.Specs).ToArray();
+            var modelTools = tools.Specs.Concat(AgentTeamToolset.SubAgentSpecs).ToArray();
 
             try {
                 for (int turn = 1; turn <= DefaultMaxTurns; turn++) {
@@ -181,17 +184,7 @@ namespace OpenUtau.Core.Assistant.Agents {
         }
 
         string SpawnChild(SubAgentTask parent, string name, string role, string prompt, int depth) {
-            if (string.IsNullOrWhiteSpace(prompt)) return "创建失败：prompt 为空。";
-            var child = new SubAgentTask(Guid.NewGuid().ToString("N")[..12], name, prompt) {
-                Role = role,
-                ParentId = parent.Id,
-                Depth = depth,
-            };
-            team.Register(child.Id, name, role, depth);
-            var run = Task.Run(() => spawnChild(child, team, depth, dispatch));
-            team.Track(child.Id, run);
-            parent.AppendLog($"[spawn] {name} ({child.Id})：{prompt}");
-            return $"已创建子智能体 {name}，ID={child.Id}。可用 wait_agent 等待结果。";
+            return "只有主智能体可以创建子智能体。";
         }
 
         static SubAgentTask Succeed(SubAgentTask task) {
@@ -208,7 +201,7 @@ namespace OpenUtau.Core.Assistant.Agents {
         static string SystemPrompt(SubAgentTask task) =>
             "你是 NEXTUTAU 的自主音乐编辑智能体，身份 " + task.Title + "，角色 " + task.Role + "。" +
             "你有独立上下文，可进行多轮推理。先检查工程，再小步修改并观察工具结果；失败时分析原因并修正。" +
-            "可以 spawn_agent 委派独立子任务，用 send_message 与 lead/队友沟通，用 wait_agent 获取结果。" +
+            "只有主智能体可以创建子智能体；用 send_message 与 lead/队友沟通。" +
             "不要重复修改同一批音符。完成后调用 finish，summary 说明真实执行结果。不要声称执行了未调用的工具。" +
             (string.IsNullOrWhiteSpace(task.ParentId) ? "你是 Team Lead，可向用户汇报。" : "你的父智能体 ID 是 " + task.ParentId + "，完成前向它 send_message 汇报。");
 

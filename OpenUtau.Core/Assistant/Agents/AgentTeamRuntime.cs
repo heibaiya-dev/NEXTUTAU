@@ -24,7 +24,7 @@ namespace OpenUtau.Core.Assistant.Agents {
     /// 子智能体委派、完成通知、深度上限；工程修改仍由执行器串行提交。
     /// </summary>
     public sealed class AgentTeamRuntime {
-        public const int MaxDepth = 2;
+        public const int MaxDepth = 1;
         readonly object gate = new();
         readonly Dictionary<string, AgentDescriptor> agents = new(StringComparer.Ordinal);
         readonly Dictionary<string, AgentMailbox> mailboxes = new(StringComparer.Ordinal);
@@ -49,10 +49,10 @@ namespace OpenUtau.Core.Assistant.Agents {
             }
         }
 
-        public string Register(string id, string name, string role, int depth) {
-            if (depth > MaxDepth) throw new InvalidOperationException($"子智能体最多委派 {MaxDepth} 层，避免无限递归。");
+        internal string RegisterFromMain(string id, string name, string role) {
             lock (gate) {
-                agents[id] = new AgentDescriptor(id, name, role, "running", depth);
+                if (string.IsNullOrWhiteSpace(id) || agents.ContainsKey(id)) throw new InvalidOperationException("智能体 ID 无效或已存在。");
+                agents[id] = new AgentDescriptor(id, name, role, "queued", MaxDepth);
                 mailboxes[id] = new AgentMailbox();
                 return id;
             }
@@ -83,7 +83,10 @@ namespace OpenUtau.Core.Assistant.Agents {
             lock (gate) runs.TryGetValue(id, out run);
             if (run == null) return "该智能体没有可等待的运行任务。";
             var completed = await Task.WhenAny(run, Task.Delay(timeout, cancellationToken)).ConfigureAwait(false);
-            if (completed != run) return $"等待 {timeout.TotalSeconds:0} 秒，任务仍在运行。";
+            if (completed != run) {
+                cancellationToken.ThrowIfCancellationRequested();
+                return $"等待 {timeout.TotalSeconds:0} 秒，任务仍在运行。";
+            }
             var task = await run.ConfigureAwait(false);
             return $"{task.Title}：{task.State}，{task.Result}";
         }

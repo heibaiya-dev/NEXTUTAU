@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -100,16 +100,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
                 StatusHint = "先写一条指令，例如「把第 2 轨音量降 3 dB」。";
                 return;
             }
-            try {
-                string? title = string.IsNullOrWhiteSpace(NewTitle) ? null : NewTitle.Trim();
-                var task = manager.Spawn(instruction, title);
-                Upsert(task);
-                NewInstruction = string.Empty;
-                NewTitle = string.Empty;
-                StatusHint = $"已创建：{task.Title}";
-            } catch (Exception e) {
-                StatusHint = "创建失败：" + e.Message;
-            }
+            StatusHint = "子代理由主代理创建，请在操作页提出委派任务。";
         }
 
         void CancelAll() {

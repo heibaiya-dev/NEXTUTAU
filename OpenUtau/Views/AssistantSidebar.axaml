@@ -172,7 +172,7 @@
     <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="0">
 
       <!-- Fluent 面板标题 -->
-      <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" Margin="16,14,12,8" ColumnSpacing="4">
+      <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto" Margin="16,14,12,8" ColumnSpacing="4">
         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
           <!-- 小邦：视频中的虹彩圆角身体与四种表情。状态由聊天执行过程驱动。 -->
           <Viewbox Name="AssistantMascot" Width="62" Height="42" Stretch="Uniform"
@@ -205,11 +205,13 @@
               <Canvas Width="112" Height="76" IsVisible="{Binding Chat.IsMascotPlanning}">
                 <Path Data="M 17,23 L 39,36 M 66,36 L 88,23" Stroke="White"
                       StrokeThickness="12" StrokeLineCap="Round"/>
-                <Path Name="MascotThinkingRing" Data="M 87,16 A 11,11 0 1 1 102,19" Stroke="White"
-                      StrokeThickness="3.5" StrokeLineCap="Round" Fill="Transparent"
-                      RenderTransformOrigin="50%,50%">
-                  <Path.RenderTransform><RotateTransform Angle="0"/></Path.RenderTransform>
-                </Path>
+                <!-- 270-ring.svg 的 24×24 原始路径，以整个 viewBox 的中心旋转。 -->
+                <Viewbox Canvas.Left="83" Canvas.Top="0" Width="25" Height="25" Stretch="Uniform">
+                  <Canvas Name="MascotThinkingRing" Width="24" Height="24" RenderTransformOrigin="50%,50%">
+                    <Canvas.RenderTransform><RotateTransform Angle="0"/></Canvas.RenderTransform>
+                    <Path Fill="White" Data="M10.72,19.9a8,8,0,0,1-6.5-9.79A7.77,7.77,0,0,1,10.4,4.16a8,8,0,0,1,9.49,6.52A1.54,1.54,0,0,0,21.38,12h.13a1.37,1.37,0,0,0,1.38-1.54,11,11,0,1,0-12.7,12.39A1.54,1.54,0,0,0,12,21.34h0A1.47,1.47,0,0,0,10.72,19.9Z"/>
+                  </Canvas>
+                </Viewbox>
               </Canvas>
               <!-- 异常：叉眼与黄色警示标记。 -->
               <Canvas Width="112" Height="76" IsVisible="{Binding Chat.IsMascotError}">
@@ -233,9 +235,12 @@
             <TextBlock Text="工程助手" Classes="agentCaption"/>
           </StackPanel>
         </StackPanel>
-        <Button Grid.Column="1" Name="AgentModelButton" Classes="agentGhost" Content="模型"
+        <Button Grid.Column="1" Name="AgentNewSessionButton" Classes="agentGhost" Content="新会话"
+                Command="{Binding Chat.NewSessionCommand}" IsEnabled="{Binding Chat.IsIdle}"
+                ToolTip.Tip="清空当前对话并开始新会话"/>
+        <Button Grid.Column="2" Name="AgentModelButton" Classes="agentGhost" Content="模型"
                 Click="OnModelSettingsClick" ToolTip.Tip="配置并测试模型"/>
-        <Button Grid.Column="2" Name="AgentCloseButton" Classes="agentGhost agentIcon"
+        <Button Grid.Column="3" Name="AgentCloseButton" Classes="agentGhost agentIcon"
                 Click="OnCloseClick" ToolTip.Tip="收起 Agents"
                 AutomationProperties.Name="收起 Agents">
           <Path Width="14" Height="14" Stretch="Uniform"
@@ -426,46 +431,16 @@
         </Grid>
 
         <!-- ===================== 子代理 ===================== -->
-        <Grid Name="AgentsPage" IsVisible="{Binding IsAgentsTab}" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12">
+        <Grid Name="AgentsPage" IsVisible="{Binding IsAgentsTab}" RowDefinitions="Auto,*" RowSpacing="12">
 
           <StackPanel Grid.Row="0" Spacing="8">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-              <StackPanel Spacing="2">
-                <TextBlock Text="子代理" FontSize="15" FontWeight="SemiBold"/>
-                <TextBlock Text="{Binding Agents.AgentsCountText}" Classes="agentCaption"/>
-              </StackPanel>
-              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <TextBlock Text="并发" Classes="agentCaption" VerticalAlignment="Center"/>
-                <ComboBox ItemsSource="{Binding Agents.ConcurrencyOptions}"
-                          SelectedIndex="{Binding Agents.ConcurrencyIndex, Mode=TwoWay}"
-                          MinWidth="56" Height="32" VerticalAlignment="Center"
-                          AutomationProperties.Name="子代理并发数"/>
-              </StackPanel>
-            </Grid>
-            <StackPanel Orientation="Horizontal" Spacing="4">
-              <Button Classes="agentGhost" Content="全部取消" Command="{Binding Agents.CancelAllCommand}"/>
-              <Button Classes="agentGhost" Content="清除已完成" Command="{Binding Agents.ClearFinishedCommand}"/>
+            <StackPanel Spacing="2">
+              <TextBlock Text="子代理" FontSize="15" FontWeight="SemiBold"/>
+              <TextBlock Text="{Binding Agents.AgentsCountText}" Classes="agentCaption"/>
             </StackPanel>
           </StackPanel>
 
-          <Border Grid.Row="1" Classes="agentCard">
-            <StackPanel Spacing="8">
-              <TextBlock Text="创建任务" FontSize="13" FontWeight="SemiBold"/>
-              <TextBox Text="{Binding Agents.NewTitle, Mode=TwoWay}"
-                       PlaceholderText="名称（可选）" Height="32" MinHeight="32" FontSize="12"
-                       AutomationProperties.Name="子代理名称"/>
-              <TextBox Text="{Binding Agents.NewInstruction, Mode=TwoWay}"
-                       PlaceholderText="描述需要委派的任务…"
-                       AcceptsReturn="True" TextWrapping="Wrap" Height="NaN"
-                       MinHeight="56" MaxHeight="100" FontSize="13"
-                       AutomationProperties.Name="子代理任务"/>
-              <Button Classes="accent" Content="创建子代理" Focusable="True"
-                      Command="{Binding Agents.CreateCommand}"
-                      HorizontalAlignment="Right" Height="36" Padding="14,0" FontSize="12"/>
-            </StackPanel>
-          </Border>
-
-          <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
             <ItemsControl ItemsSource="{Binding Agents.Agents}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="avm:AssistantAgentViewModel">
@@ -508,15 +483,10 @@
                       <TextBlock Text="{Binding ResultText}" IsVisible="{Binding HasResult}"
                                  FontSize="10" TextWrapping="Wrap"/>
 
-                      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-                        <ToggleButton IsChecked="{Binding IsLogExpanded, Mode=TwoWay}"
-                                      Height="24" MinWidth="0" Padding="10,0" CornerRadius="6"
-                                      FontSize="10" Content="日志"
-                                      Background="{DynamicResource WorkspaceCardBrush}"/>
-                        <Button Grid.Column="2" Classes="clear" Content="取消"
-                                Command="{Binding CancelCommand}" IsEnabled="{Binding CanCancel}"
-                                Height="24" MinWidth="0" Padding="10,0" FontSize="10"/>
-                      </Grid>
+                      <ToggleButton IsChecked="{Binding IsLogExpanded, Mode=TwoWay}"
+                                    HorizontalAlignment="Left" Height="24" MinWidth="0"
+                                    Padding="10,0" CornerRadius="6" FontSize="10" Content="日志"
+                                    Background="{DynamicResource WorkspaceCardBrush}"/>
 
                       <Border IsVisible="{Binding IsLogExpanded}" CornerRadius="4" Padding="6"
                               Background="{DynamicResource WorkspaceCardBrush}">
@@ -533,19 +503,12 @@
             </ItemsControl>
           </ScrollViewer>
 
-          <Panel Grid.Row="2" IsVisible="{Binding Agents.IsEmpty}" IsHitTestVisible="False"
+          <Panel Grid.Row="1" IsVisible="{Binding Agents.IsEmpty}" IsHitTestVisible="False"
                  VerticalAlignment="Top" Margin="0,16,0,0">
-            <TextBlock Text="还没有子代理任务。创建后可在这里查看状态和日志。"
+            <TextBlock Text="暂无子代理任务。"
                        FontSize="12" TextWrapping="Wrap" TextAlignment="Center"
                        Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
           </Panel>
-
-          <StackPanel Grid.Row="3" Spacing="3">
-            <TextBlock Text="{Binding Agents.AgentsCountText}" FontSize="10"
-                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
-            <TextBlock Text="{Binding Agents.StatusHint}" FontSize="10" TextWrapping="Wrap"
-                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
-          </StackPanel>
         </Grid>
 
         <!-- ===================== 扒谱 ===================== -->

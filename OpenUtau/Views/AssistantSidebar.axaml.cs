@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Threading;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -32,7 +33,7 @@ namespace OpenUtau.App.Views {
             };
             DetachedFromVisualTree += (_, _) => {
                 mascotAttached = false;
-                mascotTimer.Stop();
+                UpdateMascotAnimation();
             };
             PropertyChanged += (_, e) => {
                 if (e.Property == IsVisibleProperty) {
@@ -50,15 +51,22 @@ namespace OpenUtau.App.Views {
         void UpdateMascotAnimation() {
             if (mascotAttached && IsEffectivelyVisible && ViewModel.Chat.IsMascotPlanning
                     && !FluentMotion.ReducedMotion) {
-                mascotTimer.Start();
+                if (!mascotTimer.IsEnabled) {
+                    mascotClock.Restart();
+                    mascotTimer.Start();
+                }
             } else {
                 mascotTimer.Stop();
+                mascotClock.Reset();
+                if (MascotThinkingRing.RenderTransform is RotateTransform rotation) {
+                    rotation.Angle = 0;
+                }
             }
         }
 
         void OnMascotTimerTick(object? sender, EventArgs e) {
             if (MascotThinkingRing.RenderTransform is RotateTransform rotation) {
-                rotation.Angle = (rotation.Angle + 9.9) % 360;
+                rotation.Angle = (mascotClock.Elapsed.TotalMilliseconds % 750) * 360 / 750;
             }
         }
 
@@ -114,6 +122,7 @@ namespace OpenUtau.App.Views {
 
         public AssistantSidebarViewModel ViewModel { get; }
         readonly DispatcherTimer mascotTimer;
+        readonly Stopwatch mascotClock = new Stopwatch();
         bool mascotAttached;
         CancellationTokenSource? tabMotionCancellation;
         AssistantSidebarTab displayedTab = AssistantSidebarTab.Operate;

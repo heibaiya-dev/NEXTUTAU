@@ -122,19 +122,29 @@ namespace OpenUtau.Core.Assistant.Agents {
         /// <summary>
         /// 新建一个子代理。立刻返回 Queued 状态的任务，后台按并发上限启动。
         /// </summary>
-        public SubAgentTask Spawn(string instruction, string? title = null) {
+        [Obsolete("Only the main agent can create subagents. Use SpawnFromMain from the main agent host.")]
+        public SubAgentTask Spawn(string instruction, string? title = null) =>
+            throw new InvalidOperationException("只有主智能体可以创建子智能体。");
+
+        /// <summary>Host entry point for a delegation issued by the main agent.</summary>
+        public SubAgentTask SpawnFromMain(string instruction, string? title = null, string? role = null) {
             AgentModelConfiguration.Current.ThrowIfInvalid();
             if (string.IsNullOrWhiteSpace(instruction)) {
                 throw new ArgumentException("子代理需要一条非空指令。", nameof(instruction));
             }
             string text = instruction.Trim();
-            var task = new SubAgentTask(NewId(), ResolveTitle(title, text), text);
+            var task = new SubAgentTask(NewId(), ResolveTitle(title, text), text) {
+                ParentId = "lead", Depth = AgentTeamRuntime.MaxDepth,
+                Role = string.IsNullOrWhiteSpace(role) ? "specialist" : role.Trim(),
+            };
             var entry = new Entry(task);
             lock (gate) {
                 if (disposed) {
                     entry.TokenSource.Dispose();
                     throw new ObjectDisposedException(nameof(SubAgentManager));
                 }
+                teamRuntime.RegisterFromMain(task.Id, task.Title, task.Role);
+                teamRuntime.Track(task.Id, entry.Completion.Task);
                 tasks.Add(task);
                 entries[task.Id] = entry;
             }
@@ -144,6 +154,15 @@ namespace OpenUtau.Core.Assistant.Agents {
             RaiseChanged(task);
             return task;
         }
+
+        public Task<string> WaitAsync(string id, TimeSpan timeout, CancellationToken cancellationToken) =>
+            teamRuntime.WaitAsync(id, timeout, cancellationToken);
+
+        public IReadOnlyList<AgentDescriptor> ListAgents() => teamRuntime.ListAgents();
+
+        public string SendFromMain(string id, string message) => teamRuntime.SendMessage("lead", id, message);
+
+        public IReadOnlyList<(string From, string Message)> DrainMainMessages() => teamRuntime.Mailbox("lead").Drain();
 
         /// <summary>取消一个子代理：排队中的立刻转为 Cancelled，运行中的打断当前步骤。</summary>
         public bool Cancel(string id) {
@@ -164,6 +183,12 @@ namespace OpenUtau.Core.Assistant.Agents {
             entry.Task.Status = "已取消";
             entry.Task.Result ??= "已取消";
             entry.Task.State = SubAgentState.Cancelled;
+            teamRuntime.SetStatus(id, "cancelled");
+            lock (gate) {
+                if (!entry.Started && entry.Completion.TrySetResult(entry.Task)) {
+                    teamRuntime.SendMessage(id, "lead", $"{entry.Task.Title}：{entry.Task.State}，{entry.Task.Result}");
+                }
+            }
             try {
                 entry.TokenSource.Cancel();
             } catch (ObjectDisposedException) {
@@ -353,6 +378,9 @@ namespace OpenUtau.Core.Assistant.Agents {
                 lock (gate) {
                     runningCount = Math.Max(0, runningCount - 1);
                 }
+                teamRuntime.SetStatus(task.Id, task.State.ToString().ToLowerInvariant());
+                entry.Completion.TrySetResult(task);
+                teamRuntime.SendMessage(task.Id, "lead", $"{task.Title}：{task.State}，{task.Result}");
                 entry.DisposeToken();
                 ReleasePump();
                 RaiseChanged(task);
@@ -497,6 +525,8 @@ namespace OpenUtau.Core.Assistant.Agents {
             }
 
             public SubAgentTask Task { get; }
+            public TaskCompletionSource<SubAgentTask> Completion { get; } =
+                new TaskCompletionSource<SubAgentTask>(TaskCreationOptions.RunContinuationsAsynchronously);
             public CancellationTokenSource TokenSource { get; }
             public Task? Runner { get; set; }
             public bool Started { get; set; }

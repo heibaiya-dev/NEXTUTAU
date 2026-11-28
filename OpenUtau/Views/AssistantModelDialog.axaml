@@ -34,6 +34,19 @@
       </StackPanel>
 
       <StackPanel Spacing="4">
+        <TextBlock Text="思考强度" FontWeight="SemiBold"/>
+        <ComboBox x:Name="ReasoningEffortBox" HorizontalAlignment="Stretch" SelectedIndex="0">
+          <ComboBoxItem Content="默认（不发送参数）" Tag=""/>
+          <ComboBoxItem Content="低" Tag="low"/>
+          <ComboBoxItem Content="中" Tag="medium"/>
+          <ComboBoxItem Content="高" Tag="high"/>
+        </ComboBox>
+        <TextBlock Text="仅适用于支持 reasoning_effort 的兼容接口；不支持时请选择默认。"
+                   FontSize="11" TextWrapping="Wrap"
+                   Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+      </StackPanel>
+
+      <StackPanel Spacing="4">
         <TextBlock Text="API Key" FontWeight="SemiBold"/>
         <TextBox x:Name="KeyBox" PasswordChar="●" Watermark="必填（本地服务也需要填写）"/>
         <TextBlock Text="仅保存在本机 prefs.json，不会写入工程；请求时用于服务认证。" FontSize="11"
