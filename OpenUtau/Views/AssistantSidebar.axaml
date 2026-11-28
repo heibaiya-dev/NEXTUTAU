@@ -173,9 +173,65 @@
 
       <!-- Fluent 面板标题 -->
       <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" Margin="16,14,12,8" ColumnSpacing="4">
-        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-          <TextBlock Text="Agents" FontSize="17" FontWeight="SemiBold"/>
-          <TextBlock Text="工程助手" Classes="agentCaption"/>
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <!-- 小邦：视频中的虹彩圆角身体与四种表情。状态由聊天执行过程驱动。 -->
+          <Viewbox Name="AssistantMascot" Width="62" Height="42" Stretch="Uniform"
+                   AutomationProperties.Name="小邦">
+            <Grid Width="112" Height="76">
+              <Border Width="104" Height="52" CornerRadius="14"
+                      HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,9,0,0">
+                <Border.Background>
+                  <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                    <GradientStop Offset="0" Color="#ED698F"/>
+                    <GradientStop Offset="0.32" Color="#FFA56C"/>
+                    <GradientStop Offset="0.55" Color="#E5CF6D"/>
+                    <GradientStop Offset="0.78" Color="#26B9A9"/>
+                    <GradientStop Offset="1" Color="#008FB5"/>
+                  </LinearGradientBrush>
+                </Border.Background>
+              </Border>
+              <!-- 待机和工具调用：两只竖圆角眼睛。 -->
+              <Canvas Width="104" Height="52" HorizontalAlignment="Left" VerticalAlignment="Top"
+                      Margin="0,9,0,0" IsVisible="{Binding Chat.IsMascotIdle}">
+                <Rectangle Canvas.Left="25" Canvas.Top="9" Width="12" Height="34" RadiusX="6" RadiusY="6" Fill="White"/>
+                <Rectangle Canvas.Left="63" Canvas.Top="9" Width="12" Height="34" RadiusX="6" RadiusY="6" Fill="White"/>
+              </Canvas>
+              <Canvas Width="104" Height="52" HorizontalAlignment="Left" VerticalAlignment="Top"
+                      Margin="0,9,0,0" IsVisible="{Binding Chat.IsMascotTool}">
+                <Rectangle Canvas.Left="25" Canvas.Top="9" Width="12" Height="34" RadiusX="6" RadiusY="6" Fill="White"/>
+                <Rectangle Canvas.Left="63" Canvas.Top="9" Width="12" Height="34" RadiusX="6" RadiusY="6" Fill="White"/>
+              </Canvas>
+              <!-- 思考：向内倾斜的眼睛与右上白色思考环。 -->
+              <Canvas Width="112" Height="76" IsVisible="{Binding Chat.IsMascotPlanning}">
+                <Path Data="M 17,23 L 39,36 M 66,36 L 88,23" Stroke="White"
+                      StrokeThickness="12" StrokeLineCap="Round"/>
+                <Path Name="MascotThinkingRing" Data="M 87,16 A 11,11 0 1 1 102,19" Stroke="White"
+                      StrokeThickness="3.5" StrokeLineCap="Round" Fill="Transparent"
+                      RenderTransformOrigin="50%,50%">
+                  <Path.RenderTransform><RotateTransform Angle="0"/></Path.RenderTransform>
+                </Path>
+              </Canvas>
+              <!-- 异常：叉眼与黄色警示标记。 -->
+              <Canvas Width="112" Height="76" IsVisible="{Binding Chat.IsMascotError}">
+                <Path Data="M 17,20 L 43,47 M 43,20 L 17,47 M 61,20 L 87,47 M 87,20 L 61,47"
+                      Stroke="White" StrokeThickness="8" StrokeLineCap="Round"/>
+                <Path Data="M 91,35 Q 94,29 97,35 L 109,57 Q 111,62 106,62 L 81,62 Q 76,62 79,57 Z"
+                      Stroke="#FFD11A" StrokeThickness="3.5" StrokeJoin="Round" Fill="Transparent"/>
+                <Path Data="M 94,43 L 94,51 M 94,56 L 94,56.2" Stroke="#FFD11A"
+                      StrokeThickness="3.5" StrokeLineCap="Round"/>
+              </Canvas>
+              <!-- 完成：两只上弯的笑眼。 -->
+              <Canvas Width="104" Height="52" HorizontalAlignment="Left" VerticalAlignment="Top"
+                      Margin="0,9,0,0" IsVisible="{Binding Chat.IsMascotSuccess}">
+                <Path Data="M 20,37 L 29,17 L 39,37 M 66,37 L 75,17 L 85,37"
+                      Stroke="White" StrokeThickness="8" StrokeLineCap="Round" StrokeJoin="Round"/>
+              </Canvas>
+            </Grid>
+          </Viewbox>
+          <StackPanel Spacing="2" VerticalAlignment="Center">
+            <TextBlock Text="Agents" FontSize="17" FontWeight="SemiBold"/>
+            <TextBlock Text="工程助手" Classes="agentCaption"/>
+          </StackPanel>
         </StackPanel>
         <Button Grid.Column="1" Name="AgentModelButton" Classes="agentGhost" Content="模型"
                 Click="OnModelSettingsClick" ToolTip.Tip="配置并测试模型"/>

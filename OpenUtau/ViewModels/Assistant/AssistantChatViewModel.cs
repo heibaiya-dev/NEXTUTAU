@@ -37,6 +37,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
         bool isModelConfigured;
         bool isRunning;
         bool showTools;
+        string mascotState = "idle";
 
         public AssistantChatViewModel() {
             allSpecs = AssistantToolRegistry.Specs.ToList();
@@ -108,6 +109,28 @@ namespace OpenUtau.App.ViewModels.Assistant {
 
         /// <summary>没有在跑（发送按钮的可见性用它，省掉取反绑定）。</summary>
         public bool IsIdle => !isRunning;
+
+        /// <summary>吉祥物状态；终态保留到下一次执行，取消后恢复 idle。</summary>
+        public string MascotState {
+            get => mascotState;
+            private set {
+                if (mascotState == value) {
+                    return;
+                }
+                this.RaiseAndSetIfChanged(ref mascotState, value);
+                this.RaisePropertyChanged(nameof(IsMascotIdle));
+                this.RaisePropertyChanged(nameof(IsMascotPlanning));
+                this.RaisePropertyChanged(nameof(IsMascotTool));
+                this.RaisePropertyChanged(nameof(IsMascotError));
+                this.RaisePropertyChanged(nameof(IsMascotSuccess));
+            }
+        }
+
+        public bool IsMascotIdle => MascotState == "idle";
+        public bool IsMascotPlanning => MascotState == "planning";
+        public bool IsMascotTool => MascotState == "tool";
+        public bool IsMascotError => MascotState == "error";
+        public bool IsMascotSuccess => MascotState == "success";
 
         /// <summary>执行状态（「计划：…」「第 2/3 步：…」）。</summary>
         public string StatusText {
@@ -185,6 +208,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
             var configuration = AgentModelConfiguration.Current;
             string? missing = configuration.IsValid ? MissingContext() : configuration.ValidationError;
             if (missing != null) {
+                MascotState = "error";
                 AddMessage(AssistantMessageViewModel.User(text));
                 var hint = AssistantMessageViewModel.Assistant(missing);
                 hint.Complete(missing);
@@ -198,11 +222,14 @@ namespace OpenUtau.App.ViewModels.Assistant {
             using var cts = new CancellationTokenSource();
             cancellation = cts;
             IsRunning = true;
+            MascotState = "planning";
             StatusText = "正在生成执行计划…";
             try {
                 var activePlanner = planner ?? PlannerChain.CreateDefault(AssistantToolRegistryPort.Shared);
                 var plan = await activePlanner.PlanAsync(text, context, cts.Token);
                 if (plan.Steps.Count == 0) {
+                    // 空计划可能是回答，也可能是规划失败；没有明确结果可判定。
+                    MascotState = "idle";
                     reply.Complete(plan.Summary);
                     return;
                 }
@@ -215,11 +242,13 @@ namespace OpenUtau.App.ViewModels.Assistant {
                     var current = AgentModelConfiguration.Current;
                     if (!current.IsValid) {
                         RefreshModelStatus();
+                        MascotState = "error";
                         reply.Fail(current.ValidationError);
                         return;
                     }
                     index++;
                     StatusText = $"第 {index}/{plan.Steps.Count} 步：{Describe(step)}";
+                    MascotState = "tool";
                     var result = InvokeStep(step);
                     if (!result.Ok) {
                         failed++;
@@ -229,12 +258,15 @@ namespace OpenUtau.App.ViewModels.Assistant {
                     // 让 UI 有机会刷新进度条与状态行。
                     await Task.Yield();
                 }
+                MascotState = failed == 0 ? "success" : "error";
                 reply.Complete(failed == 0
                     ? $"已完成 {plan.Steps.Count} 步。"
                     : $"完成 {plan.Steps.Count} 步，其中 {failed} 步失败。");
             } catch (OperationCanceledException) {
+                MascotState = "idle";
                 reply.Complete("已取消。");
             } catch (Exception e) {
+                MascotState = "error";
                 reply.Fail("执行失败：" + e.Message);
             } finally {
                 cancellation = null;
@@ -340,6 +372,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
             var configuration = AgentModelConfiguration.Current;
             string? missing = configuration.IsValid ? MissingContext() : configuration.ValidationError;
             if (missing != null) {
+                MascotState = "error";
                 AddMessage(AssistantMessageViewModel.User($"执行操作：{item.Title}"));
                 var hint = AssistantMessageViewModel.Assistant(missing);
                 hint.Complete(missing);
@@ -350,13 +383,16 @@ namespace OpenUtau.App.ViewModels.Assistant {
             var reply = AssistantMessageViewModel.Assistant(item.Description);
             AddMessage(reply);
             IsRunning = true;
+            MascotState = "tool";
             StatusText = $"正在执行：{item.Title}";
             try {
                 var step = new AssistantStep(item.Name, ParseJson(item.DefaultArguments), item.Title);
                 var result = InvokeStep(step);
                 reply.AddStep(step, result);
+                MascotState = result.Ok ? "success" : "error";
                 reply.Complete(result.Ok ? result.Summary : "执行失败：" + result.Summary);
             } catch (Exception e) {
+                MascotState = "error";
                 reply.Fail("执行失败：" + e.Message);
             } finally {
                 IsRunning = false;

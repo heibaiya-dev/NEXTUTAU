@@ -53,6 +53,11 @@ namespace OpenUtau.UiTest {
 
                     Assert.True(panel.IsVisible, "点击后侧边栏没有显示");
                     Assert.True(panel.Bounds.Width > 200, $"侧边栏宽度异常: {panel.Bounds.Width}");
+                    var mascot = panel.FindControl<Viewbox>("AssistantMascot");
+                    Assert.NotNull(mascot);
+                    Assert.True(mascot.IsEffectivelyVisible);
+                    Assert.True(mascot.Bounds.Width > 40 && mascot.Bounds.Height > 20);
+                    Assert.True(panel.ViewModel.Chat.IsMascotIdle);
 
                     var errors = HeadlessUi.Errors.Snapshot();
                     Assert.True(errors.Count == 0, "侧边栏打开时报错:\n" + string.Join("\n", errors));
@@ -242,6 +247,7 @@ namespace OpenUtau.UiTest {
                     Assert.Equal("测试指令", chat.Input); // 未配置时保留草稿，避免输入丢失。
                     Assert.Equal(0, planner.Calls);
                     Assert.Contains("API Key", chat.Messages.Last().Text);
+                    Assert.True(chat.IsMascotError);
 
                     var tool = chat.ToolGroups.SelectMany(group => group.Items)
                         .First(item => item.Name == "get_project_info");

@@ -4,6 +4,7 @@ using System.Threading;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using OpenUtau.App.ViewModels.Assistant;
 using OpenUtau.Core.Assistant;
@@ -21,7 +22,44 @@ namespace OpenUtau.App.Views {
             ViewModel = new AssistantSidebarViewModel();
             DataContext = ViewModel;
             ViewModel.Chat.ContentChanged += OnChatContentChanged;
+            ViewModel.Chat.PropertyChanged += OnChatPropertyChanged;
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+            mascotTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
+            mascotTimer.Tick += OnMascotTimerTick;
+            AttachedToVisualTree += (_, _) => {
+                mascotAttached = true;
+                UpdateMascotAnimation();
+            };
+            DetachedFromVisualTree += (_, _) => {
+                mascotAttached = false;
+                mascotTimer.Stop();
+            };
+            PropertyChanged += (_, e) => {
+                if (e.Property == IsVisibleProperty) {
+                    UpdateMascotAnimation();
+                }
+            };
+        }
+
+        void OnChatPropertyChanged(object? sender, PropertyChangedEventArgs e) {
+            if (e.PropertyName == nameof(AssistantChatViewModel.IsMascotPlanning)) {
+                UpdateMascotAnimation();
+            }
+        }
+
+        void UpdateMascotAnimation() {
+            if (mascotAttached && IsEffectivelyVisible && ViewModel.Chat.IsMascotPlanning
+                    && !FluentMotion.ReducedMotion) {
+                mascotTimer.Start();
+            } else {
+                mascotTimer.Stop();
+            }
+        }
+
+        void OnMascotTimerTick(object? sender, EventArgs e) {
+            if (MascotThinkingRing.RenderTransform is RotateTransform rotation) {
+                rotation.Angle = (rotation.Angle + 9.9) % 360;
+            }
         }
 
         async void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e) {
@@ -75,6 +113,8 @@ namespace OpenUtau.App.Views {
         public event EventHandler? CloseRequested;
 
         public AssistantSidebarViewModel ViewModel { get; }
+        readonly DispatcherTimer mascotTimer;
+        bool mascotAttached;
         CancellationTokenSource? tabMotionCancellation;
         AssistantSidebarTab displayedTab = AssistantSidebarTab.Operate;
 
