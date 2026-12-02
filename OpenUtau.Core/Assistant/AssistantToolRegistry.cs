@@ -48,6 +48,11 @@ namespace OpenUtau.Core.Assistant {
                 new ApplyMixPresetTool(),
                 // Track：轨道管理
                 new AddTrackTool(),
+                new DeleteTrackRangeTool(),
+                new CopyTrackRangeTool(),
+                new PasteTrackRangeTool(),
+                new CopyNotesTool(),
+                new PasteNotesTool(),
                 new RemoveTrackTool(),
                 new RenameTrackTool(),
                 new RenameVoicePartTool(),
@@ -84,8 +89,8 @@ namespace OpenUtau.Core.Assistant {
         static AssistantToolSpec AddPartAndNoteSelectors(AssistantToolSpec spec) {
             bool targetsNotes = spec.Name is "delete_notes" or "move_notes" or "resize_notes" or "transpose_notes" or "set_lyrics" or "duplicate_notes"
                 or "set_vibrato" or "clear_vibrato" or "set_note_expression" or "set_phrase_expression" or "set_pitch_curve" or "reset_pitch"
-                or "set_phoneme_timing" or "clear_phoneme_timing" or "quantize_selection" or "legato_selection" or "apply_whisper_tuning";
-            if (!targetsNotes && spec.Name is not ("add_notes" or "inspect_selection" or "rename_voice_part" or "move_voice_part")) return spec;
+                or "set_phoneme_timing" or "clear_phoneme_timing" or "quantize_selection" or "legato_selection" or "apply_whisper_tuning" or "copy_notes";
+            if (!targetsNotes && spec.Name is not ("add_notes" or "inspect_selection" or "rename_voice_part" or "move_voice_part" or "paste_notes")) return spec;
             var schema = JsonNode.Parse(spec.ParametersSchemaJson)!.AsObject();
             var properties = schema["properties"]!.AsObject();
             properties["part"] = JsonNode.Parse("""{"type":"integer","minimum":0,"description":"工程声乐片段的索引，从 0 开始；查 get_project_info。无需打开钢琴卷帘。"}""");

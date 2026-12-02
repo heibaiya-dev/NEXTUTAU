@@ -14,12 +14,21 @@ namespace OpenUtau.App.Views {
     public partial class ReasoningEffortPopover : UserControl {
         readonly AssistantChatViewModel chat;
         Button? selection;
+        string[] levels = Array.Empty<string>();
+        bool loadingSlider;
         public event EventHandler? HideRequested;
 
         public ReasoningEffortPopover(AssistantChatViewModel chat) {
             this.chat = chat;
             InitializeComponent();
             DataContext = chat;
+            EffortSlider.ValueChanged += (_, _) => UpdateSliderLabel();
+            // Slider capture may mark release handled; save once the drag or keyboard adjustment ends.
+            EffortSlider.AddHandler(PointerReleasedEvent, (_, _) => ApplyEffort(close: false), RoutingStrategies.Bubble, handledEventsToo: true);
+            EffortSlider.AddHandler(KeyUpEvent, (_, e) => {
+                if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.PageUp or Key.PageDown)
+                    ApplyEffort(close: false);
+            }, RoutingStrategies.Bubble, handledEventsToo: true);
             if (chat.CanChangeEffort) ShowEfforts(); else ShowModels();
         }
 
@@ -29,7 +38,7 @@ namespace OpenUtau.App.Views {
         }
 
         void QueueFocus() => Dispatcher.UIThread.Post(() => {
-            var target = selection ?? (chat.IsModelListOpen ? BackToEffortButton : ModelButton);
+            Control target = chat.IsModelListOpen ? selection ?? BackToEffortButton : EffortSlider;
             if (target.IsEffectivelyVisible && target.Focus()) target.BringIntoView();
         }, DispatcherPriority.Input);
 
@@ -37,6 +46,9 @@ namespace OpenUtau.App.Views {
             if (e.Key == Key.Escape) {
                 if (chat.IsModelListOpen && chat.CanChangeEffort) { ShowEfforts(); QueueFocus(); }
                 else HideRequested?.Invoke(this, EventArgs.Empty);
+                e.Handled = true;
+            } else if (e.Key == Key.Enter && EffortSlider.IsFocused && ApplyEffortButton.IsEnabled) {
+                ApplyEffort();
                 e.Handled = true;
             } else base.OnKeyDown(e);
         }
@@ -46,22 +58,33 @@ namespace OpenUtau.App.Views {
 
         void ShowEfforts() {
             chat.IsModelListOpen = false;
-            EffortItems.Children.Clear();
             selection = null;
-            int current = chat.EffortIndex;
-            var levels = chat.CurrentEfforts.ToArray();
-            for (int i = 0; i <= levels.Length; i++) {
-                int index = i;
-                string? level = i == 0 ? null : levels[i - 1];
-                var option = Row(level == null ? "跟随模型设置" : AgentModelCatalog.EffortLabel(level),
-                    detail: null, selected: i == current);
-                ToolTip.SetTip(option, level ?? "不单独覆盖该模型的默认思考强度");
-                option.Click += (_, _) => {
-                    if (chat.CommitEffort(index)) HideRequested?.Invoke(this, EventArgs.Empty);
-                };
-                if (i == current) selection = option;
-                EffortItems.Children.Add(option);
-            }
+            levels = chat.CurrentEfforts.ToArray();
+            loadingSlider = true;
+            EffortSlider.Maximum = levels.Length;
+            EffortSlider.Value = chat.EffortIndex;
+            EffortLastLabel.Text = levels.Length == 0 ? "" : AgentModelCatalog.EffortLabel(levels[^1]);
+            ToolTip.SetTip(EffortLastLabel, EffortLastLabel.Text);
+            loadingSlider = false;
+            UpdateSliderLabel();
+        }
+
+        int SliderIndex => (int)Math.Round(EffortSlider.Value);
+        void UpdateSliderLabel() {
+            if (loadingSlider) return;
+            int index = SliderIndex;
+            string label = index <= 0 || index > levels.Length ? "默认" : AgentModelCatalog.EffortLabel(levels[index - 1]);
+            EffortReadout.Text = label;
+            ToolTip.SetTip(EffortReadout, label);
+            AutomationProperties.SetHelpText(EffortSlider, $"{label} · 第 {index} 档，共 {levels.Length + 1} 档");
+            ApplyEffortButton.IsEnabled = chat.CanChangeEffort && index != chat.EffortIndex;
+        }
+
+        void OnApplyEffortClick(object? sender, RoutedEventArgs e) => ApplyEffort();
+        void ApplyEffort(bool close = true) {
+            if (!ApplyEffortButton.IsEnabled) return;
+            if (chat.CommitEffort(SliderIndex) && close) HideRequested?.Invoke(this, EventArgs.Empty);
+            else ShowEfforts();
         }
 
         void ShowModels() {

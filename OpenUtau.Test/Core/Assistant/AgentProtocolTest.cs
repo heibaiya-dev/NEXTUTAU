@@ -67,6 +67,40 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
             return doc.RootElement.GetProperty("messages").Clone();
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task AgentContinuesPastSixteenRoundsWhenMakingProgress(bool main) {
+            const int count = 27;
+            var handler = new MockHandler((index, _) => {
+                if (index == count + 1) return Task.FromResult(Response(FinalAnswer));
+                if (index > count + 1) throw new InvalidOperationException("Unexpected request");
+                var reply = JsonSerializer.Serialize(new { choices = new[] { new { message = new {
+                    role = "assistant", tool_calls = new[] { new { id = "step-" + index, type = "function", function = new {
+                        name = "inspect_round", arguments = JsonSerializer.Serialize(new { index }) } } },
+                } } } });
+                return Task.FromResult(Response(reply));
+            });
+            using var http = new HttpClient(handler);
+            using var model = new AgentModelClient(TestConfiguration, http);
+            using var gate = new SemaphoreSlim(1, 1);
+            var seen = new List<int>();
+            var port = new DelegateToolPort(DelegateToolPort.Names("inspect_round").Specs, (_, args) => {
+                int number = args.GetProperty("index").GetInt32();
+                seen.Add(number);
+                return AssistantToolResult.Success("处理了 " + number);
+            });
+            var dir = System.IO.Directory.CreateTempSubdirectory("agent-long-turn-");
+            try {
+                var engine = new AgentConversationEngine { IsMain = main, McpStore = new Extensions.AgentMcpStore(System.IO.Path.Combine(dir.FullName, "mcp.json")) };
+                var result = await engine.RunAsync("处理所有项目", new AgentContextHistory(), new AgentTaskPlan(), model,
+                    TestConfiguration, port, AgentExecutionMode.Agent, null, gate, CancellationToken.None);
+                Assert.True(result.Success);
+                Assert.Equal(count, seen.Count);
+                Assert.Equal(count + 1, handler.Bodies.Count);
+            } finally { dir.Delete(true); }
+        }
+
         [Fact]
         public async Task AgentCanReadBuiltInSkillThenUseItsTool() {
             const string read = """

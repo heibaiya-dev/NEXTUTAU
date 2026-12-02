@@ -1718,6 +1718,7 @@ namespace OpenUtau.App.Controls {
                             CommandParameter = hitInfo,
                             InputGesture = KeyTranslator.GetGesture("DeleteNotes"),
                         });
+                        AddConversationMenuItem();
                         if (ViewModel.NotesViewModel.Selection.Count > 1) {
                             ViewModel.NotesContextMenuItems.Add(new MenuItemViewModel() {
                                 Header = ThemeManager.GetString("context.note.merge"),
@@ -1779,6 +1780,11 @@ namespace OpenUtau.App.Controls {
                         return;
                     }
                 } else {
+                    // A box selection may include gaps. Right-click in a gap still offers the attached selection.
+                    if (AddConversationMenuItem()) {
+                        shouldOpenNotesContextMenu = true;
+                        return;
+                    }
                     ViewModel.NotesViewModel.DeselectNotes();
                 }
             } else if (ViewModel.EraserTool || ViewModel.PenPlusTool) {
@@ -1786,6 +1792,17 @@ namespace OpenUtau.App.Controls {
                 editState = new NoteEraseEditState(control, ViewModel, this, MouseButton.Right);
                 Cursor = ViewConstants.cursorNo;
             }
+        }
+
+        bool AddConversationMenuItem() {
+            if (MainWindow is not { } host || ViewModel.NotesViewModel.Part is not { } part) return false;
+            var notes = ViewModel.NotesViewModel.Selection.ToArray();
+            if (notes.Length == 0) return false;
+            ViewModel.NotesContextMenuItems.Add(new MenuItemViewModel {
+                Header = ThemeManager.GetString("context.note.addtoassistant"),
+                Command = ReactiveCommand.Create(() => host.AddPianoRollNotesToAssistant(part, notes)),
+            });
+            return true;
         }
 
         public void NotesCanvasPointerMoved(object sender, PointerEventArgs args) {

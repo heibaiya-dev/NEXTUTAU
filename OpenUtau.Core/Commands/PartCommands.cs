@@ -22,10 +22,16 @@ namespace OpenUtau.Core {
     }
 
     public class RemovePartCommand : PartCommand {
+        int removedIndex;
         public RemovePartCommand(UProject project, UPart part) : base(project, part) { }
         public override string ToString() => "Remove parts";
-        public override void Execute() => project.parts.Remove(part);
-        public override void Unexecute() => project.parts.Add(part);
+        public override void Execute() {
+            removedIndex = project.parts.IndexOf(part);
+            if (removedIndex >= 0) project.parts.RemoveAt(removedIndex);
+        }
+        public override void Unexecute() {
+            if (removedIndex >= 0) project.parts.Insert(removedIndex, part);
+        }
     }
 
     public class MovePartCommand : PartCommand {
@@ -177,7 +183,7 @@ namespace OpenUtau.Core {
             this.newPart = newPart;
         }
         public override string ToString() => "Replace part";
-        public override void Execute() => project.parts[index] = newPart;
-        public override void Unexecute() => project.parts[index] = part;
+        public override void Execute() => project.parts[project.parts.IndexOf(part)] = newPart;
+        public override void Unexecute() => project.parts[project.parts.IndexOf(newPart)] = part;
     }
 }

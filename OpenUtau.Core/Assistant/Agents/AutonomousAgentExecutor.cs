@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 namespace OpenUtau.Core.Assistant.Agents {
     /// <summary>Independent child context using the same engine as the main agent.</summary>
     public sealed class AutonomousAgentExecutor {
-        public const int DefaultMaxTurns = 16;
         public Func<AssistantStep,CancellationToken,Task<bool>>? ConfirmAction { get; init; }
         readonly AgentModelClient model;
         readonly IAgentToolPort tools;
@@ -31,7 +30,6 @@ namespace OpenUtau.Core.Assistant.Agents {
             var configuration = model.Configuration;
             var engine = new AgentConversationEngine {
                 IsMain = false,
-                MaxRounds = DefaultMaxTurns,
                 ConfirmAction = ConfirmAction,
                 ContextProvider = () => tools is AssistantToolRegistryPort && !ReferenceEquals(context.Project, DocManager.Inst.Project)
                     ? throw new InvalidOperationException("工程已切换，停止处理旧任务。") : context,

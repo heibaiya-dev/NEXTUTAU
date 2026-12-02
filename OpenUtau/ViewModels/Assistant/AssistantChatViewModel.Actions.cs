@@ -49,6 +49,28 @@ namespace OpenUtau.App.ViewModels.Assistant {
         static bool Matches(string query, params string[] labels) => query.Length == 0
             || labels.Any(label => label.Contains(query, StringComparison.OrdinalIgnoreCase));
 
+        AssistantContext? noteAttachment;
+        public bool HasNoteAttachment => noteAttachment != null;
+        public string NoteAttachmentLabel => noteAttachment is { } attached
+            ? $"{attached.Part?.name} · {attached.SelectedNotes.Count} 个音符" : "";
+        public void AttachNotes(AssistantContext target) {
+            if (target.Part == null || target.SelectedNotes.Count == 0) return;
+            noteAttachment = target;
+            if (IsSlashQuery) Input = "";
+            ShowTools = ShowHistory = false;
+            NotifyAttachment();
+            DraftPrepared?.Invoke();
+        }
+        public void ClearNoteAttachment() {
+            if (noteAttachment == null) return;
+            noteAttachment = null;
+            NotifyAttachment();
+        }
+        void NotifyAttachment() {
+            this.RaisePropertyChanged(nameof(HasNoteAttachment));
+            this.RaisePropertyChanged(nameof(NoteAttachmentLabel));
+        }
+
         public void PrepareDraft(string text) {
             Input = string.IsNullOrWhiteSpace(Input) || IsSlashQuery ? text : Input.TrimEnd() + "\n" + text;
             ShowTools = false;

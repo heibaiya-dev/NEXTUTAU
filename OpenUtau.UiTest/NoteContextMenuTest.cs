@@ -6,6 +6,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.VisualTree;
 using OpenUtau.App.Controls;
+using OpenUtau.App.Views;
 using OpenUtau.App.ViewModels;
 using OpenUtau.Core;
 using OpenUtau.Core.Ustx;
@@ -79,6 +80,29 @@ namespace OpenUtau.UiTest {
             Assert.Same(first, Assert.Single(part.notes));
             Assert.Equal(960, first.duration);
             Assert.Equal("a", first.lyric);
+        });
+
+        [Fact]
+        public void BoxedNotesOfferAddToConversationInContextMenu() => WithPianoRoll((window, model, canvas, part) => {
+            var roll = Assert.IsType<PianoRoll>(window.Content);
+            var host = new MainWindow { Width = 1100, Height = 750 };
+            try {
+                host.Show(); HeadlessUi.Flush();
+                roll.MainWindow = host;
+                var (first, second) = (part.notes.First(), part.notes.Last());
+                model.NotesViewModel.SelectNote(first);
+                model.NotesViewModel.SelectNote(second, false);
+                RightClick(window, model, canvas, second);
+                var action = Assert.Single(model.NotesContextMenuItems, item => item.Header == window.FindResource("context.note.addtoassistant") as string);
+                action.Command!.Execute(null);
+                var chat = host.FindControl<AssistantSidebar>("AssistantPanel")!.ViewModel.Chat;
+                Assert.True(System.Threading.SpinWait.SpinUntil(() => { HeadlessUi.Flush(); return chat.HasNoteAttachment; }, 5000));
+                Assert.Contains("2 个音符", chat.NoteAttachmentLabel);
+                Assert.Empty(chat.Messages);
+            } finally {
+                DocManager.Inst.ExecuteCmd(new LoadProjectNotification(Core.Format.Ustx.Create()));
+                host.Close();
+            }
         });
 
         [Fact]

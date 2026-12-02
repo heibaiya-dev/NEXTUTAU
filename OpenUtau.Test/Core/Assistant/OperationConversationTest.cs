@@ -71,7 +71,7 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
         }
 
         [Fact]
-        public async Task RepeatedToolCallsStopAtTurnLimit() {
+        public async Task RepeatedToolCallsStopWithoutProgress() {
             using var doc = JsonDocument.Parse("{\"role\":\"assistant\"}");
             var turn = new AgentModelTurn("", new[] { new AgentModelToolCall("a", "edit", "{}") }, doc.RootElement.Clone());
             int calls = 0;
@@ -80,8 +80,8 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
                 return AssistantToolResult.Success("done");
             });
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => conversation.RunAsync("test", AssistantContext.Empty, CancellationToken.None));
-            Assert.Contains("上限", error.Message);
-            Assert.Equal(OperationConversation.MaxTurns, calls);
+            Assert.Contains("未取得新进展", error.Message);
+            Assert.Equal(3, calls);
         }
     }
 }

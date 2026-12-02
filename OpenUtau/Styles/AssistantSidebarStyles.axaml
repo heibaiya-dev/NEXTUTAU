@@ -56,4 +56,15 @@
     <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
   </Style>
   <Style Selector="Border#AgentComposer:focus-within"><Setter Property="BorderBrush" Value="{DynamicResource AgentAccentBrush}"/></Style>
+  <Style Selector="ToggleButton.agentToolSummary">
+    <Setter Property="Background" Value="{DynamicResource AgentSubtleBrush}"/>
+  </Style>
+  <Style Selector="Border.agentToolDetail">
+    <Setter Property="Margin" Value="1,2,1,2"/><Setter Property="Padding" Value="8,6"/>
+    <Setter Property="CornerRadius" Value="5"/><Setter Property="Background" Value="{DynamicResource AgentSubtleBrush}"/>
+  </Style>
+  <Style Selector="Border.agentToolDetail.failed">
+    <Setter Property="BorderThickness" Value="2,0,0,0"/><Setter Property="BorderBrush" Value="{DynamicResource SystemControlErrorTextForegroundBrush}"/>
+  </Style>
+  <Style Selector="PathIcon.agentToolChevron.expanded"><Setter Property="RenderTransform" Value="rotate(90deg)"/></Style>
 </Styles>

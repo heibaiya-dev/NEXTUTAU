@@ -1,20 +1,35 @@
 <Project>
   <PropertyGroup>
-    <!-- Public version/tag. The SDK and Velopack require a three-part numeric core. -->
+    <!-- Display/tag: YY.version[-TypeVn], with 1–4 numeric version components after YY. -->
     <NextUtauReleaseVersion Condition="'$(NextUtauReleaseVersion)' == ''">26.1-AlphaV1</NextUtauReleaseVersion>
-    <_NextUtauVersionPattern>^[0-9]{2}\.[1-9][0-9]*-(Release|(Alpha|Beta|RC)V[1-9][0-9]*)$</_NextUtauVersionPattern>
+    <_NextUtauVersionPattern>^[1-9][0-9]\.(0|[1-9][0-9]{0,2})(?:\.(0|[1-9][0-9]{0,2})){0,3}(?:-(Alpha|Beta|Canary|Snapshot)V[1-9][0-9]{0,8})?\z</_NextUtauVersionPattern>
     <NextUtauVersionValid>$([System.Text.RegularExpressions.Regex]::IsMatch('$(NextUtauReleaseVersion)', '$(_NextUtauVersionPattern)'))</NextUtauVersionValid>
-    <NextUtauNumericVersion Condition="'$(NextUtauVersionValid)' == 'true'">$([System.Text.RegularExpressions.Regex]::Replace('$(NextUtauReleaseVersion)', '^([0-9]{2}\.[0-9]+)-.*$', '$1.0'))</NextUtauNumericVersion>
-    <NextUtauPrerelease Condition="'$(NextUtauVersionValid)' == 'true' and !$([System.String]::Copy('$(NextUtauReleaseVersion)').EndsWith('-Release'))">true</NextUtauPrerelease>
+    <NextUtauPrerelease Condition="'$(NextUtauVersionValid)' == 'true' and $([System.String]::Copy('$(NextUtauReleaseVersion)').Contains('-'))">true</NextUtauPrerelease>
     <NextUtauPrerelease Condition="'$(NextUtauPrerelease)' == ''">false</NextUtauPrerelease>
-    <_NextUtauVersionType Condition="'$(NextUtauPrerelease)' == 'true'">$([System.Text.RegularExpressions.Regex]::Replace('$(NextUtauReleaseVersion)', '^.*-(Alpha|Beta|RC)V([0-9]+)$', '$1.$2').ToLowerInvariant())</_NextUtauVersionType>
-    <NextUtauPackageVersion Condition="'$(NextUtauVersionValid)' == 'true'">$(NextUtauNumericVersion)</NextUtauPackageVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(NextUtauVersionValid)' == 'true'">
+    <_VersionDigits>$([System.Text.RegularExpressions.Regex]::Replace('$(NextUtauReleaseVersion)', '-.*$', ''))</_VersionDigits>
+    <_PaddedVersionDigits>$(_VersionDigits).0.0.0</_PaddedVersionDigits>
+    <_FiveComponents>^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+).*$</_FiveComponents>
+    <_YearAndMajor>$([System.Text.RegularExpressions.Regex]::Replace('$(_PaddedVersionDigits)', '$(_FiveComponents)', '$1.$2'))</_YearAndMajor>
+    <_Minor>$([System.Text.RegularExpressions.Regex]::Replace('$(_PaddedVersionDigits)', '$(_FiveComponents)', '$3'))</_Minor>
+    <_Patch>$([System.Text.RegularExpressions.Regex]::Replace('$(_PaddedVersionDigits)', '$(_FiveComponents)', '$4'))</_Patch>
+    <_Revision>$([System.Text.RegularExpressions.Regex]::Replace('$(_PaddedVersionDigits)', '$(_FiveComponents)', '$5'))</_Revision>
+    <!-- Encode the remaining 3 digits-groups in base 1000 to preserve numeric order while staying valid SemVer. -->
+    <_EncodedTail>$([System.String]::Copy('$(_Minor)').PadLeft(3, '0'))$([System.String]::Copy('$(_Patch)').PadLeft(3, '0'))$([System.String]::Copy('$(_Revision)').PadLeft(3, '0'))</_EncodedTail>
+    <_PackedPatch>$([System.Text.RegularExpressions.Regex]::Replace('$(_EncodedTail)', '^0+(?!$)', ''))</_PackedPatch>
+    <NextUtauNumericVersion>$(_YearAndMajor).$(_PackedPatch)</NextUtauNumericVersion>
+    <_NextUtauVersionType Condition="'$(NextUtauPrerelease)' == 'true'">$([System.Text.RegularExpressions.Regex]::Replace('$(NextUtauReleaseVersion)', '^.*-(Alpha|Beta|Canary|Snapshot)V([0-9]+)$', '$1.$2').ToLowerInvariant())</_NextUtauVersionType>
+    <NextUtauPackageVersion>$(NextUtauNumericVersion)</NextUtauPackageVersion>
     <NextUtauPackageVersion Condition="'$(NextUtauPrerelease)' == 'true'">$(NextUtauNumericVersion)-$(_NextUtauVersionType)</NextUtauPackageVersion>
     <Version>$(NextUtauPackageVersion)</Version>
+    <!-- CLR and PE metadata have four 16-bit fields; do not use the packed SemVer component here. -->
+    <AssemblyVersion>$(_YearAndMajor).$(_Minor).$(_Patch)</AssemblyVersion>
+    <FileVersion>$(AssemblyVersion)</FileVersion>
     <InformationalVersion>$(NextUtauReleaseVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <Target Name="ValidateNextUtauVersion" BeforeTargets="PrepareForBuild">
-    <Error Condition="'$(NextUtauVersionValid)' != 'true'" Text="Invalid NEXTUTAU version '$(NextUtauReleaseVersion)'. Use YY.N-AlphaVn, YY.N-BetaVn, YY.N-RCVn, or YY.N-Release." />
+    <Error Condition="'$(NextUtauVersionValid)' != 'true'" Text="Invalid NEXTUTAU version '$(NextUtauReleaseVersion)'. Use YY.N[-TypeVn] (1–4 version components after YY); preview types: Alpha, Beta, Canary, Snapshot. Stable versions have no suffix." />
   </Target>
 </Project>

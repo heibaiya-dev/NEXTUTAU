@@ -5,9 +5,8 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace OpenUtau.Core.Assistant.Agents {
-    /// <summary>A bounded model/tool conversation. The caller's synchronization context is retained.</summary>
+    /// <summary>A cancellable model/tool conversation. The caller's synchronization context is retained.</summary>
     public sealed class OperationConversation {
-        public const int MaxTurns = 16;
         public const int MaxCallsPerTurn = 64;
         readonly Func<IReadOnlyList<AgentMessage>, CancellationToken, Task<AgentModelTurn>> complete;
         readonly Func<AssistantStep, AssistantToolResult> invoke;
@@ -32,7 +31,8 @@ namespace OpenUtau.Core.Assistant.Agents {
                 AgentMessage.System("你是 NEXTUTAU 的编辑助手。只调用给定的工具，不要生成歌词。根据工具结果继续操作；需要用户确认时停止调用工具并直接询问用户。不要声称未执行的操作已经完成。子代理任务异步执行：如需要其结果，用 wait_agent 等待并检查状态；不得在任务仍在运行或失败时声称任务完成。"),
                 AgentMessage.User(instruction + "\n\n工程上下文：\n" + description),
             };
-            for (int turn = 0; turn < MaxTurns; turn++) {
+            var progress = new AgentTurnProgressGuard();
+            while (true) {
                 token.ThrowIfCancellationRequested();
                 var response = await complete(history, token);
                 token.ThrowIfCancellationRequested();
@@ -46,6 +46,7 @@ namespace OpenUtau.Core.Assistant.Agents {
                     throw new InvalidOperationException("模型返回的工具调用无效或数量超过上限。");
                 }
                 history.Add(AgentMessage.Assistant(response));
+                var observations = new List<string>(response.ToolCalls.Count);
                 foreach (var call in response.ToolCalls) {
                     token.ThrowIfCancellationRequested();
                     AssistantStep step;
@@ -62,13 +63,14 @@ namespace OpenUtau.Core.Assistant.Agents {
                         result = AssistantToolResult.Failure("工具参数必须是有效的 JSON 对象，未执行。");
                     }
                     onResult?.Invoke(step, result);
-                    history.Add(AgentMessage.Tool(call.Id, call.Name,
-                        (result.Ok ? "OK: " : "ERROR: ") + result.Summary
-                        + (string.IsNullOrWhiteSpace(result.Detail) ? "" : "\n" + result.Detail)));
+                    string observation = (result.Ok ? "OK: " : "ERROR: ") + result.Summary
+                        + (string.IsNullOrWhiteSpace(result.Detail) ? "" : "\n" + result.Detail);
+                    history.Add(AgentMessage.Tool(call.Id, call.Name, observation));
+                    observations.Add(observation);
                     await Task.Yield();
                 }
+                progress.Observe(response.ToolCalls, observations);
             }
-            throw new InvalidOperationException($"达到 {MaxTurns} 轮上限，已停止。请缩小任务范围或继续追问。");
         }
     }
 }

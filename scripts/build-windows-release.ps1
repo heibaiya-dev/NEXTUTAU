@@ -1,28 +1,81 @@
+﻿#Requires -Version 7.0
+
+[CmdletBinding()]
 param(
     [string]$Version,
     [string]$VpkPath,
-    [switch]$SkipPortableOutput
+    [string]$OutputDirectory,
+    [switch]$SkipPortableOutput,
+    [switch]$VersionOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $project = Join-Path $repo 'OpenUtau/OpenUtau.csproj'
-$params = @()
-if ($Version) { $params += "-p:NextUtauReleaseVersion=$Version" }
-$parsed = dotnet msbuild $project -nologo @params -getProperty:NextUtauReleaseVersion,NextUtauPackageVersion,NextUtauPrerelease,NextUtauVersionValid
+$yearPattern = '[1-9][0-9]'
+$versionComponent = '(?:0|[1-9][0-9]{0,2})'
+$numberPattern = "${versionComponent}(?:\.${versionComponent}){0,3}"
+$iterationPattern = '[1-9][0-9]{0,8}'
+$types = @('Alpha', 'Beta', 'Canary', 'Snapshot')
+
+if (-not $PSBoundParameters.ContainsKey('Version')) {
+    $year = (Read-Host '年份（两位，例如 26）').Trim()
+    if ($year -cnotmatch "^${yearPattern}\z") { throw '请输入两位年份（例如 26）。' }
+    $number = (Read-Host '版本号（例如 1 或 1.1.1.1）').Trim()
+    if ($number -cnotmatch "^${numberPattern}\z") { throw '请输入 1–4 段版本号（每段 0–999，不加前导零）。' }
+
+    Write-Host '  1. Alpha'
+    Write-Host '  2. Beta'
+    Write-Host '  3. Canary'
+    Write-Host '  4. Snapshot'
+    Write-Host '  5. 正式版（无后缀）'
+    $choice = (Read-Host '选择发布类型（1–5，也可输入类型名）').Trim()
+    $Version = "$year.$number"
+    if ($choice -notin @('5', '正式版', 'Stable')) {
+        $type = if ($choice -match '^[1-4]$') { $types[[int]$choice - 1] } else { $types -eq $choice | Select-Object -First 1 }
+        if (-not $type) { throw '请选择 1–5，或输入 Alpha、Beta、Canary、Snapshot、正式版。' }
+        $iteration = (Read-Host 'V 号（例如 1 或 333，不加 V）').Trim()
+        if ($iteration -cnotmatch "^${iterationPattern}\z") { throw 'V 号必须是 1–999999999 之间的整数，不加前导零。' }
+        $Version += "-${type}V$iteration"
+    }
+}
+
+# Reject shell/MSBuild argument delimiters before invoking MSBuild; the props file is the final validator.
+$versionError = '版本格式应为 YY.N[.N...][-TypeVn]；类型为 Alpha、Beta、Canary、Snapshot，正式版无后缀。'
+$typePattern = $types -join '|'
+if ($Version -cnotmatch "^${yearPattern}\.${numberPattern}(?:-(?:${typePattern})V${iterationPattern})?\z") { throw $versionError }
+$parsed = & dotnet msbuild $project -nologo "-p:NextUtauReleaseVersion=$Version" -getProperty:NextUtauReleaseVersion,NextUtauPackageVersion,NextUtauPrerelease,NextUtauVersionValid
 if ($LASTEXITCODE -ne 0) { throw 'Unable to resolve the version.' }
 $release = ($parsed | ConvertFrom-Json).Properties
-if ($release.NextUtauVersionValid -ne 'true') { throw 'Use YY.N-AlphaVn, YY.N-BetaVn, YY.N-RCVn, or YY.N-Release.' }
+if ($release.NextUtauVersionValid -ne 'true') { throw $versionError }
 $label = $release.NextUtauReleaseVersion
 $packVersion = $release.NextUtauPackageVersion
+if ($VersionOnly) {
+    Write-Output $label
+    return
+}
+
 $preview = $release.NextUtauPrerelease -eq 'true'
 $channel = if ($preview) { 'win-x64-beta' } else { 'win-x64' }
-$releaseDir = Join-Path $repo "dist/NEXTUTAU-$label-win-x64"
+if ($OutputDirectory) {
+    $releaseDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+} else {
+    $releaseDir = Join-Path $repo "dist/NEXTUTAU-$label-win-x64"
+    if (Test-Path -LiteralPath $releaseDir) {
+        $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')
+        $runId = [Guid]::NewGuid().ToString('N').Substring(0, 6)
+        $releaseDir += "-$stamp-$runId"
+    }
+}
 if (Test-Path -LiteralPath $releaseDir) { throw "The output folder already exists: $releaseDir" }
 if (-not $VpkPath) {
     $localVpk = Join-Path $repo '.tools/vpk/vpk.exe'
     $VpkPath = if (Test-Path -LiteralPath $localVpk) { $localVpk } else { 'vpk' }
 }
+if (-not (Get-Command $VpkPath -CommandType Application -ErrorAction SilentlyContinue)) {
+    throw 'Velopack CLI (vpk) not found. Install it or pass -VpkPath.'
+}
+Write-Host "Output directory: $releaseDir"
 $stage = Join-Path $repo ('_tools/builds/' + $label + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 $publish = Join-Path $stage 'publish'
 $packages = Join-Path $stage 'packages'

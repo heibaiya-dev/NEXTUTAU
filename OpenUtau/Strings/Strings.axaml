@@ -67,6 +67,7 @@
   <system:String x:Key="command.track.singer">Change track singer</system:String>
   <system:String x:Key="command.vibrato.edit">Edit vibrato</system:String>
 
+  <system:String x:Key="context.note.addtoassistant">Add to Conversation</system:String>
   <system:String x:Key="context.note.clearcache">Clear cache of phrase</system:String>
   <system:String x:Key="context.note.copy">Copy note</system:String>
   <system:String x:Key="context.note.delete">Delete note</system:String>

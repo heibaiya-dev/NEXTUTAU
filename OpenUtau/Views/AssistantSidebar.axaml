@@ -1,4 +1,5 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:OpenUtau.App.Controls"
              xmlns:avm="using:OpenUtau.App.ViewModels.Assistant"
              x:Class="OpenUtau.App.Views.AssistantSidebar" x:DataType="avm:AssistantSidebarViewModel">
   <UserControl.Resources>
@@ -70,9 +71,50 @@
               <Grid>
                 <Border IsVisible="{Binding IsUser}" HorizontalAlignment="Right" MaxWidth="356" Margin="24,0,0,0" CornerRadius="10,10,4,10" Padding="12,9" Background="{DynamicResource AgentBubbleBrush}"><SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="13"/></Border>
                 <StackPanel IsVisible="{Binding IsAssistant}" Spacing="7"><SelectableTextBlock IsVisible="{Binding HasText}" Text="{Binding Text}" TextWrapping="Wrap" FontSize="13" LineHeight="22"/>
-                  <StackPanel IsVisible="{Binding HasSteps}"><ToggleButton Classes="agentGhost" IsChecked="{Binding IsExpanded, Mode=TwoWay}" HorizontalAlignment="Left" Content="{Binding StepCountText}"/>
-                    <ItemsControl IsVisible="{Binding IsExpanded}" ItemsSource="{Binding Steps}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="avm:AssistantStepViewModel"><Grid ColumnDefinitions="18,*" Margin="0,3" ToolTip.Tip="{Binding Label}"><TextBlock Text="{Binding Glyph}" Foreground="{DynamicResource AgentAccentBrush}"/><TextBlock Grid.Column="1" Text="{Binding Summary}" TextWrapping="Wrap" Classes="agentMeta"/></Grid></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
-                  </StackPanel><ProgressBar IsVisible="{Binding IsPending}" IsIndeterminate="True" Height="2"/>
+                  <StackPanel IsVisible="{Binding HasSteps}" Spacing="3">
+                    <ToggleButton Classes="agentGhost agentToolSummary" AutomationProperties.Name="{Binding StepCountText}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" IsChecked="{Binding IsExpanded, Mode=TwoWay}">
+                      <Grid ColumnDefinitions="14,*,12" ColumnSpacing="7">
+                        <PathIcon Data="{StaticResource AgentIconCommands}" Width="13" Height="13"/>
+                        <Grid Grid.Column="1" ColumnDefinitions="Auto,*" ColumnSpacing="4" ToolTip.Tip="{Binding StepCountText}">
+                          <TextBlock Text="执行" Classes="agentMeta"/>
+                          <ItemsControl Grid.Column="1" ItemsSource="{Binding ToolSummary}">
+                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><controls:ToolSummaryLayout/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate><DataTemplate x:DataType="avm:AssistantToolSummaryItem">
+                              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="2" Margin="0,0,3,0">
+                                <TextBlock Text="{Binding Separator}" Classes="agentMeta"/>
+                                <TextBlock Grid.Column="1" Text="{Binding Title}" Classes="agentMeta" MaxWidth="136" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Grid.Column="2" Text="{Binding CountSuffix}" Classes="agentMeta"/>
+                              </Grid>
+                            </DataTemplate></ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </Grid>
+                        <PathIcon Grid.Column="2" Classes="agentToolChevron" Classes.expanded="{Binding IsExpanded}" Data="{StaticResource AgentIconChevronRight}" Width="10" Height="10"/>
+                      </Grid>
+                    </ToggleButton>
+                    <controls:ToolActivityFold IsExpanded="{Binding IsExpanded}">
+                    <ItemsControl ItemsSource="{Binding Steps}">
+                      <ItemsControl.ItemTemplate><DataTemplate x:DataType="avm:AssistantStepViewModel">
+                        <Border Classes="agentToolDetail" Classes.failed="{Binding IsFailed}">
+                          <StackPanel Spacing="4">
+                            <Grid ColumnDefinitions="14,*,Auto" ColumnSpacing="7">
+                              <TextBlock Text="{Binding Glyph}" Classes="agentMeta" Foreground="{DynamicResource AgentAccentBrush}"/>
+                              <TextBlock Grid.Column="1" Text="{Binding DisplayLabel}" FontWeight="SemiBold" TextWrapping="Wrap" ToolTip.Tip="{Binding Label}"/>
+                              <TextBlock Grid.Column="2" Text="{Binding StatusLabel}" Classes="agentMeta"/>
+                            </Grid>
+                            <SelectableTextBlock Text="{Binding PreviewLine}" Classes="agentMeta" TextWrapping="Wrap" Margin="21,0,0,0"/>
+                            <StackPanel IsVisible="{Binding HasLongOutput}" Margin="17,0,0,0">
+                              <ToggleButton Classes="agentGhost" Content="查看完整结果" IsChecked="{Binding OutputExpanded, Mode=TwoWay}" HorizontalAlignment="Left"/>
+                              <controls:ToolActivityFold IsExpanded="{Binding OutputExpanded}">
+                                <SelectableTextBlock Text="{Binding Summary}" TextWrapping="Wrap" Margin="6,3"/>
+                              </controls:ToolActivityFold>
+                            </StackPanel>
+                          </StackPanel>
+                        </Border>
+                      </DataTemplate></ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    </controls:ToolActivityFold>
+                    <ProgressBar IsVisible="{Binding IsPending}" IsIndeterminate="True" Height="2"/>
+                  </StackPanel>
                 </StackPanel>
                 <StackPanel IsVisible="{Binding IsThinking}" Spacing="4"><ToggleButton Classes="agentGhost" HorizontalAlignment="Left" Content="思考过程" IsChecked="{Binding IsExpanded, Mode=TwoWay}"/><Border IsVisible="{Binding IsExpanded}" Padding="10" CornerRadius="7" Background="{DynamicResource AgentSubtleBrush}"><TextBlock Text="{Binding Text}" TextWrapping="Wrap" Classes="agentMeta"/></Border></StackPanel>
                 <Border IsVisible="{Binding IsNotice}" Classes="agentInset" Classes.failed="{Binding IsError}" Padding="8"><StackPanel Spacing="6"><SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" Classes="agentMeta"/><Expander Header="完整错误信息" IsVisible="{Binding HasErrorDetail}"><SelectableTextBlock Text="{Binding Diagnostic}" TextWrapping="Wrap"/></Expander><Expander Header="查看详情" IsVisible="{Binding HasResultDetail}"><SelectableTextBlock Text="{Binding Diagnostic}" TextWrapping="Wrap"/></Expander></StackPanel></Border>
@@ -123,11 +165,18 @@
           </StackPanel>
           <Border Grid.Row="3" Name="AgentComposer" Margin="10,5,10,10" Padding="6" CornerRadius="10" BorderThickness="1"
                   Background="{DynamicResource AgentComposerBrush}">
-            <Grid RowDefinitions="Auto,Auto">
-              <TextBox Name="ChatInputBox" Classes="agentComposerInput" Text="{Binding Chat.Input, Mode=TwoWay}" PlaceholderText="描述任务，或输入 / 查找操作"
+            <Grid RowDefinitions="Auto,Auto,Auto">
+              <Border IsVisible="{Binding Chat.HasNoteAttachment}" Background="{DynamicResource AgentAccentSoftBrush}" CornerRadius="5" Margin="3,2,3,4" Padding="8,1,1,1">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+                  <PathIcon Data="{StaticResource AgentIconWave}" Width="14" Height="14"/>
+                  <TextBlock Grid.Column="1" Text="{Binding Chat.NoteAttachmentLabel}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Chat.NoteAttachmentLabel}"/>
+                  <Button Grid.Column="2" Classes="agentGhost agentIcon" Click="OnRemoveNoteAttachment" ToolTip.Tip="移除音符引用" AutomationProperties.Name="移除音符引用"><PathIcon Data="{StaticResource AgentIconClose}"/></Button>
+                </Grid>
+              </Border>
+              <TextBox Grid.Row="1" Name="ChatInputBox" Classes="agentComposerInput" Text="{Binding Chat.Input, Mode=TwoWay}" PlaceholderText="描述任务，或输入 / 查找操作"
                        AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42" MaxHeight="120" MaxLength="20000"
                        FontSize="13" KeyDown="OnChatInputKeyDown" AutomationProperties.Name="智能助手任务输入"/>
-              <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="2">
+              <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="2">
                 <ToggleButton Name="AgentToolDrawerToggle" Classes="agentGhost agentIcon" Classes.active="{Binding Chat.ShowTools}"
                               IsChecked="{Binding Chat.ShowTools, Mode=TwoWay}" Click="OnToolToggleClick" ToolTip.Tip="查找操作 (/)" AutomationProperties.Name="查找操作">
                   <PathIcon Data="{StaticResource AgentIconNew}"/>

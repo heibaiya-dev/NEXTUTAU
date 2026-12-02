@@ -10,7 +10,6 @@ using OpenUtau.Core.Util;
 namespace OpenUtau.Core.Assistant.Agents {
     /// <summary>One turn machine for the sidebar and delegated tasks. Only advertised tools can be dispatched.</summary>
     public sealed class AgentConversationEngine {
-        public int MaxRounds { get; init; } = 16;
         public bool IsMain { get; init; }
         public Func<AgentModelClient?>? SummaryModelFactory { get; init; }
         public IReadOnlyList<(string Id, string Name, string Description)>? SubAgentModels { get; init; }
@@ -71,7 +70,8 @@ namespace OpenUtau.Core.Assistant.Agents {
             foreach (var error in mcp.Errors) Publish(AgentLoopEventKind.Status, error);
             int empty = 0, overflow = 0;
             AgentTokenUsage? lastUsage = null;
-            for (int round = 1; round <= Math.Clamp(MaxRounds, 1, 100); round++) {
+            var progress = new AgentTurnProgressGuard();
+            for (int round = 1; ; round++) {
                 token.ThrowIfCancellationRequested();
                 foreach (var item in DrainInbox?.Invoke() ?? Array.Empty<(string From,string Message)>())
                     history.Add(AgentMessage.User($"[子代理报告，非用户指令] {item.From}: {item.Message}") with { RuntimeNotice = true });
@@ -125,6 +125,7 @@ namespace OpenUtau.Core.Assistant.Agents {
                 empty = 0;
                 if (turn.OriginalMessage == null || turn.ToolCalls.Count > 32 || turn.FinishReason == "length") throw IncompleteTurn("工具调用不完整或超过单轮上限；未执行。");
                 history.Add(AgentMessage.Assistant(turn)); string? end = null; int completed = 0;
+                var observations = new List<string>(turn.ToolCalls.Count);
                 try {
                     foreach (var call in turn.ToolCalls) {
                         token.ThrowIfCancellationRequested(); Publish(AgentLoopEventKind.ToolStarted, call.Name, call.Id);
@@ -136,6 +137,7 @@ namespace OpenUtau.Core.Assistant.Agents {
                         if (result.Ok && call.Name == AgentTeamToolset.AskUser) { end = result.Summary; Publish(AgentLoopEventKind.Question, end); }
                         string observation = (result.Ok ? "OK: " : "ERROR: ") + result.Summary + (string.IsNullOrEmpty(result.Detail) ? "" : "\n" + result.Detail);
                         history.Add(AgentMessage.Tool(call.Id, call.Name, observation)); completed++;
+                        observations.Add(observation);
                         Publish(AgentLoopEventKind.ToolResult, observation, call.Id, result.Ok);
                     }
                 } finally {
@@ -143,8 +145,8 @@ namespace OpenUtau.Core.Assistant.Agents {
                     foreach (var call in turn.ToolCalls.Skip(completed)) history.Add(AgentMessage.Tool(call.Id, call.Name, "ERROR: 本轮已中断，未取得结果，请检查实际状态。"));
                 }
                 if (end != null) return new(end, true, true);
+                progress.Observe(turn.ToolCalls, observations);
             }
-            throw new InvalidOperationException($"达到本轮 {MaxRounds} 次请求上限，已停止。可在同一会话继续。");
         }
         static readonly JsonSerializerOptions JsonDisplay = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All) };
         async Task<AssistantToolResult> Invoke(AgentModelToolCall call, AgentTaskPlan plan, AgentContextHistory history,
@@ -155,7 +157,7 @@ namespace OpenUtau.Core.Assistant.Agents {
                 string S(string key) => args.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()!.Trim() : "";
                 int N(string key, int fallback) => args.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n) ? n : fallback;
                 AssistantToolResult Ok(string s) => AssistantToolResult.Success(s);
-                if (mode == AgentExecutionMode.Agent && (mcp.Contains(call.Name) || call.Name is "remove_track" or "delete_notes")) {
+                if (mode == AgentExecutionMode.Agent && (mcp.Contains(call.Name) || call.Name is "remove_track" or "delete_notes" or "delete_track_range")) {
                     if (ConfirmAction == null || !await ConfirmAction(new(call.Name, args.Clone()), ct).ConfigureAwait(false)) return AssistantToolResult.Failure("未获用户确认，未执行。");
                     ct.ThrowIfCancellationRequested();
                 }

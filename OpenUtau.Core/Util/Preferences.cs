@@ -434,7 +434,6 @@ namespace OpenUtau.Core.Util {
             public string AssistantSummaryModelId = string.Empty;
             public string AssistantSubAgentModels = string.Empty;
             public string AssistantSelectedModelId = string.Empty;
-            public int AssistantMaxToolRounds = 16;
             public bool AssistantAllowSubAgents = false;
             public string AssistantCustomInstructions = string.Empty;
             public bool AssistantMemoryEnabled = true;

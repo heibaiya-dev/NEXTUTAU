@@ -137,6 +137,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
             this.RaisePropertyChanged(nameof(IsAutoMode));
         }
         public void UpdateContext(AssistantContext context) {
+            if (noteAttachment != null && !ReferenceEquals(noteAttachment.Project, context?.Project)) ClearNoteAttachment();
             AssistantToolRegistry.Context = context ?? AssistantContext.Empty;
             runtime.UpdateContext(context ?? AssistantContext.Empty);
             ContextLine = context?.Project == null ? "工程：未打开" : $"工程 {context.Project.name} · 轨道 {(context.Part == null ? "—" : (context.Part.trackNo + 1).ToString())} · 选中 {context.SelectedNotes.Count} 个音符";
@@ -203,7 +204,20 @@ namespace OpenUtau.App.ViewModels.Assistant {
             RefreshContext?.Invoke();
             // Invalid configuration is handled by the same Failed event as a provider failure.
             // Keep that draft so the user can fix their settings and retry it.
-            try { runtime.Send(instruction); if (IsModelConfigured) Input = ""; }
+            try {
+                var attachment = noteAttachment;
+                if (attachment is { Part: { } part, Project: { } project }) {
+                    if (!ReferenceEquals(project, OpenUtau.Core.DocManager.Inst.Project) || !project.parts.Contains(part)
+                            || attachment.SelectedNotes.Any(note => !part.notes.Contains(note))) {
+                        ClearNoteAttachment();
+                        AddLocalError("引用的音符已变化，请重新框选并添加到对话。");
+                        return;
+                    }
+                    instruction += $"\n\n[用户附加的选区：第 {part.trackNo + 1} 轨，声乐片段索引 {project.parts.IndexOf(part)}，共 {attachment.SelectedNotes.Count} 个音符。工具以此选区为当前目标。]";
+                }
+                runtime.Send(instruction, attachment);
+                if (IsModelConfigured) { Input = ""; ClearNoteAttachment(); }
+            }
             catch (Exception ex) { AddLocalError(ex.Message); }
         }
         public void Cancel() { runtime.Cancel(); }
@@ -322,7 +336,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
                 Project(new AgentLoopEvent(kind, item.Text, item.CallId ?? item.Id, Success: item.Success));
             }
             EndTurn("此会话没有记录工具结果。");
-            IsRunning = false; Input = ""; StatusText = ""; IsEffortOpen = false; ShowHistory = false; ShowTools = false; ShowQueue = false;
+            IsRunning = false; Input = ""; ClearNoteAttachment(); StatusText = ""; IsEffortOpen = false; ShowHistory = false; ShowTools = false; ShowQueue = false;
             this.RaisePropertyChanged(nameof(SessionId));
             SyncModels(); SyncPlan();
         }

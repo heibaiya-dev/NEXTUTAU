@@ -3,7 +3,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
-        x:Class="OpenUtau.App.Views.MessageBox" SizeToContent="WidthAndHeight" CanResize="False"
+        x:Class="OpenUtau.App.Views.MessageBox" x:Name="DialogRoot" SizeToContent="WidthAndHeight" CanResize="False"
         Icon="/Assets/open-utau.ico"
         Title="MessageBox" MinWidth="300" MinHeight="150"
         WindowStartupLocation="CenterScreen">
@@ -12,7 +12,7 @@
                 VerticalScrollBarVisibility="Auto"
                 HorizontalScrollBarVisibility="Disabled"
                 AllowAutoHide="False">
-    <Grid Margin="{Binding $parent.WindowDecorationMargin}">
+    <Grid Margin="{Binding #DialogRoot.WindowDecorationMargin}">
       <Grid.RowDefinitions>
         <RowDefinition Height="*"/>
         <RowDefinition Height="50"/>

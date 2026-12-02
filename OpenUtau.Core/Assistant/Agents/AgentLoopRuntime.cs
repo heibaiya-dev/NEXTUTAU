@@ -15,7 +15,7 @@ namespace OpenUtau.Core.Assistant.Agents {
 
     /// <summary>A single consumer owns the session journal through the final disk write. No idle polling or additional model calls.</summary>
     public sealed class AgentLoopRuntime : IDisposable {
-        sealed record Input(string Text, AssistantContext Context, bool Notice = false) {
+        sealed record Input(string Text, AssistantContext Context, bool Notice = false, bool HasAttachment = false) {
             public Guid Id { get; } = Guid.NewGuid();
         }
         readonly object gate = new();
@@ -98,11 +98,11 @@ namespace OpenUtau.Core.Assistant.Agents {
             lock(gate) { RequireIdle(); store.Delete(id); if (session.Id != id) return; }
             NewSessionAsync().GetAwaiter().GetResult();
         }
-        public void Send(string text) {
+        public void Send(string text, AssistantContext? attachment = null) {
             if (string.IsNullOrWhiteSpace(text)) return;
             lock(gate) { if (disposed || switching) throw new InvalidOperationException("会话正在切换或已关闭。");
                 if (queue.Count >= 8) throw new InvalidOperationException("发送队列已满（8 条）。");
-                queue.Enqueue(new(text.Trim(),context)); StartNext(); }
+                queue.Enqueue(new(text.Trim(), attachment ?? context, HasAttachment: attachment != null)); StartNext(); }
             Emit(new(AgentLoopEventKind.QueueChanged));
         }
         // Called under gate. Claim the turn synchronously, before returning control to the UI.
@@ -147,6 +147,9 @@ namespace OpenUtau.Core.Assistant.Agents {
                 IReadOnlyList<(string From,string Message)> Drain() { lock(gate) { var notes = inbox.ToArray(); inbox.Clear(); return notes; } }
                 AssistantContext Target() {
                     if (tools is AssistantToolRegistryPort && !ReferenceEquals(input.Context.Project,DocManager.Inst.Project)) throw new InvalidOperationException("工程已切换，已停止原任务。");
+                    if (input.HasAttachment && (input.Context.Project is not { } project || input.Context.Part is not { } part
+                            || !project.parts.Contains(part) || input.Context.SelectedNotes.Any(note => !part.notes.Contains(note))))
+                        throw new InvalidOperationException("附加的音符已变化，请重新添加到对话。");
                     return input.Context;
                 }
                 var choices = AgentModelCatalog.SubAgentChoices.Select(choice => (Choice: choice, Model: AgentModelCatalog.Find(choice.ModelId)))
@@ -154,7 +157,7 @@ namespace OpenUtau.Core.Assistant.Agents {
                 var engine = new AgentConversationEngine {
                     SummaryModelFactory = () => AgentModelCatalog.SummaryModel is { } summary && summary.Id != config.Id ? makeModel(summary) : null,
                     SubAgentModels = choices.Select(entry => (entry.Choice.ModelId, entry.Model!.Name, entry.Choice.Description)).ToArray(),
-                    IsMain = true, IsWake = input.Notice, MaxRounds = Preferences.Default.AssistantMaxToolRounds,
+                    IsMain = true, IsWake = input.Notice,
                     ContextProvider = Target, Skills = skills, Memory = memory, McpStore = mcpStore, ConfirmAction = ConfirmAction, Emit = Observe,
                     Instructions = Preferences.Default.AssistantCustomInstructions, PlanChanged = _ => Emit(new(AgentLoopEventKind.PlanChanged)),
                     UsageChanged = usage => { session.ContextEstimated = usage == null; session.ContextTokens = usage?.PromptTokens ?? history.Measure(tools.Specs,config).UsedTokens;

@@ -15,6 +15,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using OpenUtau.App.Helpers;
 using OpenUtau.App.Controls;
 using OpenUtau.App.ViewModels;
@@ -1088,6 +1089,10 @@ namespace OpenUtau.App.Views {
         }
 
         void OnKeyDown(object sender, KeyEventArgs args) {
+            // KeyDown (including Space) can bubble before the editor receives TextInput.
+            // Leave typing and text-edit shortcuts to the focused text field, not transport.
+            if (AssistantPanel.IsKeyboardFocusWithin || FocusManager?.GetFocusedElement() is TextBox
+                    || args.Source is Visual source && (source is TextBox || source.GetVisualAncestors().Any(visual => visual is TextBox))) return;
             if (PianoRollContainer.IsKeyboardFocusWithin) {
                 args.Handled = false;
                 return;

@@ -326,6 +326,115 @@ namespace OpenUtau.UiTest {
         }
 
         [Fact]
+        public void TrackTimeRangeCutCopyPasteAndUndoKeepOtherContentInPlace() {
+            HeadlessUi.Run(() => {
+                MainWindowTest.InitCore();
+                var project = OpenUtau.Core.Format.Ustx.Create();
+                var doc = DocManager.Inst;
+                var saved = AssistantToolRegistry.Context;
+                var notesClipboard = doc.NotesClipboard;
+                var temporary = System.IO.Directory.CreateTempSubdirectory("nextutau-range-test-");
+                try {
+                    doc.ExecuteCmd(new LoadProjectNotification(project));
+                    project.tracks.Add(new UTrack(project) { TrackNo = 1 });
+                    var original = new UVoicePart { name = "主唱", position = 0, trackNo = 0, Duration = 600 };
+                    foreach (int position in new[] { 20, 180, 350 }) original.notes.Add(project.CreateNote(60, position, 100));
+                    var untouched = new UVoicePart { name = "和声", position = 260, trackNo = 1, Duration = 500 };
+                    var wavePath = System.IO.Path.Combine(temporary.FullName, "test.wav");
+                    OpenUtau.Core.Format.Wave.WriteMono16Wav(wavePath, new float[44100]);
+                    var audio = new UWavePart { FilePath = wavePath, trackNo = 0, position = 960 };
+                    audio.Load(project); audio.Peaks.GetAwaiter().GetResult(); audio.Validate(new ValidateOptions(), project, project.tracks[0]);
+                    doc.StartUndoGroup();
+                    doc.ExecuteCmd(new AddPartCommand(project, original)); doc.ExecuteCmd(new AddPartCommand(project, untouched));
+                    doc.ExecuteCmd(new AddPartCommand(project, audio)); doc.EndUndoGroup();
+                    AssistantToolRegistry.Context = new AssistantContext { Project = project };
+                    void Call(string name, string args) { var result = AssistantToolRegistry.InvokeJson(name, args); Assert.True(result.Ok, result.Summary); }
+
+                    Call("copy_track_range", """{"track":0,"start_tick":100,"end_tick":400}""");
+                    Assert.Equal(3, project.parts.Count);
+                    Call("paste_track_range", """{"track":1,"tick":1000}""");
+                    var pasted = Assert.IsType<UVoicePart>(project.parts.Last());
+                    Assert.Equal(1000, pasted.position);
+                    Assert.Equal(300, pasted.Duration);
+                    Assert.Equal(new[] { 0, 80, 250 }, pasted.notes.Select(n => n.position));
+                    Assert.Equal(new[] { 20, 100, 50 }, pasted.notes.Select(n => n.duration));
+                    doc.Undo();
+                    Call("delete_track_range", """{"track":0,"start_tick":100,"end_tick":400}""");
+                    var fragments = project.parts.OfType<UVoicePart>().Where(x => x.trackNo == 0).OrderBy(x => x.position).ToArray();
+                    Assert.Equal(2, fragments.Length);
+                    Assert.Equal(100, fragments[0].End);
+                    Assert.Equal(400, fragments[1].position);
+                    Assert.Equal(50, Assert.Single(fragments[1].notes).duration);
+                    Assert.Contains(untouched, project.parts);
+                    Assert.Same(audio, project.parts.Single(x => x is UWavePart));
+                    doc.Undo();
+                    Assert.Same(original, project.parts[0]);
+
+                    Call("delete_track_range", """{"track":0,"start_seconds":1.25,"end_seconds":1.50}""");
+                    var waveFragments = project.parts.OfType<UWavePart>().OrderBy(x => x.position).ToArray();
+                    Assert.Equal(2, waveFragments.Length);
+                    Assert.Equal(project.timeAxis.MsPosToTickPos(1250), waveFragments[0].End);
+                    Assert.Equal(project.timeAxis.MsPosToTickPos(1500), waveFragments[1].position);
+                    Assert.All(waveFragments, x => Assert.Equal(wavePath, x.FilePath));
+                    Assert.Same(audio.Samples, waveFragments[1].Samples);
+                    Assert.Equal(500, waveFragments[1].GetSkipMs(project), 2);
+                    doc.Undo();
+                    Assert.Same(audio, project.parts[2]);
+
+                    Call("copy_notes", """{"part":0,"note_indices":[1]}""");
+                    Call("paste_notes", """{"part":1,"tick":700}""");
+                    Assert.Equal(440, Assert.Single(untouched.notes).position);
+                    doc.Undo();
+                    Assert.Empty(untouched.notes);
+                } finally {
+                    doc.NotesClipboard = notesClipboard;
+                    doc.ExecuteCmd(new LoadProjectNotification(OpenUtau.Core.Format.Ustx.Create()));
+                    AssistantToolRegistry.Context = saved;
+                    temporary.Delete(true);
+                }
+            });
+        }
+
+        [Fact]
+        public void AssistantAttachmentIsNotSentAndSpaceDoesNotTriggerTransport() {
+            HeadlessUi.Run(() => {
+                MainWindowTest.InitCore();
+                var project = OpenUtau.Core.Format.Ustx.Create();
+                var doc = DocManager.Inst;
+                var window = new MainWindow { Width = 1100, Height = 750 };
+                try {
+                    window.Show(); doc.ExecuteCmd(new LoadProjectNotification(project)); HeadlessUi.Flush();
+                    var part = new UVoicePart { name = "参考唱段", Duration = 480, trackNo = 0 };
+                    var note = project.CreateNote(60, 0, 120);
+                    part.notes.Add(note);
+                    doc.StartUndoGroup(); doc.ExecuteCmd(new AddPartCommand(project, part)); doc.EndUndoGroup();
+                    var panel = window.FindControl<AssistantSidebar>("AssistantPanel")!;
+                    window.AddPianoRollNotesToAssistant(part, new[] { note });
+                    Assert.True(SpinWait.SpinUntil(() => { HeadlessUi.Flush(); return panel.ViewModel.Chat.HasNoteAttachment; }, 5000));
+                    Assert.Contains("参考唱段", panel.ViewModel.Chat.NoteAttachmentLabel);
+                    Assert.Empty(panel.ViewModel.Chat.Messages);
+                    var input = panel.FindControl<TextBox>("ChatInputBox")!;
+                    Assert.True(input.Focus());
+                    HeadlessUi.Flush();
+                    // The window's routed handler must leave Space unhandled; text input is a separate event.
+                    ((OpenUtau.App.ViewModels.MainWindowViewModel)window.DataContext!).Page = 1;
+                    var space = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Space, Source = input };
+                    typeof(MainWindow).GetMethod("OnKeyDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly)!
+                        .Invoke(window, new object[] { window, space });
+                    Assert.False(space.Handled);
+                    input.Text = "audio";
+                    input.CaretIndex = input.Text.Length;
+                    window.KeyTextInput(" ");
+                    HeadlessUi.Flush();
+                    Assert.Equal("audio ", input.Text);
+                } finally {
+                    doc.ExecuteCmd(new LoadProjectNotification(OpenUtau.Core.Format.Ustx.Create()));
+                    window.Close();
+                }
+            });
+        }
+
+        [Fact]
         public void AgentCanCreateTrackAndDrawNotesWithoutPianoRollSelection() {
             HeadlessUi.Run(() => {
                 MainWindowTest.InitCore();
@@ -484,7 +593,50 @@ namespace OpenUtau.UiTest {
         }
 
         [Fact]
-        public void ReasoningPickerShowsDeclaredDiscreteOptionsAndCommitsToSession() {
+        public void ToolSummaryKeepsGroupsAndReversesTheSharedFold() {
+            AssistantSidebar? panel = null;
+            Window? window = null;
+            AssistantMessageViewModel? card = null;
+            OpenUtau.App.Controls.ToolActivityFold? fold = null;
+            try {
+                HeadlessUi.Run(() => {
+                    MainWindowTest.InitCore();
+                    panel = new AssistantSidebar();
+                    window = new Window { Width = 330, Height = 490, Content = panel };
+                    window.Show(); HeadlessUi.Flush();
+                    card = AssistantMessageViewModel.Assistant("");
+                    card.AddToolStart("1", "copy_notes");
+                    card.AddToolResult("1", "OK: 已复制音符", true);
+                    card.AddToolStart("2", "paste_notes");
+                    string secondTool = Assert.Single(card.ToolSummary, choice => choice.Key == "paste_notes").Title;
+                    card.AddToolStart("3", "copy_notes");
+                    Assert.Equal("×2", card.ToolSummary[0].CountSuffix);
+                    Assert.Equal(secondTool, card.ToolSummary[1].Title);
+                    panel.ViewModel.Chat.Messages.Add(card);
+                    HeadlessUi.Flush();
+                    fold = panel.GetVisualDescendants().OfType<OpenUtau.App.Controls.ToolActivityFold>().First();
+                    Assert.InRange(fold.Bounds.Height, 0, .5);
+                    card.IsExpanded = true; HeadlessUi.Flush();
+                    card.IsExpanded = false; HeadlessUi.Flush();
+                    card.IsExpanded = true; HeadlessUi.Flush();
+                    Assert.True(fold.IsExpanded);
+                });
+                Thread.Sleep(350); // Allow the headless dispatcher to deliver its native timer between UI turns.
+                HeadlessUi.Run(() => {
+                    HeadlessUi.Flush();
+                    Assert.True(fold!.Bounds.Height > 60, $"Expanded height: {fold.Bounds.Height}; desired: {fold.DesiredSize.Height}; content: {fold.Child?.DesiredSize.Height}");
+                    card!.AddToolResult("2", "ERROR: 目标位置无效\n完整说明", false);
+                    Assert.True(card.IsExpanded);
+                    card.IsExpanded = false;
+                    HeadlessUi.Flush();
+                });
+                Thread.Sleep(350);
+                HeadlessUi.Run(() => { HeadlessUi.Flush(); Assert.InRange(fold!.Bounds.Height, 0, .5); });
+            } finally { HeadlessUi.Run(() => window?.Close()); }
+        }
+
+        [Fact]
+        public void ReasoningSliderSnapsToDeclaredOptionsAndCommitsToSession() {
             HeadlessUi.Run(() => {
                 MainWindowTest.InitCore();
                 var prefs = Preferences.Default;
@@ -507,14 +659,21 @@ namespace OpenUtau.UiTest {
                     try {
                         HeadlessUi.Errors.Clear();
                         window.Show(); HeadlessUi.Flush();
-                        var levels = picker.FindControl<StackPanel>("EffortItems")!.Children.OfType<Button>().ToArray();
-                        Assert.Equal(5, levels.Length);
-                        Assert.Equal("跟随模型设置，已选中", Avalonia.Automation.AutomationProperties.GetName(levels[0]));
-                        Assert.True(levels[0].GetVisualDescendants().OfType<PathIcon>().Single().Data != null);
-                        Assert.All(levels, level => Assert.True(level.Bounds.Height >= 36));
+                        var slider = picker.FindControl<Slider>("EffortSlider")!;
+                        Assert.Equal(4, slider.Maximum);
+                        Assert.Equal(0, slider.Value);
+                        Assert.Equal(1, slider.TickFrequency);
+                        Assert.True(slider.IsSnapToTickEnabled);
+                        var apply = picker.FindControl<Button>("ApplyEffortButton")!;
+                        Assert.False(apply.IsEnabled);
                         bool hide = false;
                         picker.HideRequested += (_, _) => hide = true;
-                        Click(window, levels[3]);
+                        slider.Value = 3;
+                        HeadlessUi.Flush();
+                        Assert.Equal("高", picker.FindControl<TextBlock>("EffortReadout")!.Text);
+                        Assert.Null(runtime.CurrentModel?.ReasoningEffort);
+                        Assert.True(apply.IsEnabled);
+                        Click(window, apply);
                         Assert.True(hide);
                         Assert.Equal("high", runtime.CurrentModel?.ReasoningEffort);
                         window.Content = picker = new ReasoningEffortPopover(chat);
@@ -522,8 +681,8 @@ namespace OpenUtau.UiTest {
                         window.MouseMove(new Point(4, 4));
                         HeadlessUi.Flush();
                         HeadlessUi.SaveScreenshot(window, "AssistantReasoningPicker");
-                        var current = picker.FindControl<StackPanel>("EffortItems")!.Children.OfType<Button>().Single(b => b.Classes.Contains("selected"));
-                        Assert.Equal("高，已选中", Avalonia.Automation.AutomationProperties.GetName(current));
+                        Assert.Equal(3, picker.FindControl<Slider>("EffortSlider")!.Value);
+                        Assert.Equal("高", picker.FindControl<TextBlock>("EffortReadout")!.Text);
                         var modelButton = picker.FindControl<Button>("ModelButton")!;
                         Click(window, modelButton);
                         Assert.True(chat.IsModelListOpen);

@@ -245,6 +245,11 @@ namespace OpenUtau.App.Views {
             else FocusInput();
         }
 
+        void OnRemoveNoteAttachment(object? sender, RoutedEventArgs e) {
+            ViewModel.Chat.ClearNoteAttachment();
+            FocusInput();
+        }
+
         void OnCloseToolsClick(object? sender, RoutedEventArgs e) {
             ViewModel.Chat.ShowTools = false;
             FocusInput();

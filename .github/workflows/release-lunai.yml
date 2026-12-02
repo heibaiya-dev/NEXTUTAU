@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "NEXTUTAU version (YY.N-AlphaVn, YY.N-BetaVn, YY.N-RCVn or YY.N-Release)"
+        description: "NEXTUTAU version: YY.N[.N...][-AlphaVn|-BetaVn|-CanaryVn|-SnapshotVn]; stable has no suffix"
         required: true
         default: "26.1-AlphaV1"
         type: string

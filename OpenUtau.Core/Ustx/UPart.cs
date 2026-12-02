@@ -587,6 +587,30 @@ namespace OpenUtau.Core.Ustx {
             return part;
         }
 
+        /// <summary>Creates a metadata-only excerpt using the same source samples and file.</summary>
+        internal UWavePart SliceAt(UProject project, int from, int to, int destination, int track) {
+            var axis = project.timeAxis;
+            double fileStart = axis.TickPosToMsPos(position - skip);
+            double sourceStart = axis.TickPosToMsPos(from);
+            double sliceMs = axis.TickPosToMsPos(to) - sourceStart;
+            double destinationMs = axis.TickPosToMsPos(destination);
+            int origin = from == destination ? position - skip : axis.MsPosToTickPos(destinationMs - (sourceStart - fileStart));
+            int fileEnd = axis.MsPosToTickPos(axis.TickPosToMsPos(origin) + fileDurationMs);
+            int desiredEnd = from == destination ? to : axis.MsPosToTickPos(destinationMs + sliceMs);
+            desiredEnd = Math.Clamp(desiredEnd, destination, Math.Max(destination, fileEnd));
+            int length = desiredEnd - destination;
+            var copy = new UWavePart {
+                _filePath = _filePath, name = name, comment = comment, relativePath = relativePath,
+                trackNo = track, position = destination, fileDurationMs = fileDurationMs,
+                skip = Math.Max(0, destination - origin), trim = Math.Max(0, fileEnd - desiredEnd), duration = length,
+                fadein = from == position ? fadein : 0,
+                fadeout = to == End ? fadeout : 0,
+                Missing = Missing, Samples = Samples, Peaks = Peaks, channels = channels,
+                sampleRate = sampleRate, peaksSampleRate = peaksSampleRate,
+            };
+            return copy;
+        }
+
         private readonly object loadLockObj = new object();
         public void Load(UProject project) {
             try {

@@ -27,6 +27,20 @@ namespace OpenUtau.App.Views {
             await SetAssistantSidebarVisibleAsync(false);
         }
 
+        public async void AddPianoRollNotesToAssistant(UVoicePart part, IReadOnlyList<UNote> notes) {
+            var project = DocManager.Inst.Project;
+            if (project == null || !project.parts.Contains(part)) return;
+            var selected = notes.Where(part.notes.Contains).Distinct().OrderBy(note => note.position).ToArray();
+            if (selected.Length == 0) return;
+            AssistantPanel.ViewModel.SelectedTab = ViewModels.Assistant.AssistantSidebarTab.Operate;
+            AssistantPanel.ViewModel.IsTaskCenterOpen = false;
+            await SetAssistantSidebarVisibleAsync(true);
+            if (!assistantOpen || !ReferenceEquals(project, DocManager.Inst.Project) || !project.parts.Contains(part)) return;
+            AssistantPanel.ViewModel.Chat.AttachNotes(new AssistantContext { Project = project, Part = part, SelectedNotes = selected });
+            Activate();
+            AssistantPanel.FocusInput();
+        }
+
         async System.Threading.Tasks.Task SetAssistantSidebarVisibleAsync(bool show) {
             if (assistantOpen == show) {
                 return;

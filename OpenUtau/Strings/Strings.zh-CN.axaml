@@ -66,6 +66,7 @@
   <system:String x:Key="command.track.singer">修改音轨歌手</system:String>
   <system:String x:Key="command.vibrato.edit">编辑颤音</system:String>
 
+  <system:String x:Key="context.note.addtoassistant">添加到对话</system:String>
   <system:String x:Key="context.note.clearcache">清除当前乐句的缓存</system:String>
   <system:String x:Key="context.note.copy">复制音符</system:String>
   <system:String x:Key="context.note.delete">删除音符</system:String>
