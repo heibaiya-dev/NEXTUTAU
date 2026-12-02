@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using OpenUtau.Core.Util;
@@ -16,7 +14,7 @@ namespace OpenUtau.Core.Assistant.Agents {
             if (AllowAnonymous) return "";
             if (KeyEnvironment.Length != 0) return Environment.GetEnvironmentVariable(KeyEnvironment)?.Trim() ?? "";
             if (ProtectedKey.Length == 0 || !OperatingSystem.IsWindows()) return "";
-            try { return ChannelKeyProtection.Unprotect(ProtectedKey); }
+            try { return AgentSecretProtection.Unprotect(ProtectedKey); }
             catch (Exception e) when (e is FormatException or CryptographicException) { return ""; }
         }
         public AgentModelConfiguration Resolve(AgentModelConfiguration model) => Resolve(model, ResolveKey());
@@ -25,7 +23,7 @@ namespace OpenUtau.Core.Assistant.Agents {
             Enabled = model.Enabled && Enabled, AllowAnonymous = AllowAnonymous,
         };
         public AgentModelChannel WithNewKey(string key) => this with {
-            ProtectedKey = ChannelKeyProtection.Protect(key), KeyEnvironment = "", AllowAnonymous = false,
+            ProtectedKey = AgentSecretProtection.Protect(key), KeyEnvironment = "", AllowAnonymous = false,
         };
     }
 
@@ -127,47 +125,5 @@ namespace OpenUtau.Core.Assistant.Agents {
 
         public static string NewChannelId() => "channel-" + Guid.NewGuid().ToString("N");
         public static string NewModelId() => NewId();
-    }
-
-    // Current-user DPAPI keeps raw credentials out of the registry JSON. Other platforms can use an environment variable.
-    static class ChannelKeyProtection {
-        [StructLayout(LayoutKind.Sequential)]
-        struct Blob { public int Size; public IntPtr Data; }
-        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        static extern bool CryptProtectData(ref Blob input, string? description, IntPtr entropy, IntPtr reserved,
-            IntPtr prompt, int flags, out Blob output);
-        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        static extern bool CryptUnprotectData(ref Blob input, IntPtr description, IntPtr entropy, IntPtr reserved,
-            IntPtr prompt, int flags, out Blob output);
-        [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr mem);
-
-        public static string Protect(string text) => Convert.ToBase64String(Transform(Encoding.UTF8.GetBytes(text), true));
-        public static string Unprotect(string text) {
-            var bytes = Transform(Convert.FromBase64String(text), false);
-            try { return Encoding.UTF8.GetString(bytes); }
-            finally { CryptographicOperations.ZeroMemory(bytes); }
-        }
-        static byte[] Transform(byte[] bytes, bool protect) {
-            if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("此平台请使用环境变量提供 API Key。");
-            var input = new Blob { Size = bytes.Length, Data = Marshal.AllocHGlobal(bytes.Length) };
-            Blob output = default;
-            try {
-                Marshal.Copy(bytes, 0, input.Data, bytes.Length);
-                bool ok = protect ? CryptProtectData(ref input, null, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, out output)
-                    : CryptUnprotectData(ref input, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, out output);
-                if (!ok) throw new CryptographicException("无法读取或保护当前 Windows 用户的渠道密钥。");
-                var result = new byte[output.Size];
-                Marshal.Copy(output.Data, result, 0, output.Size);
-                return result;
-            } finally {
-                CryptographicOperations.ZeroMemory(bytes);
-                Marshal.Copy(bytes, 0, input.Data, input.Size);
-                Marshal.FreeHGlobal(input.Data);
-                if (output.Data != IntPtr.Zero) {
-                    if (!protect && output.Size > 0) Marshal.Copy(new byte[output.Size], 0, output.Data, output.Size);
-                    LocalFree(output.Data);
-                }
-            }
-        }
     }
 }

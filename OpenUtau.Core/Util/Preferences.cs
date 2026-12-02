@@ -438,7 +438,15 @@ namespace OpenUtau.Core.Util {
             public string AssistantCustomInstructions = string.Empty;
             public bool AssistantMemoryEnabled = true;
             public bool AssistantAllowSkillCreation = true;
-            public bool AssistantBingEnabled = true;
+            /// <summary>Keep the old JSON key so existing installs carry their search permission over.</summary>
+            [JsonProperty("AssistantBingEnabled")]
+            public bool AssistantWebSearchEnabled = true;
+            public string AssistantWebSearchMode = "api";
+            public string AssistantWebSearchProvider = "keenable";
+            public string AssistantWebSearchCustomUrl = string.Empty;
+            public string AssistantWebSearchCustomProtocol = "brave";
+            public string AssistantWebSearchEndpoint = "cn";
+            public string AssistantWebSearchKeySlots = string.Empty;
             public bool AssistantFetchEnabled = true;
             public bool LoadDeepFolderSinger = true;
             public bool PreferCommaSeparator = false;

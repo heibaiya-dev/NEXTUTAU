@@ -164,11 +164,62 @@
                 <TextBlock Text="网页访问" Classes="section"/>
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel Spacing="3">
-                    <TextBlock Text="必应搜索" FontWeight="SemiBold"/>
-                    <TextBlock Classes="note" Text="允许 Agent 向必应发送搜索词，查找相关网页。"/>
+                    <TextBlock Text="网络搜索" FontWeight="SemiBold"/>
+                    <TextBlock Classes="note" Text="允许 Agent 搜索公开网页。默认使用 Keenable 免 Key 接口。"/>
                   </StackPanel>
-                  <ToggleSwitch Grid.Column="1" x:Name="BingSwitch" Classes="permission" AutomationProperties.Name="允许必应搜索"/>
+                  <ToggleSwitch Grid.Column="1" x:Name="SearchEnabledSwitch" Classes="permission" AutomationProperties.Name="允许网络搜索"/>
                 </Grid>
+                <StackPanel x:Name="SearchSettingsPanel" Spacing="10" Margin="0,4,0,0">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                    <StackPanel Spacing="3">
+                      <TextBlock Text="搜索方式" FontWeight="SemiBold"/>
+                      <TextBlock Classes="note" Text="搜索 API 开箱即用；裸抓 Bing HTML 作为备用。"/>
+                    </StackPanel>
+                    <ComboBox Grid.Column="1" x:Name="SearchModeBox" Width="190" AutomationProperties.Name="搜索方式">
+                      <ComboBoxItem Content="搜索 API"/>
+                      <ComboBoxItem Content="裸抓 Bing HTML"/>
+                    </ComboBox>
+                  </Grid>
+                  <Grid x:Name="SearchEndpointRow" ColumnDefinitions="*,Auto" ColumnSpacing="20" IsVisible="False">
+                    <StackPanel Spacing="3">
+                      <TextBlock Text="搜索端点" FontWeight="SemiBold"/>
+                      <TextBlock Classes="note" Text="cn.bing.com 对混合中英文查询更稳定。"/>
+                    </StackPanel>
+                    <ComboBox Grid.Column="1" x:Name="SearchEndpointBox" Width="190" AutomationProperties.Name="搜索端点">
+                      <ComboBoxItem Content="cn.bing.com（推荐）"/>
+                      <ComboBoxItem Content="www.bing.com"/>
+                    </ComboBox>
+                  </Grid>
+                  <Grid x:Name="SearchProviderRow" ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                    <StackPanel Spacing="3">
+                      <TextBlock Text="搜索 API 提供商" FontWeight="SemiBold"/>
+                      <TextBlock Classes="note" Text="独立搜索引擎接口，不是 OpenAI 对话格式。"/>
+                    </StackPanel>
+                    <ComboBox Grid.Column="1" x:Name="SearchProviderBox" Width="190" AutomationProperties.Name="搜索 API 提供商">
+                      <ComboBoxItem Content="Keenable（免 Key）"/>
+                      <ComboBoxItem Content="Brave Search"/>
+                      <ComboBoxItem Content="Tavily"/>
+                      <ComboBoxItem Content="DeepSeek 搜索"/>
+                      <ComboBoxItem Content="自定义"/>
+                    </ComboBox>
+                  </Grid>
+                  <StackPanel x:Name="SearchKeyPanel" Spacing="4">
+                    <TextBlock Text="API Key" FontWeight="SemiBold"/>
+                    <TextBox x:Name="SearchKeyBox" PasswordChar="●" AutomationProperties.Name="搜索 API Key"/>
+                    <TextBlock x:Name="SearchKeyHint" Classes="note"/>
+                    <Button x:Name="SearchClearKeyButton" Content="清除已保存的 Key" HorizontalAlignment="Left" IsVisible="False" Click="OnClearSearchKey"/>
+                  </StackPanel>
+                  <StackPanel x:Name="SearchCustomPanel" Spacing="6" IsVisible="False">
+                    <TextBlock Text="自定义接口地址" FontWeight="SemiBold"/>
+                    <TextBox x:Name="SearchCustomUrlBox" PlaceholderText="https://search.example.com/v1/search" AutomationProperties.Name="自定义搜索接口地址"/>
+                    <TextBlock Text="兼容协议" FontWeight="SemiBold"/>
+                    <ComboBox x:Name="SearchCustomProtocolBox" HorizontalAlignment="Stretch" AutomationProperties.Name="自定义搜索协议">
+                      <ComboBoxItem Content="Brave 格式"/>
+                      <ComboBoxItem Content="Tavily 格式"/>
+                      <ComboBoxItem Content="DeepSeek 格式"/>
+                    </ComboBox>
+                  </StackPanel>
+                </StackPanel>
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20" Margin="0,8,0,0">
                   <StackPanel Spacing="3">
                     <TextBlock Text="读取网页（Fetch）" FontWeight="SemiBold"/>
