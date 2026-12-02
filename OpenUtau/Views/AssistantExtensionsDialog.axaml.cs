@@ -21,6 +21,7 @@ namespace OpenUtau.App.Views {
         AgentSkillInfo? currentSkill;
         CancellationTokenSource? importing;
         bool refreshingSkills, closed;
+        bool searchInitialized, clearSearchKey;
 
         public AssistantExtensionsDialog() : this(new AgentSkillRegistry(), AgentMcpStore.Default,
             Preferences.Default, Preferences.Save, AgentMcpManager.TestAsync) { }
@@ -46,10 +47,25 @@ namespace OpenUtau.App.Views {
                 ShowServer(McpList.SelectedItem as Entry<AgentMcpServer>);
             };
             TransportBox.SelectionChanged += (_, _) => UpdateTransport();
-            BingSwitch.IsChecked = preferences.AssistantBingEnabled;
+            SearchEnabledSwitch.IsCheckedChanged += (_, _) => UpdateSearchFields();
+            SearchModeBox.SelectionChanged += (_, _) => UpdateSearchFields();
+            SearchProviderBox.SelectionChanged += (_, _) => {
+                clearSearchKey = false;
+                SearchKeyBox.Text = string.Empty;
+                UpdateSearchFields();
+            };
             FetchSwitch.IsChecked = preferences.AssistantFetchEnabled;
             CreateSkillsSwitch.IsChecked = preferences.AssistantAllowSkillCreation;
             DelegateSwitch.IsChecked = preferences.AssistantAllowSubAgents;
+            var search = AgentWebSearchSettings.Load(preferences);
+            SearchEnabledSwitch.IsChecked = search.Enabled;
+            SearchModeBox.SelectedIndex = search.Mode == AgentWebSearchMode.Html ? 1 : 0;
+            SearchEndpointBox.SelectedIndex = search.HtmlEndpoint == "www" ? 1 : 0;
+            SearchProviderBox.SelectedIndex = (int)search.Provider;
+            SearchCustomUrlBox.Text = search.CustomUrl;
+            SearchCustomProtocolBox.SelectedIndex = (int)search.CustomProtocol;
+            searchInitialized = true;
+            UpdateSearchFields();
             LoadSkills();
             LoadServers(); // Both indices are local reads. Opening never tests a server.
             UpdateStatus();
@@ -63,6 +79,38 @@ namespace OpenUtau.App.Views {
         void UpdateStatus() {
             int tab = ExtensionTabs.SelectedIndex;
             StatusText.Text = tab >= 0 && tab < status.Length ? status[tab] : string.Empty;
+        }
+
+        AgentWebSearchProvider SelectedSearchProvider => SearchProviderBox.SelectedIndex switch {
+            1 => AgentWebSearchProvider.Brave,
+            2 => AgentWebSearchProvider.Tavily,
+            3 => AgentWebSearchProvider.Deepseek,
+            4 => AgentWebSearchProvider.Custom,
+            _ => AgentWebSearchProvider.Keenable,
+        };
+
+        void UpdateSearchFields() {
+            if (!searchInitialized) return;
+            bool enabled = SearchEnabledSwitch.IsChecked == true;
+            bool html = SearchModeBox.SelectedIndex == 1;
+            SearchSettingsPanel.IsVisible = enabled;
+            SearchEndpointRow.IsVisible = enabled && html;
+            SearchProviderRow.IsVisible = enabled && !html;
+            SearchKeyPanel.IsVisible = enabled && !html;
+            SearchCustomPanel.IsVisible = enabled && !html && SelectedSearchProvider == AgentWebSearchProvider.Custom;
+            if (enabled && !html) {
+                var provider = SelectedSearchProvider;
+                SearchKeyHint.Text = AgentWebSearchSettings.KeyHint(provider);
+                SearchKeyBox.PlaceholderText = AgentWebSearchSettings.KeyPlaceholder(preferences, provider);
+                SearchClearKeyButton.IsVisible = AgentWebSearchSettings.HasKey(preferences, provider) && !clearSearchKey;
+            }
+        }
+
+        void OnClearSearchKey(object? sender, RoutedEventArgs e) {
+            clearSearchKey = true;
+            SearchKeyBox.Text = string.Empty;
+            SearchClearKeyButton.IsVisible = false;
+            SearchKeyHint.Text = "保存后将清除此提供商已保存的 Key。";
         }
 
         bool LoadSkills(string? select = null) {
@@ -157,17 +205,47 @@ namespace OpenUtau.App.Views {
         };
 
         void OnSavePermissions(object? sender, RoutedEventArgs e) {
-            var old = (preferences.AssistantBingEnabled, preferences.AssistantFetchEnabled, preferences.AssistantAllowSkillCreation);
+            bool oldEnabled = preferences.AssistantWebSearchEnabled;
+            string oldMode = preferences.AssistantWebSearchMode;
+            string oldProvider = preferences.AssistantWebSearchProvider;
+            string oldCustomUrl = preferences.AssistantWebSearchCustomUrl;
+            string oldCustomProtocol = preferences.AssistantWebSearchCustomProtocol;
+            string oldEndpoint = preferences.AssistantWebSearchEndpoint;
+            string oldKeySlots = preferences.AssistantWebSearchKeySlots;
+            bool oldFetch = preferences.AssistantFetchEnabled;
+            bool oldCreateSkills = preferences.AssistantAllowSkillCreation;
+            bool oldSubAgents = preferences.AssistantAllowSubAgents;
             try {
-                preferences.AssistantBingEnabled = BingSwitch.IsChecked == true;
+                var mode = SearchModeBox.SelectedIndex == 1 ? AgentWebSearchMode.Html : AgentWebSearchMode.Api;
+                var protocol = SearchCustomProtocolBox.SelectedIndex switch {
+                    1 => AgentSearchApiProtocol.Tavily,
+                    2 => AgentSearchApiProtocol.Deepseek,
+                    _ => AgentSearchApiProtocol.Brave,
+                };
+                AgentWebSearchSettings.Save(preferences, SearchEnabledSwitch.IsChecked == true, mode, SelectedSearchProvider,
+                    SearchKeyBox.Text ?? string.Empty, clearSearchKey, SearchCustomUrlBox.Text ?? string.Empty, protocol,
+                    SearchEndpointBox.SelectedIndex == 1 ? "www" : "cn");
                 preferences.AssistantFetchEnabled = FetchSwitch.IsChecked == true;
                 preferences.AssistantAllowSkillCreation = CreateSkillsSwitch.IsChecked == true;
                 preferences.AssistantAllowSubAgents = DelegateSwitch.IsChecked == true;
                 persistPreferences();
-                SetStatus(2, "网页与技能权限已保存。");
-            } catch (Exception) {
-                (preferences.AssistantBingEnabled, preferences.AssistantFetchEnabled, preferences.AssistantAllowSkillCreation) = old;
-                SetStatus(2, "权限未保存。请检查本机配置目录是否可写，再试一次。");
+                clearSearchKey = false;
+                SearchKeyBox.Text = string.Empty;
+                UpdateSearchFields();
+                SetStatus(2, "网页、搜索与技能权限已保存。");
+            } catch (Exception ex) {
+                preferences.AssistantWebSearchEnabled = oldEnabled;
+                preferences.AssistantWebSearchMode = oldMode;
+                preferences.AssistantWebSearchProvider = oldProvider;
+                preferences.AssistantWebSearchCustomUrl = oldCustomUrl;
+                preferences.AssistantWebSearchCustomProtocol = oldCustomProtocol;
+                preferences.AssistantWebSearchEndpoint = oldEndpoint;
+                preferences.AssistantWebSearchKeySlots = oldKeySlots;
+                preferences.AssistantFetchEnabled = oldFetch;
+                preferences.AssistantAllowSkillCreation = oldCreateSkills;
+                preferences.AssistantAllowSubAgents = oldSubAgents;
+                SetStatus(2, ex is ArgumentException or PlatformNotSupportedException or System.Security.Cryptography.CryptographicException
+                    ? ex.Message : "权限未保存。请检查本机配置目录是否可写，再试一次。");
             }
         }
 

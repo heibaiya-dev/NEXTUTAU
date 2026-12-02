@@ -43,7 +43,7 @@ namespace OpenUtau.Core.Assistant.Agents {
                 AgentTeamToolset.ReadSkill => Skills != null,
                 AgentTeamToolset.Remember => IsMain && mode != AgentExecutionMode.Plan && Memory != null && p.AssistantMemoryEnabled,
                 AgentTeamToolset.ReadHistory => history.HasArchive,
-                AgentWebTools.Search => p.AssistantBingEnabled, AgentWebTools.Fetch => p.AssistantFetchEnabled,
+                AgentWebTools.Search => p.AssistantWebSearchEnabled, AgentWebTools.Fetch => p.AssistantFetchEnabled,
                 _ => true,
             };
         }
