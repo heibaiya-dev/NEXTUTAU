@@ -1,167 +1,105 @@
 using System;
+using System.Collections.ObjectModel;
 using System.Linq;
-using System.Net.Http;
-using System.Text.Json;
-using System.Threading;
+using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using OpenUtau.Core.Assistant.Agents;
-using OpenUtau.Core.Util;
 
 namespace OpenUtau.App.Views {
     public partial class AssistantModelDialog : Window {
-        CancellationTokenSource? testCancellation;
-        bool closed;
-
+        sealed record ChannelRow(string Id, string Name, string Endpoint, bool Enabled, string Summary, bool CanMoveUp, bool CanMoveDown);
+        sealed record Option(string Id, string Label) { public override string ToString() => Label; }
+        sealed class Candidate(string id, string label, string description) {
+            public string Id => id;
+            public string Label => label;
+            public string Description { get; set; } = description;
+        }
+        readonly ObservableCollection<Candidate> candidates = new();
+        Option[] options = Array.Empty<Option>();
+        bool updating, slotsChanged;
         public AssistantModelDialog() {
             InitializeComponent();
-            UseLlmSwitch.IsChecked = Preferences.Default.AssistantUseLlm;
-            EndpointBox.Text = Preferences.Default.AssistantLlmEndpoint;
-            ModelBox.Text = Preferences.Default.AssistantLlmModel;
-            KeyBox.Text = Preferences.Default.AssistantLlmKey;
-            ReasoningEffortBox.SelectedIndex = Preferences.Default.AssistantLlmReasoningEffort switch {
-                "low" => 1,
-                "medium" => 2,
-                "high" => 3,
-                _ => 0,
-            };
-
-            // A successful test only applies to the exact fields that were tested.
-            UseLlmSwitch.IsCheckedChanged += OnConfigurationChanged;
-            EndpointBox.TextChanged += OnConfigurationChanged;
-            ModelBox.TextChanged += OnConfigurationChanged;
-            KeyBox.TextChanged += OnConfigurationChanged;
-            ReasoningEffortBox.SelectionChanged += OnConfigurationChanged;
+            AgentModelCatalog.MigrateChannelsIfPossible();
+            CandidatesList.ItemsSource = candidates;
+            Refresh();
         }
-
-        AgentModelConfiguration ReadConfiguration() => new(
-            EndpointBox.Text?.Trim() ?? string.Empty,
-            ModelBox.Text?.Trim() ?? string.Empty,
-            KeyBox.Text?.Trim() ?? string.Empty,
-            UseLlmSwitch.IsChecked == true,
-            (ReasoningEffortBox.SelectedItem as ComboBoxItem)?.Tag as string);
-
-        void OnConfigurationChanged(object? sender, RoutedEventArgs args) {
-            StatusPanel.IsVisible = false;
-        }
-
-        void ShowStatus(string text) {
-            StatusText.Text = text;
-            StatusPanel.IsVisible = true;
-        }
-
-        void SetTesting(bool testing) {
-            TestButton.IsEnabled = !testing;
-            SaveButton.IsEnabled = !testing;
-            UseLlmSwitch.IsEnabled = !testing;
-            EndpointBox.IsEnabled = !testing;
-            ModelBox.IsEnabled = !testing;
-            KeyBox.IsEnabled = !testing;
-            ReasoningEffortBox.IsEnabled = !testing;
-        }
-
-        async void OnTestClick(object? sender, RoutedEventArgs args) {
-            var configuration = ReadConfiguration();
-            if (!configuration.IsValid) {
-                ShowStatus(configuration.ValidationError);
-                return;
+        void Refresh() {
+            var models = AgentModelCatalog.Models;
+            var channels = AgentModelCatalog.Channels;
+            ChannelList.ItemsSource = channels.Select((ch, i) => new ChannelRow(ch.Id, ch.Name, ch.Endpoint, ch.Enabled,
+                $"{models.Count(m => m.ChannelId == ch.Id)} 个模型 · " + (!ch.Enabled ? "已禁用" : ch.AllowAnonymous ? "无需密钥" : ch.HasKey ? "已配置密钥" : "缺少密钥"),
+                i > 0, i < channels.Count - 1)).ToArray();
+            EmptyChannels.IsVisible = channels.Count == 0;
+            LegacyList.ItemsSource = models.Where(model => string.IsNullOrEmpty(model.ChannelId)).ToArray();
+            options = models.Where(model => model.IsValid).Select(model => new Option(model.Id, $"{model.Provider} / {model.Name}")).ToArray();
+            updating = true;
+            FillSlot(DefaultModelBox, "自动选择可用模型", AgentModelCatalog.Selected?.Id ?? "");
+            FillSlot(SummaryModelBox, "跟随会话模型", AgentModelCatalog.SummaryModelId);
+            candidates.Clear();
+            foreach (var candidate in AgentModelCatalog.SubAgentChoices) {
+                var model = models.FirstOrDefault(m => m.Id == candidate.ModelId);
+                if (model != null) candidates.Add(new(candidate.ModelId,
+                    $"{model.Provider} / {model.Name}" + (model.IsValid ? "" : "（不可用）"), candidate.Description));
             }
-
-            SetTesting(true);
-            ShowStatus("正在请求模型并检查回复…");
-            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(55));
-            testCancellation = cancellation;
-            try {
-                // Read an isolated form snapshot: never write unsaved values into global prefs.
-                using var client = new AgentModelClient(configuration);
-                var specs = AssistantToolRegistryPort.Shared.Specs;
-                var turn = await client.CompleteAsync(
-                    new[] {
-                        AgentMessage.System("你是编辑助手。请根据请求调用提供的工具；不要执行或编造其他操作。"),
-                        AgentMessage.User("返回工程概况"),
-                    },
-                    specs,
-                    cancellation.Token);
-                bool recognizedToolCall = turn.ToolCalls.Any(call =>
-                    specs.Any(spec => string.Equals(spec.Name, call.Name, StringComparison.Ordinal)));
-                if (!closed) {
-                    if (recognizedToolCall) {
-                        ShowStatus("连接成功：模型已返回可识别的工具调用（未执行工具）。");
-                    } else if (!string.IsNullOrWhiteSpace(turn.Text)) {
-                        ShowStatus("连接成功：模型已返回回复，但尚未验证工具调用能力。");
-                    } else {
-                        ShowStatus("服务已返回，但模型没有有效回复或可识别的工具调用。");
-                    }
-                }
-            } catch (OperationCanceledException) {
-                if (!closed) {
-                    ShowStatus("连接测试超时，请检查地址、网络或模型服务状态。");
-                }
-            } catch (HttpRequestException e) {
-                if (!closed) {
-                    ShowStatus("连接测试失败：网络请求错误。" + Redact(e.Message, configuration.ApiKey));
-                }
-            } catch (JsonException) {
-                if (!closed) {
-                    ShowStatus("连接测试失败：服务返回的内容不是有效的模型响应 JSON。");
-                }
-            } catch (Exception e) {
-                if (!closed) {
-                    ShowStatus("连接测试失败：" + DescribeFailure(e, configuration.ApiKey));
-                }
-            } finally {
-                testCancellation = null;
-                if (!closed) {
-                    SetTesting(false);
-                }
+            RefreshCandidateOptions();
+            updating = slotsChanged = false;
+        }
+        void FillSlot(ComboBox box, string fallback, string id) {
+            var list = new[] { new Option("", fallback) }.Concat(options).ToList();
+            if (!string.IsNullOrEmpty(id) && !list.Any(option => option.Id == id)) list.Add(new(id, "已配置的模型不可用"));
+            box.ItemsSource = list;
+            box.SelectedItem = list.FirstOrDefault(option => option.Id == id) ?? list[0];
+        }
+        void RefreshCandidateOptions() => AddCandidateBox.ItemsSource = options.Where(option => !candidates.Any(c => c.Id == option.Id)).ToArray();
+        void OnSlotsChanged(object? sender, SelectionChangedEventArgs e) { if (!updating) slotsChanged = true; }
+        void SaveSlots() {
+            AgentModelCatalog.SetModelSlots((DefaultModelBox.SelectedItem as Option)?.Id ?? "",
+                (SummaryModelBox.SelectedItem as Option)?.Id ?? "", candidates.Select(c => new AgentSubAgentModelChoice(c.Id, c.Description.Trim())));
+            slotsChanged = false;
+        }
+        void OnSaveSlots(object? sender, RoutedEventArgs e) { SaveSlots(); ServiceStatus.Text = "模型分配已保存。"; }
+        void OnAddCandidate(object? sender, RoutedEventArgs e) {
+            if (AddCandidateBox.SelectedItem is not Option choice) return;
+            candidates.Add(new(choice.Id, choice.Label, "")); slotsChanged = true; RefreshCandidateOptions();
+        }
+        void OnRemoveCandidate(object? sender, RoutedEventArgs e) {
+            if (sender is Button { Tag: string id } && candidates.FirstOrDefault(c => c.Id == id) is Candidate item) {
+                candidates.Remove(item); slotsChanged = true; RefreshCandidateOptions();
             }
         }
-
-        // Never log credentials or display a server body that might echo the API key.
-        static string DescribeFailure(Exception error, string apiKey) {
-            const string httpPrefix = "模型请求失败 HTTP ";
-            if (error.Message.StartsWith(httpPrefix, StringComparison.Ordinal)) {
-                string remainder = error.Message.Substring(httpPrefix.Length);
-                string status = new string(remainder.TakeWhile(char.IsDigit).ToArray());
-                string advice = status switch {
-                    "401" => "请检查 API Key 是否正确。",
-                    "403" => "请检查 API Key 的权限。",
-                    "404" => "请检查 API 地址和模型名称。",
-                    "429" => "请求受到限流，请稍后再试。",
-                    _ => "请检查模型服务、API 地址和模型名称。",
-                };
-                return $"模型服务返回 HTTP {status}。{advice}";
+        async void OnExtensions(object? sender, RoutedEventArgs e) => await new AssistantExtensionsDialog().ShowDialog(this);
+        async void OnAddChannel(object? sender, RoutedEventArgs e) => await EditChannel(null);
+        async void OnEditChannel(object? sender, RoutedEventArgs e) {
+            if (sender is Button { Tag: string id } && AgentModelCatalog.Channels.FirstOrDefault(ch => ch.Id == id) is { } channel)
+                await EditChannel(channel);
+        }
+        async void OnAdoptLegacy(object? sender, RoutedEventArgs e) {
+            if (sender is Button { Tag: string id } && AgentModelCatalog.Find(id) is { } model) {
+                var channel = new AgentModelChannel(AgentModelCatalog.NewChannelId(), model.Provider, model.Endpoint);
+                await EditChannel(channel, model);
             }
-            return Redact(error.Message, apiKey);
         }
-
-        static string Redact(string message, string apiKey) =>
-            string.IsNullOrEmpty(apiKey) ? message : message.Replace(apiKey, "[已隐藏]", StringComparison.Ordinal);
-
-        void OnSaveClick(object? sender, RoutedEventArgs args) {
-            var configuration = ReadConfiguration();
-            if (!configuration.IsValid) {
-                ShowStatus(configuration.ValidationError);
-                return;
-            }
-            // Only the four model fields are changed; unrelated in-memory preferences survive.
-            Preferences.Default.AssistantUseLlm = configuration.Enabled;
-            Preferences.Default.AssistantLlmEndpoint = configuration.Endpoint;
-            Preferences.Default.AssistantLlmModel = configuration.Model;
-            Preferences.Default.AssistantLlmKey = configuration.ApiKey;
-            Preferences.Default.AssistantLlmReasoningEffort = configuration.ReasoningEffort ?? string.Empty;
-            Preferences.Save();
-            Close(true);
+        async Task EditChannel(AgentModelChannel? channel, AgentModelConfiguration? legacy = null) {
+            SaveSlots();
+            if (await new AssistantChannelDialog(channel, legacy).ShowDialog<bool>(this)) Refresh();
         }
-
-        void OnCancelClick(object? sender, RoutedEventArgs args) {
-            Close(false);
+        void Move(object? sender, int delta) {
+            if (sender is not Button { Tag: string id }) return;
+            SaveSlots(); AgentModelCatalog.MoveChannel(id, delta); Refresh();
         }
-
-        protected override void OnClosed(EventArgs e) {
-            closed = true;
-            testCancellation?.Cancel();
-            base.OnClosed(e);
+        void OnMoveUp(object? sender, RoutedEventArgs e) => Move(sender, -1);
+        void OnMoveDown(object? sender, RoutedEventArgs e) => Move(sender, 1);
+        void OnToggleChannel(object? sender, RoutedEventArgs e) {
+            if (sender is not ToggleSwitch { Tag: string id } toggle || AgentModelCatalog.Channels.FirstOrDefault(ch => ch.Id == id) is not { } channel) return;
+            SaveSlots();
+            AgentModelCatalog.SaveChannel(channel with { Enabled = toggle.IsChecked == true }, AgentModelCatalog.ChannelModels(id));
+            Refresh();
+        }
+        void OnClose(object? sender, RoutedEventArgs e) => Close();
+        protected override void OnClosing(WindowClosingEventArgs e) {
+            if (slotsChanged || candidates.Any(c => AgentModelCatalog.SubAgentChoices.FirstOrDefault(old => old.ModelId == c.Id)?.Description != c.Description.Trim())) SaveSlots();
+            base.OnClosing(e);
         }
     }
 }

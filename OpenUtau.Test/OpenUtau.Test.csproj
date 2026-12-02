@@ -38,4 +38,7 @@
     <None Include="Usts\**" CopyToOutputDirectory="PreserveNewest" LinkBase="Usts\" />
     <None Include="Files\**" CopyToOutputDirectory="PreserveNewest" LinkBase="Files\" />
   </ItemGroup>
+  <ItemGroup>
+    <None Update="Core\Assistant\Fixtures\mcp-echo.mjs" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

@@ -69,8 +69,8 @@ namespace OpenUtau.Core.Assistant.Tools {
                 return AssistantContext.Empty;
             }
             var parts = project.parts.OfType<UVoicePart>().ToList();
-            var part = parts.FirstOrDefault(candidate => candidate.notes.Any(note => note.Selected))
-                ?? parts.FirstOrDefault();
+            var selectedParts = parts.Where(candidate => candidate.notes.Any(note => note.Selected)).Take(2).ToArray();
+            var part = selectedParts.Length == 1 ? selectedParts[0] : parts.Count == 1 ? parts[0] : null;
             IReadOnlyList<UNote> selected = part == null
                 ? Array.Empty<UNote>()
                 : part.notes.Where(note => note.Selected).ToList();
@@ -94,40 +94,35 @@ namespace OpenUtau.Core.Assistant.Tools {
                 throw new AssistantToolException("当前工程里没有轨道，请先新建轨道");
             }
             var context = Current;
-            var contextPart = context.Part;
-            if (contextPart != null && !project.parts.Contains(contextPart)) {
-                contextPart = null;
+            var contextPart = ReferenceEquals(context.Project, project) && context.Part != null && project.parts.Contains(context.Part) ? context.Part : null;
+            int? requestedTrack = ReadIndex(arguments, "track");
+            int? requestedPart = ReadIndex(arguments, "part");
+            if (requestedTrack is int t && (uint)t >= (uint)project.tracks.Count) throw new AssistantToolException("轨道索引超出范围（从 0 起算）。");
+            if (requestedPart is int p) {
+                if ((uint)p >= (uint)project.parts.Count || project.parts[p] is not UVoicePart voice || TrackOf(project, voice) is not { } voiceTrack)
+                    throw new AssistantToolException("part 必须是工程概况中的有效声乐片段索引（从 0 起算）。");
+                if (requestedTrack.HasValue && requestedTrack != voice.trackNo) throw new AssistantToolException("轨道与声乐片段不匹配，未修改工程。");
+                return new ToolScope(project, voiceTrack, voice);
             }
+            var contextualTrack = ReferenceEquals(context.Project, project) && context.Track != null && project.tracks.Contains(context.Track) ? context.Track : null;
+            var track = requestedTrack is int index ? project.tracks[index] : contextualTrack;
+            if (contextPart != null && (track == null || ReferenceEquals(TrackOf(project, contextPart), track)))
+                return new ToolScope(project, TrackOf(project, contextPart), contextPart);
+            var candidates = project.parts.OfType<UVoicePart>().Where(part => track == null || ReferenceEquals(TrackOf(project, part), track)).Take(2).ToArray();
+            if (candidates.Length == 1 && TrackOf(project, candidates[0]) is { } onlyTrack)
+                return new ToolScope(project, onlyTrack, candidates[0]);
+            if (requirePart) throw new AssistantToolException(candidates.Length > 1
+                ? "有多个可能的声乐片段。用 get_project_info 查片段索引，再指定 part；不需要打开钢琴卷帘。"
+                : "没有符合条件的声乐片段，请指定已有的片段或先新建一个。");
+            return new ToolScope(project, track ?? project.tracks[0], null);
+        }
 
-            UTrack? track;
-            UVoicePart? part;
-            var requested = ToolArgs.GetIntOrNull(arguments, "track");
-            if (requested != null) {
-                int index = requested.Value;
-                if (index < 0 || index >= project.tracks.Count) {
-                    throw new AssistantToolException(
-                        $"轨道索引 {index} 超出范围（共 {project.tracks.Count} 个轨道，索引从 0 开始）");
-                }
-                track = project.tracks[index];
-                part = TrackIndexOf(project, contextPart) == index ? contextPart : null;
-                part ??= project.parts.OfType<UVoicePart>()
-                    .FirstOrDefault(candidate => TrackIndexOf(project, candidate) == index);
-            } else {
-                part = contextPart;
-                track = TrackOf(project, part) ?? context.Track;
-                if (track == null) {
-                    track = project.tracks[0];
-                }
-                int index = project.tracks.IndexOf(track);
-                part ??= project.parts.OfType<UVoicePart>()
-                    .FirstOrDefault(candidate => TrackIndexOf(project, candidate) == index);
-            }
-
-            if (requirePart && part == null) {
-                throw new AssistantToolException(
-                    "当前没有可编辑的声乐片段（part），请先选择片段或新建一个");
-            }
-            return new ToolScope(project, track, part);
+        internal static int? ReadIndex(JsonElement args, string name) {
+            if (!ToolArgs.Has(args, name)) return null;
+            var value = args.GetProperty(name);
+            if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int index) || index < 0)
+                throw new AssistantToolException($"{name} 必须是从 0 开始的整数索引。");
+            return index;
         }
 
         public static UTrack RequireTrack(ToolScope scope) {
@@ -146,22 +141,31 @@ namespace OpenUtau.Core.Assistant.Tools {
         /// 有选中音符时用选中；否则 allByDefault 的工具作用于整个片段。
         /// 两者都不满足时给出中文失败原因，而不是静默改整个片段。
         /// </summary>
-        public static List<UNote> Targets(ToolScope scope, JsonElement arguments, bool allByDefault) {
+        public static UNote[] OrderedNotes(UVoicePart part) => part.notes.OrderBy(note => note.position).ThenBy(note => note.tone).ToArray();
+
+        public static List<UNote> Targets(ToolScope scope, JsonElement arguments, bool allByDefault, bool allowEmpty = false) {
             var part = RequirePart(scope);
             bool all = ToolArgs.GetBool(arguments, "all", false);
-            var selected = part.notes.Where(note => note.Selected).ToList();
-            if (all || (selected.Count == 0 && allByDefault)) {
-                var notes = part.notes.ToList();
-                if (notes.Count == 0) {
-                    throw new AssistantToolException("当前片段里没有音符");
+            var indices = ToolArgs.GetArrayOrNull(arguments, "note_indices");
+            if (all && indices.HasValue) throw new AssistantToolException("请在 all 和 note_indices 之间选一个，不要同时使用。");
+            if (indices is JsonElement array) {
+                if (array.GetArrayLength() is 0 or > MaxNotesPerCall) throw new AssistantToolException($"每次请指定 1–{MaxNotesPerCall} 个音符索引。");
+                var notes = OrderedNotes(part);
+                var indexes = new SortedSet<int>();
+                foreach (var item in array.EnumerateArray()) {
+                    if (item.ValueKind != JsonValueKind.Number || !item.TryGetInt32(out int index) || (uint)index >= (uint)notes.Length)
+                        throw new AssistantToolException("音符索引无效，先用 inspect_selection 列出当前索引。");
+                    indexes.Add(index);
                 }
-                return notes;
+                return indexes.Select(index => notes[index]).ToList();
             }
-            if (selected.Count > 0) {
-                return selected;
-            }
-            throw new AssistantToolException(
-                "当前没有选中的音符，请先选中音符，或传 all: true 对整段生效");
+            var context = Current;
+            var selected = ReferenceEquals(context.Project, scope.Project) && ReferenceEquals(context.Part, part)
+                ? context.SelectedNotes.Where(part.notes.Contains).Distinct().OrderBy(note => note.position).ToList() : new List<UNote>();
+            if (all || (selected.Count == 0 && allByDefault)) selected = part.notes.ToList();
+            if (selected.Count == 0 && !allowEmpty)
+                throw new AssistantToolException("请指定整段（all: true）或音符索引（note_indices）。也可以沿用现有选区。");
+            return selected;
         }
 
         /// <summary>

@@ -25,6 +25,12 @@ namespace OpenUtau.App.Views {
             DrawerList.AttachedToVisualTree += (_, _) => ApplyOverlayScrollbars();
         }
 
+        async void OpenAgentModels(object? sender, RoutedEventArgs e) =>
+            await new AssistantModelDialog().ShowDialog(this);
+
+        async void OpenAgentExtensions(object? sender, RoutedEventArgs e) =>
+            await new AssistantExtensionsDialog().ShowDialog(this);
+
         void ApplyOverlayScrollbars() {
             ApplyOne(ContentScroll);
             ApplyOne(ShortcutsScroll);

@@ -49,7 +49,9 @@ namespace OpenUtau.Core.Assistant {
         bool Ok,
         string Summary,
         IReadOnlyList<AssistantTranscribedNote> Notes,
-        string? Detail = null);
+        string? Detail = null) {
+        public Transcribe.RmvpeFrameTrack? PitchTrack { get; init; }
+    }
 
     /// <summary>
     /// Audio to notes.  NEXTUTAU uses the bundled RMVPE model for pitch tracking and

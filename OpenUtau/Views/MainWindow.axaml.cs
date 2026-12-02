@@ -91,6 +91,14 @@ namespace OpenUtau.App.Views {
                 AskIfSaveAndContinue = AskIfSaveAndContinue
             };
             InitializeComponent();
+            AssistantPanel.ViewModel.Chat.RefreshContext = RefreshAssistantContext;
+            SizeChanged += (_, e) => {
+                // Dock on wide windows; overlay the editor rather than crushing it on narrow ones.
+                bool overlay = e.NewSize.Width < 960;
+                Grid.SetColumn(AssistantPanel, overlay ? 0 : 1);
+                Grid.SetColumnSpan(AssistantPanel, overlay ? 2 : 1);
+                AssistantPanel.Width = Math.Clamp(e.NewSize.Width - 12, 0, 460);
+            };
             Log.Information("Initialized main window component.");
 
             var smoothViewport = new SmoothViewport(this);
@@ -2911,6 +2919,8 @@ namespace OpenUtau.App.Views {
                         }
                         break;
                 }
+            } else if (cmd is TrackChangeMixFxCommand mixFxCmd) {
+                MessageBus.Current.SendMessage(new MixFxChangedNotification(mixFxCmd.track.TrackNo));
             } else if (cmd is TrackChangeRenderSettingCommand renderSettingCmd && !isUndo) {
                 _ = PackageInstallPrompt.EnsureInstalledAsync(this, PackageRequirements.For(renderSettingCmd.track.RendererSettings), afterFailure: false);
             } else if (cmd is ToastNotification toast) {

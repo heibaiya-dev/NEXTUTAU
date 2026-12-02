@@ -56,9 +56,10 @@ namespace OpenUtau.Core.Assistant {
 
         public static AssistantContext Empty { get; } = new AssistantContext();
 
+        public UTrack? SelectedTrack { get; init; }
         public UTrack? Track => Project != null && Part != null
             ? Project.tracks.ElementAtOrDefault(Part.trackNo)
-            : null;
+            : SelectedTrack;
 
         /// <summary>Notes this turn should act on: the selection, or the whole part.</summary>
         public IReadOnlyList<UNote> TargetNotes =>

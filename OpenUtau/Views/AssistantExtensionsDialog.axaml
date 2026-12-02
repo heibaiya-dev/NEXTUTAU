@@ -1,0 +1,203 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="OpenUtau.App.Views.AssistantExtensionsDialog"
+        Title="技能与 MCP" Width="840" Height="640" MinWidth="680" MinHeight="500"
+        WindowStartupLocation="CenterOwner" Icon="/Assets/open-utau.ico"
+        Background="{DynamicResource WorkspaceCanvasBrush}">
+  <Window.Resources>
+    <DataTemplate x:Key="EntryTemplate">
+      <StackPanel Spacing="3">
+        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+        <TextBlock Classes="note" Text="{Binding Detail}" TextTrimming="CharacterEllipsis"/>
+      </StackPanel>
+    </DataTemplate>
+  </Window.Resources>
+  <Window.Styles>
+    <StyleInclude Source="/Styles/AssistantControlSizing.axaml"/>
+    <Style Selector="TextBlock.note">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+    </Style>
+    <Style Selector="TextBlock.section">
+      <Setter Property="FontSize" Value="16"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button"><Setter Property="MinHeight" Value="40"/></Style>
+    <Style Selector="Border.surface">
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Padding" Value="14"/>
+      <Setter Property="Background" Value="{DynamicResource WorkspaceCardBrush}"/>
+    </Style>
+    <Style Selector="ListBox.index">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="0"/>
+    </Style>
+    <Style Selector="ListBox.index ListBoxItem">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Padding" Value="9,7"/>
+      <Setter Property="Margin" Value="0,0,0,3"/>
+      <Setter Property="CornerRadius" Value="5"/>
+    </Style>
+    <Style Selector="ToggleSwitch.permission">
+      <Setter Property="OnContent" Value="开启"/>
+      <Setter Property="OffContent" Value="关闭"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+  </Window.Styles>
+
+  <Grid Margin="18" RowDefinitions="Auto,*,Auto" RowSpacing="12">
+    <TextBlock Text="技能与 MCP" FontSize="22" FontWeight="SemiBold"/>
+    <TabControl x:Name="ExtensionTabs" Grid.Row="1" Padding="0,10,0,0">
+      <TabItem x:Name="SkillsTab" Header="本机技能">
+        <Grid ColumnDefinitions="190,*" ColumnSpacing="12">
+          <Border Classes="surface">
+            <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+              <TextBlock x:Name="SkillCountText" Classes="section"/>
+              <Grid Grid.Row="1">
+                <ListBox x:Name="SkillList" Classes="index" ItemTemplate="{StaticResource EntryTemplate}" AutomationProperties.Name="已保存的技能"/>
+                <TextBlock x:Name="NoSkillsText" Classes="note" Margin="8" IsHitTestVisible="False" Text="还没有技能。点击「添加 skill」导入。"/>
+              </Grid>
+              <Button Grid.Row="2" x:Name="AddSkillButton" Content="添加 skill" HorizontalAlignment="Stretch" Classes="accent" Click="OnAddSkill"/>
+            </Grid>
+          </Border>
+          <Border Grid.Column="1" Classes="surface">
+            <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+              <StackPanel Spacing="4">
+                <TextBlock x:Name="SkillTitle" Classes="section" TextWrapping="Wrap"/>
+                <TextBlock x:Name="SkillDescriptionText" Classes="note"/>
+              </StackPanel>
+              <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <SelectableTextBlock x:Name="SkillBodyText" TextWrapping="Wrap" Margin="0,0,8,0"/>
+              </ScrollViewer>
+              <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto">
+                <Button x:Name="DeleteSkillButton" Content="删除技能…" Click="OnDeleteSkill"/>
+                <Button Grid.Column="2" x:Name="ToggleSkillButton" Click="OnToggleSkill"/>
+              </Grid>
+            </Grid>
+          </Border>
+        </Grid>
+      </TabItem>
+
+      <TabItem x:Name="McpTab" Header="MCP 服务">
+        <Grid ColumnDefinitions="190,*" ColumnSpacing="12">
+          <Border Classes="surface">
+            <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+              <TextBlock x:Name="McpCountText" Classes="section"/>
+              <Grid Grid.Row="1">
+                <ListBox x:Name="McpList" Classes="index" ItemTemplate="{StaticResource EntryTemplate}" AutomationProperties.Name="已保存的 MCP 服务"/>
+                <TextBlock x:Name="NoMcpText" Classes="note" Margin="8" IsHitTestVisible="False" Text="还没有服务。可以添加远程 HTTP 或本机 stdio 服务。"/>
+              </Grid>
+              <Button Grid.Row="2" x:Name="NewMcpButton" Content="添加服务" HorizontalAlignment="Stretch" Click="OnNewMcp"/>
+            </Grid>
+          </Border>
+          <Border Grid.Column="1" Classes="surface">
+            <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="10">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock x:Name="McpTitle" Classes="section"/>
+                <CheckBox Grid.Column="1" x:Name="McpEnabled" Content="启用服务"/>
+              </Grid>
+              <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="McpFields" Margin="0,0,8,0" Spacing="8">
+                  <Grid ColumnDefinitions="3*,2*" ColumnSpacing="12">
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="服务名称"/>
+                      <TextBox x:Name="McpNameBox" AutomationProperties.Name="服务名称" PlaceholderText="例如 乐谱资料库"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="4">
+                      <TextBlock Text="连接方式"/>
+                      <ComboBox x:Name="TransportBox" AutomationProperties.Name="连接方式" HorizontalAlignment="Stretch" SelectedIndex="0">
+                        <ComboBoxItem Content="HTTP"/>
+                        <ComboBoxItem Content="stdio"/>
+                      </ComboBox>
+                    </StackPanel>
+                  </Grid>
+                  <StackPanel x:Name="HttpFields" Spacing="6">
+                    <TextBlock Text="服务地址" Margin="0,6,0,0"/>
+                    <TextBox x:Name="McpUrlBox" AutomationProperties.Name="HTTP 服务地址" PlaceholderText="https://example.com/mcp"/>
+                    <Expander x:Name="HttpAdvanced" Header="请求头（可选）">
+                      <StackPanel Spacing="6">
+                        <TextBlock Classes="note" Text="以 JSON 对象填写；键和值均为字符串。认证信息保存在本机，请勿分享配置。"/>
+                        <TextBox x:Name="McpHeadersBox" AutomationProperties.Name="请求头 JSON" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64"/>
+                      </StackPanel>
+                    </Expander>
+                    <TextBlock Classes="note" Text="保存不会连接服务。测试只获取工具清单，不调用任何工具。"/>
+                  </StackPanel>
+                  <StackPanel x:Name="StdioFields" Spacing="6" IsVisible="False">
+                    <TextBlock Text="可执行程序" Margin="0,6,0,0"/>
+                    <TextBox x:Name="McpCommandBox" AutomationProperties.Name="可执行程序" PlaceholderText="程序名或完整路径（不含参数）"/>
+                    <TextBlock Text="启动参数 · JSON 数组" Margin="0,6,0,0"/>
+                    <TextBox x:Name="McpArgsBox" AutomationProperties.Name="启动参数 JSON" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="56"
+                             PlaceholderText="[&quot;--project&quot;, &quot;My Project&quot;]"/>
+                    <Expander x:Name="StdioAdvanced" Header="环境变量（可选）">
+                      <StackPanel Spacing="6">
+                        <TextBlock Classes="note" Text="以 JSON 对象填写；键和值均为字符串。认证信息保存在本机，请勿分享配置。"/>
+                        <TextBox x:Name="McpEnvironmentBox" AutomationProperties.Name="环境变量 JSON" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64"/>
+                      </StackPanel>
+                    </Expander>
+                    <TextBlock Classes="note" Text="测试会启动上述本机程序并读取工具清单。只测试你信任的程序；保存不会启动它。"/>
+                  </StackPanel>
+                </StackPanel>
+              </ScrollViewer>
+              <Border Grid.Row="2" x:Name="McpResultPanel" IsVisible="False" Padding="10" CornerRadius="5" Background="{DynamicResource WorkspaceCanvasBrush}">
+                <ScrollViewer MaxHeight="104" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                  <SelectableTextBlock x:Name="McpResultText" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                </ScrollViewer>
+              </Border>
+              <Grid Grid.Row="3" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                <Button x:Name="DeleteMcpButton" Content="删除…" Click="OnDeleteMcp"/>
+                <Button Grid.Column="2" x:Name="TestMcpButton" Content="测试并查看工具" MinWidth="108" Click="OnTestMcp"/>
+                <Button Grid.Column="3" x:Name="SaveMcpButton" Content="保存服务" Classes="accent" Click="OnSaveMcp"/>
+              </Grid>
+            </Grid>
+          </Border>
+        </Grid>
+      </TabItem>
+
+      <TabItem x:Name="PermissionsTab" Header="网页与权限">
+        <Border Classes="surface" Padding="20">
+          <Grid RowDefinitions="*,Auto" RowSpacing="12">
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+              <StackPanel Spacing="10" Margin="0,0,12,0">
+                <TextBlock Text="网页访问" Classes="section"/>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel Spacing="3">
+                    <TextBlock Text="必应搜索" FontWeight="SemiBold"/>
+                    <TextBlock Classes="note" Text="允许 Agent 向必应发送搜索词，查找相关网页。"/>
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" x:Name="BingSwitch" Classes="permission" AutomationProperties.Name="允许必应搜索"/>
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20" Margin="0,8,0,0">
+                  <StackPanel Spacing="3">
+                    <TextBlock Text="读取网页（Fetch）" FontWeight="SemiBold"/>
+                    <TextBlock Classes="note" Text="允许 Agent 访问指定网页并读取正文。与搜索权限相互独立。"/>
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" x:Name="FetchSwitch" Classes="permission" AutomationProperties.Name="允许读取网页"/>
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20"><StackPanel><TextBlock Text="允许委派子 Agent" FontWeight="SemiBold"/><TextBlock Classes="note" Text="默认关闭。开启后主 Agent 可按要求并行委派，子任务会产生额外模型费用。"/></StackPanel><ToggleSwitch Grid.Column="1" Name="DelegateSwitch" Classes="permission"/></Grid>
+                <TextBlock Text="技能写入" Classes="section" Margin="0,18,0,0"/>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel Spacing="3">
+                    <TextBlock Text="允许 Agent 创建技能" FontWeight="SemiBold"/>
+                    <TextBlock Classes="note" Text="关闭不影响你手动创建、编辑或停用本机技能。"/>
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" x:Name="CreateSkillsSwitch" Classes="permission" AutomationProperties.Name="允许 Agent 创建技能"/>
+                </Grid>
+              </StackPanel>
+            </ScrollViewer>
+            <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+              <TextBlock Classes="note" VerticalAlignment="Center" Text="更改仅在保存后生效。"/>
+              <Button Grid.Column="1" x:Name="SavePermissionsButton" Content="保存权限" Classes="accent" Click="OnSavePermissions"/>
+            </Grid>
+          </Grid>
+        </Border>
+      </TabItem>
+    </TabControl>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="16">
+      <TextBlock x:Name="StatusText" Classes="note" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      <Button Grid.Column="1" x:Name="CloseButton" Content="关闭" MinWidth="70" Click="OnClose"/>
+    </Grid>
+  </Grid>
+</Window>

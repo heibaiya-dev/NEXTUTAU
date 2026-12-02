@@ -108,6 +108,7 @@
     </Compile>
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Assistant\Skills\whisper-tuning\SKILL.md" LogicalName="Assistant.Skills.whisper-tuning.SKILL.md" />
     <EmbeddedResource Include="DiffSinger\Data\lunai-dsunvoiced.yaml" />
     <EmbeddedResource Include="DiffSinger\Data\lunai-phoneme-variance-remap.yaml" />
     <EmbeddedResource Update="Analysis\Crepe\Resources.resx">

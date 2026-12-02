@@ -119,4 +119,7 @@
   <Style Selector="ScrollBar">
     <Setter Property="Background" Value="Transparent"/>
   </Style>
+  <Style Selector="Button.assistantLauncher.active /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+  </Style>
 </Styles>

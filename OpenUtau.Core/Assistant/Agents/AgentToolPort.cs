@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 
 namespace OpenUtau.Core.Assistant.Agents {
     /// <summary>
@@ -24,6 +25,9 @@ namespace OpenUtau.Core.Assistant.Agents {
         /// 默认不做事：只有真正持有全局上下文的实现（注册表适配器）才需要覆盖。
         /// </summary>
         IDisposable? PushContext(AssistantContext context) => null;
+
+        // Capture an immutable read on the editor thread; the job itself runs outside the project gate.
+        Func<CancellationToken, AssistantToolResult>? PrepareBackground(string name, JsonElement arguments, AssistantContext context) => null;
     }
 
     public static class AgentToolPortExtensions {

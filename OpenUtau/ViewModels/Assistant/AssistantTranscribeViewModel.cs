@@ -1,3 +1,4 @@
+using System.Linq;
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -27,9 +28,19 @@ namespace OpenUtau.App.ViewModels.Assistant {
             "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
         };
 
-        readonly bool engineReady;
+        bool engineReady;
+        bool extractPitch = true;
+        public Func<string, Task<bool>>? ConfirmModelDownload { get; set; }
+        public bool ExtractPitch { get => extractPitch; set => this.RaiseAndSetIfChanged(ref extractPitch, value); }
         AssistantContext context = AssistantContext.Empty;
         AssistantTranscribeResult? transcribed;
+        AssistantTranscribeRequest? previewRequest;
+        UProject? previewProject;
+        bool isolateVocals;
+        public bool IsolateVocals { get => isolateVocals; set => this.RaiseAndSetIfChanged(ref isolateVocals, value); }
+        public string SeparationEngineText => VocalSeparationService.IsInstalled() ? "人声分离模型已就绪" : "人声分离首次使用下载模型（约 64 MiB）";
+        public bool CanSeparate => !isRunning && !string.IsNullOrEmpty(AudioPath);
+
         CancellationTokenSource? cancellation;
         string audioPath = string.Empty;
         double minNoteMs = 80;
@@ -48,7 +59,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
             engineReady = RmvpeTranscriber.IsInstalled();
             statusText = engineReady
                 ? "选一个音频文件，设好参数就能扒谱。"
-                : "RMVPE 模型缺失，先补上模型再扒谱。";
+                : "首次开始扒谱时会提示下载 RMVPE 模型。";
             StartCommand = ReactiveCommand.CreateFromTask(StartAsync);
             CancelCommand = ReactiveCommand.Create(Cancel);
             WriteCommand = ReactiveCommand.Create(WriteToProject);
@@ -173,20 +184,17 @@ namespace OpenUtau.App.ViewModels.Assistant {
         /// <summary>模型缺失（引擎状态用红色显示）。</summary>
         public bool IsEngineMissing => !engineReady;
 
-        public string EngineText => engineReady ? "RMVPE 已就绪" : "RMVPE 模型缺失";
+        public string EngineText => engineReady ? "RMVPE 已就绪" : "RMVPE · 首次使用需下载";
 
-        public bool CanRun => engineReady && !isRunning && audioPath.Length > 0 && context.Project != null;
+        public bool CanRun => !isRunning && audioPath.Length > 0 && context.Project != null;
 
-        public bool CanWrite => !isRunning && transcribed != null && context.Project != null;
+        public bool CanWrite => !isRunning && transcribed?.Notes.Count > 0 && ReferenceEquals(previewProject, context.Project);
 
         /// <summary>按钮禁用时的原因说明。</summary>
         public string ContextHint {
             get {
                 if (context.Project == null) {
                     return "先打开一个工程。";
-                }
-                if (!engineReady) {
-                    return "RMVPE 模型缺失，先补模型。";
                 }
                 if (audioPath.Length == 0) {
                     return "先选择一个音频文件。";
@@ -199,6 +207,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
 
         void NotifyAvailability() {
             this.RaisePropertyChanged(nameof(CanRun));
+            this.RaisePropertyChanged(nameof(CanSeparate));
             this.RaisePropertyChanged(nameof(CanWrite));
             this.RaisePropertyChanged(nameof(IsHintVisible));
             this.RaisePropertyChanged(nameof(ContextHint));
@@ -206,7 +215,12 @@ namespace OpenUtau.App.ViewModels.Assistant {
 
         /// <summary>上下文变了（工程 / 片段），写入目标与可用性跟着变。</summary>
         public void UpdateContext(AssistantContext context) {
+            var previousProject = this.context.Project;
             this.context = context ?? AssistantContext.Empty;
+            if (!ReferenceEquals(previousProject, this.context.Project)) {
+                transcribed = null;
+                this.RaisePropertyChanged(nameof(HasResult));
+            }
             NotifyAvailability();
             if (this.context.Project == null && statusText.Length == 0) {
                 StatusText = "先打开一个工程。";
@@ -218,6 +232,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
             if (string.IsNullOrWhiteSpace(path)) {
                 return;
             }
+            if (IsRunning) return;
             AudioPath = path.Trim();
             transcribed = null;
             SummaryText = string.Empty;
@@ -238,6 +253,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
         /// <summary>把当前参数拼成 Core 的请求对象。</summary>
         public AssistantTranscribeRequest BuildRequest() => new AssistantTranscribeRequest {
             AudioPath = audioPath,
+            PitchCurveAmount = ExtractPitch ? 1 : 0,
             OffsetSeconds = offsetSeconds,
             MinNoteMs = minNoteMs,
             SplitSemitones = splitSemitones,
@@ -264,10 +280,6 @@ namespace OpenUtau.App.ViewModels.Assistant {
                 StatusText = "先选择一个音频文件。";
                 return;
             }
-            if (!engineReady) {
-                StatusText = "RMVPE 模型缺失，扒谱跑不起来。";
-                return;
-            }
             using var cts = new CancellationTokenSource();
             cancellation = cts;
             IsRunning = true;
@@ -276,11 +288,27 @@ namespace OpenUtau.App.ViewModels.Assistant {
             this.RaisePropertyChanged(nameof(HasResult));
             StatusText = "正在用 RMVPE 扒谱…";
             var stopwatch = Stopwatch.StartNew();
+            var request = BuildRequest();
+            bool useIsolation = IsolateVocals;
+            DirectoryInfo? temporary = null;
             IProgress<double> progressReporter =
                 new System.Progress<double>(value => Progress = Math.Clamp(value * 100.0, 0.0, 100.0));
             try {
+                if (!await EnsureRmvpe(cts.Token)) return;
+                var analysisRequest = request;
+                if (useIsolation) {
+                    if (!await EnsureSeparation(cts.Token)) return;
+                    temporary = Directory.CreateTempSubdirectory("nextutau-vocals-");
+                    string vocals = Path.Combine(temporary.FullName, "vocals.wav");
+                    StatusText = "正在分离人声…";
+                    Progress = 0;
+                    await VocalSeparationService.SeparateAsync(request.AudioPath, vocals, vocalsOnly: true, progressReporter, cts.Token);
+                    analysisRequest = request with { AudioPath = vocals };
+                }
+                StatusText = "正在用 RMVPE 扒谱…";
+                Progress = 0;
                 var result = await AssistantTranscribeService.Shared
-                    .TranscribeAsync(BuildRequest(), project, progressReporter, cts.Token)
+                    .TranscribeAsync(analysisRequest, project, progressReporter, cts.Token)
                     .ConfigureAwait(true);
                 stopwatch.Stop();
                 if (!result.Ok) {
@@ -289,7 +317,10 @@ namespace OpenUtau.App.ViewModels.Assistant {
                     StatusText = "扒谱失败。";
                     return;
                 }
+                if (!ReferenceEquals(project, context.Project)) { StatusText = "已切换工程，丢弃旧工程的扒谱结果。"; return; }
                 transcribed = result;
+                previewProject = project;
+                previewRequest = request;
                 SummaryText = BuildSummary(result, stopwatch.Elapsed);
                 StatusText = result.Notes.Count > 0
                     ? "扒谱完成，先看结果，满意再写入工程。"
@@ -302,6 +333,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
                 transcribed = null;
                 StatusText = "扒谱失败：" + e.Message;
             } finally {
+                if (temporary != null) { try { temporary.Delete(recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
                 cancellation = null;
                 IsRunning = false;
                 this.RaisePropertyChanged(nameof(HasResult));
@@ -309,17 +341,74 @@ namespace OpenUtau.App.ViewModels.Assistant {
             }
         }
 
+        public async Task RemoveVocalsAsync(string destination) {
+            if (!CanSeparate) return;
+            var path = AudioPath;
+            using var cts = new CancellationTokenSource();
+            cancellation = cts;
+            IsRunning = true;
+            Progress = 0;
+            try {
+                if (!await EnsureSeparation(cts.Token)) return;
+                StatusText = "正在去除人声，生成伴奏…";
+                Progress = 0;
+                await VocalSeparationService.SeparateAsync(path, destination, vocalsOnly: false,
+                    new System.Progress<double>(p => Progress = p * 100), cts.Token);
+                StatusText = "已保存伴奏：" + destination;
+                Progress = 100;
+            } catch (OperationCanceledException) { StatusText = "已取消。"; }
+            catch (Exception ex) { StatusText = "去除人声失败：" + ex.Message; }
+            finally { cancellation = null; IsRunning = false; }
+        }
+
+        async Task<bool> EnsureSeparation(CancellationToken token) {
+            if (VocalSeparationService.IsInstalled()) return true;
+            if (ConfirmModelDownload == null || !await ConfirmModelDownload("人声分离（约 64 MiB）")) {
+                StatusText = "已跳过分离模型下载。";
+                return false;
+            }
+            token.ThrowIfCancellationRequested();
+            StatusText = "正在下载人声分离模型…";
+            await VocalSeparationService.DownloadAsync(new System.Progress<double>(p => Progress = p * 100), token);
+            this.RaisePropertyChanged(nameof(SeparationEngineText));
+            return true;
+        }
+
+        async Task<bool> EnsureRmvpe(CancellationToken token) {
+            RefreshEngineStatus();
+            if (engineReady) return true;
+            if (ConfirmModelDownload == null || !await ConfirmModelDownload("RMVPE 音高识别")) {
+                StatusText = "已跳过 RMVPE 下载。";
+                return false;
+            }
+            token.ThrowIfCancellationRequested();
+            StatusText = "正在下载 RMVPE 模型…";
+            var registry = await OpenUtau.Core.PackageManager.Inst.FetchRegistryAsync(token);
+            var package = registry.FirstOrDefault(s => s.id == "rmvpe") ?? throw new InvalidOperationException("软件包目录没有 RMVPE。");
+            await OpenUtau.Core.PackageManager.Inst.InstallAsync(package, new System.Progress<int>(p => Progress = p), token);
+            RefreshEngineStatus();
+            if (!engineReady) throw new InvalidOperationException("模型下载完成，但未找到 rmvpe.onnx。");
+            return true;
+        }
+
+        void RefreshEngineStatus() {
+            engineReady = RmvpeTranscriber.IsInstalled();
+            this.RaisePropertyChanged(nameof(EngineText));
+            this.RaisePropertyChanged(nameof(IsEngineReady));
+            this.RaisePropertyChanged(nameof(IsEngineMissing));
+        }
+
         // 写入工程：一条 undo 记录（新建轨/片段 + 批量加音）。
         void WriteToProject() {
             var project = context.Project;
             var preview = transcribed;
-            if (project == null || preview == null) {
+            if (!CanWrite || project == null || preview == null || previewRequest == null) {
                 StatusText = "还没有可写入的结果。";
                 return;
             }
             try {
                 var applied = AssistantTranscribeService.Shared
-                    .Apply(BuildRequest(), preview, project, context.Part);
+                    .Apply(previewRequest, preview, project, context.Part);
                 StatusText = applied.Summary;
                 if (applied.Ok) {
                     SummaryText = applied.Summary;

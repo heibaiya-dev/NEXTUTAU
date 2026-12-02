@@ -426,8 +426,21 @@ namespace OpenUtau.Core.Util {
             public string AssistantLlmEndpoint = string.Empty;
             public string AssistantLlmModel = string.Empty;
             public string AssistantLlmKey = string.Empty;
-            // Empty omits reasoning_effort; supported opt-in values are low, medium, high.
+            // Empty omits reasoning_effort; the registry stores each model's own levels.
             public string AssistantLlmReasoningEffort = string.Empty;
+            // Model/provider registry. Legacy flat fields above remain as migration source.
+            public string AssistantModelRegistry = string.Empty;
+            public string AssistantModelChannels = string.Empty;
+            public string AssistantSummaryModelId = string.Empty;
+            public string AssistantSubAgentModels = string.Empty;
+            public string AssistantSelectedModelId = string.Empty;
+            public int AssistantMaxToolRounds = 16;
+            public bool AssistantAllowSubAgents = false;
+            public string AssistantCustomInstructions = string.Empty;
+            public bool AssistantMemoryEnabled = true;
+            public bool AssistantAllowSkillCreation = true;
+            public bool AssistantBingEnabled = true;
+            public bool AssistantFetchEnabled = true;
             public bool LoadDeepFolderSinger = true;
             public bool PreferCommaSeparator = false;
             public bool ResamplerLogging = false;

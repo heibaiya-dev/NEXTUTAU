@@ -9,4 +9,7 @@
   <SolidColorBrush x:Key="AgentAccentBrush" Color="{DynamicResource SystemAccentColor}"/>
   <SolidColorBrush x:Key="AgentAccentSoftBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.11"/>
   <SolidColorBrush x:Key="AgentSuccessBrush" Color="#107C10"/>
+  <SolidColorBrush x:Key="AgentDividerBrush" Color="{DynamicResource ForegroundColor}" Opacity="0.14"/>
+  <SolidColorBrush x:Key="AgentComposerBrush" Color="{DynamicResource BackgroundColorPointerOver}" Opacity="0.48"/>
+  <SolidColorBrush x:Key="AgentBubbleBrush" Color="{DynamicResource BackgroundColorPointerOver}"/>
 </ResourceDictionary>

@@ -1,612 +1,387 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Globalization;
 using System.Linq;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
+using Avalonia.Threading;
 using OpenUtau.Core.Assistant;
 using OpenUtau.Core.Assistant.Agents;
 using ReactiveUI;
 
 namespace OpenUtau.App.ViewModels.Assistant {
-    /// <summary>
-    /// 「操作」页：一句中文 → 规划器链给出 <see cref="AssistantPlan"/> → 逐步调用
-    /// <see cref="AssistantToolRegistry"/>。另外维护操作清单（按分类分组、可搜索、
-    /// 点一下就用参数默认值执行）。
-    /// <para>
-    /// 线程：工具调用必须在 UI 线程（工具层自己会开 undo 组），所以这一页全部逻辑
-    /// 都在 UI 线程上跑；只有规划器内部的 HTTP 规划会产生后台等待，await 后自然回到 UI 线程。
-    /// </para>
-    /// </summary>
-    public sealed class AssistantChatViewModel : ViewModelBase {
-        readonly List<AssistantToolSpec> allSpecs;
-        // null 表示每轮按当前设置创建默认规划器；显式注入的规划器保留给调用方和测试。
-        IAssistantPlanner? planner;
-        AssistantContext context = AssistantContext.Empty;
-        CancellationTokenSource? cancellation;
-        string input = string.Empty;
-        string statusText = string.Empty;
-        string toolSearch = string.Empty;
-        string toolCountText = string.Empty;
-        string contextLine = "工程：未打开";
-        string modelStatus = string.Empty;
-        bool isModelConfigured;
-        bool isRunning;
-        bool showTools;
-        string mascotState = "idle";
+    /// <summary>UI-thread projection of a runtime. Sending is not itself a transcript event.</summary>
+    public sealed partial class AssistantChatViewModel : ViewModelBase, IDisposable {
+        readonly AgentLoopRuntime runtime;
+        readonly IReadOnlyList<AssistantToolSpec> specs = AssistantToolRegistry.Specs.ToList();
+        readonly ConcurrentQueue<AgentLoopEvent> events = new();
+        readonly Dictionary<string, AssistantMessageViewModel> pendingCalls = new(StringComparer.Ordinal);
+        int scheduled;
+        volatile bool disposed;
+        AssistantMessageViewModel? output, reasoning, tools;
+        AgentModelConfiguration? model;
+        AgentContextStats stats;
+        AgentExecutionMode mode = AgentExecutionMode.Agent;
+        string contextLine = "工程：未打开", input = "", status = "", search = "", countText = "", effortError = "";
+        bool running, showTools, showPlan = true, showHistory, effortOpen, modelListOpen;
 
-        public AssistantChatViewModel() {
-            allSpecs = AssistantToolRegistry.Specs.ToList();
-            SendCommand = ReactiveCommand.CreateFromTask(SendInputAsync);
+        public AssistantChatViewModel() : this(new AgentLoopRuntime(SubAgentManager.Shared, AssistantToolRegistryPort.Shared)) { }
+        public AssistantChatViewModel(AgentLoopRuntime runtime) {
+            this.runtime = runtime;
+            stats = runtime.ContextStats;
+            running = runtime.IsRunning;
+            SendCommand = ReactiveCommand.Create(Send);
             CancelCommand = ReactiveCommand.Create(Cancel);
-            NewSessionCommand = ReactiveCommand.Create(NewSession);
+            NewSessionCommand = ReactiveCommand.CreateFromTask(NewSessionAsync);
+            ForkSessionCommand = ReactiveCommand.CreateFromTask(ForkSessionAsync);
+            InitializeLocalActions();
             ApplyToolFilter();
-            RefreshModelStatus();
+            SyncModels();
+            runtime.Event += OnRuntimeEvent;
+        }
+        public void Dispose() {
+            if (disposed) return;
+            disposed = true;
+            runtime.Event -= OnRuntimeEvent;
+            runtime.Dispose();
+            events.Clear();
         }
 
-        /// <summary>消息流有变化（新消息 / 新步骤），视图据此自动滚到底部。</summary>
+        public Func<AssistantStep,CancellationToken,Task<bool>>? ConfirmAction { set => runtime.ConfirmAction = value; }
         public event EventHandler? ContentChanged;
-
-        public ObservableCollection<AssistantMessageViewModel> Messages { get; } =
-            new ObservableCollection<AssistantMessageViewModel>();
-
-        /// <summary>操作清单：按 <see cref="AssistantToolCategory"/> 分组，随搜索词过滤。</summary>
-        public ObservableCollection<AssistantToolGroupViewModel> ToolGroups { get; } =
-            new ObservableCollection<AssistantToolGroupViewModel>();
-
+        public ObservableCollection<AssistantMessageViewModel> Messages { get; } = new();
+        public ObservableCollection<AssistantToolGroupViewModel> ToolGroups { get; } = new();
+        public ObservableCollection<AssistantSessionViewModel> Sessions { get; } = new();
+        public ObservableCollection<AssistantModelChoiceViewModel> Models { get; } = new();
+        public ObservableCollection<AssistantPlanItemViewModel> PlanItems { get; } = new();
         public ICommand SendCommand { get; }
-
         public ICommand CancelCommand { get; }
-
         public ICommand NewSessionCommand { get; }
-
-        /// <summary>仅反映字段是否有效，不代表已经验证服务在线。</summary>
-        public string ModelStatus {
-            get => modelStatus;
-            private set => this.RaiseAndSetIfChanged(ref modelStatus, value);
-        }
-
-        public bool IsModelConfigured {
-            get => isModelConfigured;
-            private set {
-                if (isModelConfigured != value) {
-                    this.RaiseAndSetIfChanged(ref isModelConfigured, value);
-                    this.RaisePropertyChanged(nameof(ModelShortStatus));
-                }
-            }
-        }
-
-        public string ModelShortStatus => IsModelConfigured ? "模型已配置" : "配置模型 / API Key";
-
-        /// <summary>关闭模型设置后刷新可绑定状态；不发起网络请求。</summary>
-        public void RefreshModelStatus() {
-            var configuration = AgentModelConfiguration.Current;
-            IsModelConfigured = configuration.IsValid;
-            ModelStatus = configuration.IsValid
-                ? $"模型：{configuration.Model} · 已配置（未验证连接）"
-                : configuration.ValidationError;
-        }
-
-        /// <summary>上下文条文案：「工程 X · 轨道 n · 选中 m 个音符」。</summary>
-        public string ContextLine {
-            get => contextLine;
-            private set => this.RaiseAndSetIfChanged(ref contextLine, value);
-        }
-
+        public ICommand ForkSessionCommand { get; }
+        public string ContextLine { get => contextLine; private set => this.RaiseAndSetIfChanged(ref contextLine, value); }
+        public string ContextUsage => stats.Display;
+        public string ContextTooltip => stats.Estimated ? "本地估算；模型服务未报告用量。" : "最近一次请求的供应商实报 prompt tokens。";
+        public string SessionId => runtime.SessionId;
+        public string SessionTitle => runtime.Title;
+        public bool IsEmpty => Messages.Count == 0;
         public string Input {
             get => input;
-            set => this.RaiseAndSetIfChanged(ref input, value);
+            set {
+                if (input == (value ?? "")) return;
+                this.RaiseAndSetIfChanged(ref input, value ?? "");
+                OnInputChanged();
+                NotifyComposer();
+            }
         }
-
         public bool IsRunning {
-            get => isRunning;
+            get => running;
             private set {
-                this.RaiseAndSetIfChanged(ref isRunning, value);
+                if (running == value) return;
+                this.RaiseAndSetIfChanged(ref running, value);
+                if (value) IsEffortOpen = false;
                 this.RaisePropertyChanged(nameof(IsIdle));
+                this.RaisePropertyChanged(nameof(HasActivity));
+                this.RaisePropertyChanged(nameof(CanChangeEffort));
+                NotifyComposer();
             }
         }
-
-        /// <summary>没有在跑（发送按钮的可见性用它，省掉取反绑定）。</summary>
-        public bool IsIdle => !isRunning;
-
-        /// <summary>吉祥物状态；终态保留到下一次执行，取消后恢复 idle。</summary>
-        public string MascotState {
-            get => mascotState;
-            private set {
-                if (mascotState == value) {
-                    return;
-                }
-                this.RaiseAndSetIfChanged(ref mascotState, value);
-                this.RaisePropertyChanged(nameof(IsMascotIdle));
-                this.RaisePropertyChanged(nameof(IsMascotPlanning));
-                this.RaisePropertyChanged(nameof(IsMascotTool));
-                this.RaisePropertyChanged(nameof(IsMascotError));
-                this.RaisePropertyChanged(nameof(IsMascotSuccess));
+        public bool IsIdle => !IsRunning;
+        public bool HasInput => !string.IsNullOrWhiteSpace(Input) && !IsSlashQuery;
+        public bool HasQueue => runtime.QueuedCount != 0;
+        public bool CanQueue => IsRunning && HasInput;
+        public string QueueText => runtime.QueuedCount == 0 ? "" : $"排队 {runtime.QueuedCount}";
+        public string StatusText { get => status; private set { this.RaiseAndSetIfChanged(ref status, value); this.RaisePropertyChanged(nameof(HasActivity)); } }
+        public bool HasActivity => IsRunning || HasQueue || StatusText.Length > 0;
+        void NotifyComposer() { this.RaisePropertyChanged(nameof(HasInput)); this.RaisePropertyChanged(nameof(CanQueue)); }
+        public bool NoSessions => Sessions.Count == 0;
+        public bool ShowHistory {
+            get => showHistory;
+            set {
+                if (showHistory == value) return;
+                this.RaiseAndSetIfChanged(ref showHistory, value);
+                if (value) { ShowTools = false; RefreshSessions(); }
+                this.RaisePropertyChanged(nameof(IsTranscriptVisible));
             }
         }
-
-        public bool IsMascotIdle => MascotState == "idle";
-        public bool IsMascotPlanning => MascotState == "planning";
-        public bool IsMascotTool => MascotState == "tool";
-        public bool IsMascotError => MascotState == "error";
-        public bool IsMascotSuccess => MascotState == "success";
-
-        /// <summary>执行状态（「计划：…」「第 2/3 步：…」）。</summary>
-        public string StatusText {
-            get => statusText;
-            private set => this.RaiseAndSetIfChanged(ref statusText, value);
-        }
-
-        /// <summary>操作清单是否展开。</summary>
+        public bool HasPlan => PlanItems.Count != 0;
+        public bool ShowPlan { get => showPlan; set => this.RaiseAndSetIfChanged(ref showPlan, value); }
+        public string PlanSummary => $"执行计划 {PlanItems.Count(item => item.IsDone)}/{PlanItems.Count}";
         public bool ShowTools {
             get => showTools;
-            set => this.RaiseAndSetIfChanged(ref showTools, value);
-        }
-
-        public string ToolCountText {
-            get => toolCountText;
-            private set => this.RaiseAndSetIfChanged(ref toolCountText, value);
-        }
-
-        public string ToolSearch {
-            get => toolSearch;
             set {
-                string next = value ?? string.Empty;
-                if (toolSearch == next) {
-                    return;
-                }
-                toolSearch = next;
-                this.RaisePropertyChanged();
-                ApplyToolFilter();
+                if (showTools == value) return;
+                this.RaiseAndSetIfChanged(ref showTools, value);
+                if (value) ShowHistory = false;
+                else if (IsSlashQuery) Input = "";
+                this.RaisePropertyChanged(nameof(IsTranscriptVisible));
             }
         }
-
-        public bool IsEmpty => Messages.Count == 0;
-
-        /// <summary>清空对话和草稿；运行时禁止重置，避免后台结果写入新会话。</summary>
-        public void NewSession() {
-            if (IsRunning) {
-                return;
-            }
-            Messages.Clear();
-            Input = string.Empty;
-            StatusText = string.Empty;
-            MascotState = "idle";
-            this.RaisePropertyChanged(nameof(IsEmpty));
-            NotifyContentChanged();
+        public bool IsTranscriptVisible => !ShowHistory && !ShowTools;
+        public string ToolSearch { get => search; set { if (search == value) return; this.RaiseAndSetIfChanged(ref search, value ?? ""); ApplyToolFilter(); } }
+        public string ToolCountText { get => countText; private set => this.RaiseAndSetIfChanged(ref countText, value); }
+        public string ModeLabel => mode.ToString();
+        public bool IsPlanMode => mode == AgentExecutionMode.Plan;
+        public bool IsAgentMode => mode == AgentExecutionMode.Agent;
+        public bool IsAutoMode => mode == AgentExecutionMode.Auto;
+        public double PlanProgress => PlanItems.Count(item => item.IsDone);
+        public void SetMode(AgentExecutionMode next) {
+            if (IsRunning || runtime.IsRunning || next == mode) return;
+            runtime.SetMode(next);
+            mode = next;
+            this.RaisePropertyChanged(nameof(ModeLabel));
+            this.RaisePropertyChanged(nameof(IsPlanMode));
+            this.RaisePropertyChanged(nameof(IsAgentMode));
+            this.RaisePropertyChanged(nameof(IsAutoMode));
         }
-
-        /// <summary>
-        /// 刷新当前上下文：给工具层写入同一份快照，并更新上下文条。
-        /// Lead 在打开侧栏 / 切换片段 / 选择变化时调用。
-        /// </summary>
         public void UpdateContext(AssistantContext context) {
-            this.context = context ?? AssistantContext.Empty;
-            AssistantToolRegistry.Context = this.context;
-            ContextLine = BuildContextLine(this.context);
+            AssistantToolRegistry.Context = context ?? AssistantContext.Empty;
+            runtime.UpdateContext(context ?? AssistantContext.Empty);
+            ContextLine = context?.Project == null ? "工程：未打开" : $"工程 {context.Project.name} · 轨道 {(context.Part == null ? "—" : (context.Part.trackNo + 1).ToString())} · 选中 {context.SelectedNotes.Count} 个音符";
         }
 
-        /// <summary>替换规划器；传入 null 时恢复按当前设置创建的默认规划器。</summary>
-        public void SetPlanner(IAssistantPlanner? planner) {
-            this.planner = planner;
+        // The UI reads the current session model snapshot.
+        public AgentModelConfiguration? CurrentModel => model;
+        public string CurrentModelId => model?.Id ?? "";
+        public string ModelShortStatus => model == null ? "添加模型"
+            : Models.Any(entry => entry.Id != model.Id && entry.Name == model.Name && entry.ChannelId != model.ChannelId) ? $"{model.Provider} / {model.Name}" : model.Name;
+        public bool IsModelConfigured => model?.IsValid == true;
+        public string ModelStatus => model == null ? "请先添加并启用一个模型。" : model.IsValid ? $"{model.Provider} · {model.Name} · {EffortLabel}" : model.ValidationError;
+        public IReadOnlyList<string> CurrentEfforts => model?.ReasoningEfforts ?? Array.Empty<string>();
+        public int EffortMaximum => CurrentEfforts.Count;
+        public bool HasEfforts => EffortMaximum != 0;
+        public int EffortIndex {
+            get {
+                for (int i = 0; i < CurrentEfforts.Count; i++) if (CurrentEfforts[i] == runtime.SessionEffort) return i + 1;
+                return 0;
+            }
         }
+        string LabelAt(int index) => AgentModelCatalog.EffortLabel(index > 0 && index <= CurrentEfforts.Count ? CurrentEfforts[index - 1] : null);
+        public string EffortLabel => LabelAt(EffortIndex);
+        public bool CanChangeEffort => IsModelConfigured && HasEfforts && IsIdle;
+        public string EffortError { get => effortError; private set { this.RaiseAndSetIfChanged(ref effortError, value); this.RaisePropertyChanged(nameof(HasEffortError)); } }
+        public bool HasEffortError => EffortError.Length != 0;
+        public bool IsEffortOpen {
+            get => effortOpen;
+            set {
+                this.RaiseAndSetIfChanged(ref effortOpen, value);
+                if (!value) IsModelListOpen = false;
+                EffortError = "";
+            }
+        }
+        public bool IsModelListOpen { get => modelListOpen; set => this.RaiseAndSetIfChanged(ref modelListOpen, value); }
+        public bool CommitEffort(int index) {
+            if (!CanChangeEffort || !IsEffortOpen || runtime.IsRunning || index < 0 || index > EffortMaximum) return false;
+            EffortError = "";
+            try {
+                if (index != EffortIndex) EffortError = runtime.SetEffort(index == 0 ? null : CurrentEfforts[index - 1]);
+            } catch (Exception ex) { EffortError = ex.Message; }
+            SyncModels();
+            return !HasEffortError;
+        }
+        public bool SelectModel(string id) {
+            if (IsRunning || runtime.IsRunning || !Models.Any(item => item.Id == id && item.IsEnabled)) return false;
+            try { runtime.SetModel(id); SyncModels(); return true; }
+            catch (Exception ex) { EffortError = ex.Message; return false; }
+        }
+        public void RefreshModelStatus() { runtime.RefreshModels(); SyncModels(); }
+        void SyncModels() {
+            model = runtime.CurrentModel;
+            Models.Clear();
+            foreach (var entry in AgentModelCatalog.Models) Models.Add(new AssistantModelChoiceViewModel(entry, entry.Id == CurrentModelId));
+            foreach (var name in new[] { nameof(CurrentModel), nameof(CurrentModelId), nameof(ModelShortStatus), nameof(ModelStatus), nameof(IsModelConfigured),
+                    nameof(CurrentEfforts), nameof(EffortIndex), nameof(EffortMaximum), nameof(EffortLabel), nameof(HasEfforts), nameof(CanChangeEffort) }) this.RaisePropertyChanged(name);
+            SyncUsage();
+        }
+        void SyncUsage() { stats = runtime.ContextStats; this.RaisePropertyChanged(nameof(ContextUsage)); this.RaisePropertyChanged(nameof(ContextTooltip)); }
 
-        /// <summary>发送输入框里的内容（发送按钮 / 回车）。</summary>
-        public async Task SendInputAsync() {
+        public void Send() {
             string instruction = Input.Trim();
-            if (instruction.Length == 0) {
-                return;
-            }
-            // Preserve the draft when configuration or context blocks submission.
-            if (IsRunning || !AgentModelConfiguration.Current.IsValid || MissingContext() != null) {
-                await RunAsync(instruction);
-                return;
-            }
-            Input = string.Empty;
-            await RunAsync(instruction);
+            if (disposed || !HasInput) return;
+            RefreshContext?.Invoke();
+            // Invalid configuration is handled by the same Failed event as a provider failure.
+            // Keep that draft so the user can fix their settings and retry it.
+            try { runtime.Send(instruction); if (IsModelConfigured) Input = ""; }
+            catch (Exception ex) { AddLocalError(ex.Message); }
         }
-
-        /// <summary>执行一条中文指令：规划 → 逐步执行 → 结果写进消息流。</summary>
-        public async Task RunAsync(string instruction) {
-            string text = instruction?.Trim() ?? string.Empty;
-            if (text.Length == 0) {
-                return;
-            }
-            if (IsRunning) {
-                StatusText = "上一条指令还在执行，先等它跑完或点「取消」。";
-                return;
-            }
-            RefreshModelStatus();
-            var configuration = AgentModelConfiguration.Current;
-            string? missing = configuration.IsValid ? MissingContext() : configuration.ValidationError;
-            if (missing != null) {
-                MascotState = "error";
-                AddMessage(AssistantMessageViewModel.User(text));
-                var hint = AssistantMessageViewModel.Assistant(missing);
-                hint.Complete(missing);
-                AddMessage(hint);
-                return;
-            }
-            AddMessage(AssistantMessageViewModel.User(text));
-            var reply = AssistantMessageViewModel.Assistant("正在理解这条指令…");
-            AddMessage(reply);
-
-            using var cts = new CancellationTokenSource();
-            cancellation = cts;
-            IsRunning = true;
-            MascotState = "planning";
-            StatusText = "正在生成执行计划…";
+        public void Cancel() { runtime.Cancel(); }
+        public Task NewSessionAsync() => ChangeSession(() => runtime.NewSessionAsync());
+        public Task ForkSessionAsync() => ChangeSession(() => runtime.ForkSessionAsync());
+        public Task LoadSessionAsync(string id) => ChangeSession(() => runtime.LoadSessionAsync(id));
+        async Task ChangeSession(Func<Task> change) {
+            if (IsRunning || runtime.IsRunning) { StatusText = "请先停止当前回合再切换会话。"; return; }
+            try { await change(); } catch (Exception ex) { AddLocalError(ex.Message); }
+        }
+        public void OpenHistory() => ShowHistory = !ShowHistory;
+        void RefreshSessions() {
             try {
-                if (planner == null) {
-                    var runContext = context;
-                    int failedCalls = 0;
-                    using var model = new AgentModelClient(configuration);
-                    var manager = SubAgentManager.Shared;
-                    var delegatedIds = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
-                    using var cancelDelegates = cts.Token.Register(() => {
-                        foreach (var id in delegatedIds.Keys) {
-                            manager.Cancel(id);
+                Sessions.Clear();
+                foreach (var session in runtime.Sessions) Sessions.Add(new AssistantSessionViewModel(session, this));
+                this.RaisePropertyChanged(nameof(NoSessions));
+            } catch (Exception ex) { AddLocalError(ex.Message); }
+        }
+        public void DeleteSession(string id) {
+            try { runtime.DeleteSession(id); RefreshSessions(); } catch (Exception ex) { AddLocalError(ex.Message); }
+        }
+        void AddLocalError(string message) { Messages.Add(AssistantMessageViewModel.Error(message)); NotifyContent(); }
+
+        // Always marshal, even when the sender is already on the UI thread. A UI-thread event
+        // must not overtake an earlier event from the worker. Batch render notifications per drain.
+        void OnRuntimeEvent(AgentLoopEvent value) {
+            if (disposed) return;
+            events.Enqueue(value);
+            ScheduleDrain();
+        }
+        void ScheduleDrain() {
+            if (Interlocked.Exchange(ref scheduled, 1) == 0) Dispatcher.UIThread.Post(DrainEvents);
+        }
+        void DrainEvents() {
+            if (disposed) return;
+            bool changed = false, queueChanged = false;
+            for (int i = 0; i < 256 && events.TryDequeue(out var e); i++) {
+                switch (e.Kind) {
+                    case AgentLoopEventKind.SessionReset: RestoreTranscript(); changed = true; break;
+                    case AgentLoopEventKind.QueueChanged: queueChanged = true; break;
+                    case AgentLoopEventKind.SessionChanged: SyncModels(); break;
+                    case AgentLoopEventKind.PlanChanged: SyncPlan(); break;
+                    case AgentLoopEventKind.Usage: SyncUsage(); break;
+                    case AgentLoopEventKind.Status:
+                    case AgentLoopEventKind.CompactionStarted: StatusText = e.Text; IsRunning = runtime.IsRunning; break;
+                    default:
+                        changed |= Project(e);
+                        if (e.Kind == AgentLoopEventKind.UserMessage) { IsRunning = true; StatusText = "正在准备上下文…"; }
+                        if (e.Kind == AgentLoopEventKind.ToolStarted) StatusText = "正在执行：" + e.Text;
+                        if (e.Kind == AgentLoopEventKind.Question) StatusText = "等待你的回答";
+                        if (e.Kind is AgentLoopEventKind.Finished or AgentLoopEventKind.Failed or AgentLoopEventKind.Cancelled) {
+                            IsRunning = runtime.IsRunning;
+                            StatusText = "";
+                            if (ShowHistory) RefreshSessions();
                         }
-                    });
-                    var teamSpecs = AgentTeamToolset.Specs.Where(spec =>
-                        spec.Name == AgentTeamToolset.Spawn || spec.Name == AgentTeamToolset.List
-                        || spec.Name == AgentTeamToolset.Send || spec.Name == AgentTeamToolset.Wait).ToArray();
-                    var modelSpecs = allSpecs.Concat(teamSpecs).ToArray();
-                    var conversation = new OperationConversation(
-                        (history, token) => model.CompleteAsync(history, modelSpecs, token),
-                        step => {
-                            cts.Token.ThrowIfCancellationRequested();
-                            var current = AgentModelConfiguration.Current;
-                            if (!current.IsValid) {
-                                RefreshModelStatus();
-                                throw new InvalidOperationException(current.ValidationError);
-                            }
-                            StatusText = $"正在执行：{Describe(step)}";
-                            MascotState = "tool";
-                            using var scope = AssistantToolRegistryPort.Shared.PushContext(runContext);
-                            return InvokeStep(step);
-                        },
-                        (step, result) => {
-                            if (!result.Ok) failedCalls++;
-                            reply.AddStep(step, result);
-                            NotifyContentChanged();
-                            MascotState = "planning";
-                            StatusText = "正在根据操作结果继续…";
-                        },
-                        async (step, token) => {
-                            string ReadString(string key) =>
-                                step.Arguments.TryGetProperty(key, out var value)
-                                && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
-                            if (step.ToolName == AgentTeamToolset.Spawn) {
-                                try {
-                                    var task = manager.SpawnFromMain(ReadString("prompt"),
-                                        ReadString("name"), ReadString("role"));
-                                    delegatedIds.TryAdd(task.Id, 0);
-                                    if (token.IsCancellationRequested) {
-                                        manager.Cancel(task.Id);
-                                        token.ThrowIfCancellationRequested();
-                                    }
-                                    return AssistantToolResult.Success($"子代理已创建：{task.Id}，{task.Title}");
-                                } catch (Exception error) when (error is ArgumentException || error is InvalidOperationException) {
-                                    return AssistantToolResult.Failure(error.Message);
-                                }
-                            }
-                            if (step.ToolName == AgentTeamToolset.List) {
-                                var currentAgents = manager.ListAgents().Where(agent => delegatedIds.ContainsKey(agent.Id));
-                                return AssistantToolResult.Success(JsonSerializer.Serialize(currentAgents));
-                            }
-                            if (step.ToolName == AgentTeamToolset.Send || step.ToolName == AgentTeamToolset.Wait) {
-                                string id = ReadString(step.ToolName == AgentTeamToolset.Wait ? "id" : "target");
-                                if (!delegatedIds.ContainsKey(id)) {
-                                    return AssistantToolResult.Failure("只能操作本轮创建的子代理。");
-                                }
-                                if (step.ToolName == AgentTeamToolset.Send) {
-                                    return AssistantToolResult.Success(manager.SendFromMain(id, ReadString("message")));
-                                }
-                                int seconds = step.Arguments.TryGetProperty("timeout_seconds", out var value)
-                                    && value.TryGetInt32(out int requested) ? Math.Clamp(requested, 1, 120) : 30;
-                                return AssistantToolResult.Success(await manager.WaitAsync(id, TimeSpan.FromSeconds(seconds), token));
-                            }
-                            token.ThrowIfCancellationRequested();
-                            var current = AgentModelConfiguration.Current;
-                            if (!current.IsValid) {
-                                RefreshModelStatus();
-                                throw new InvalidOperationException(current.ValidationError);
-                            }
-                            StatusText = $"正在执行：{Describe(step)}";
-                            MascotState = "tool";
-                            using var scope = AssistantToolRegistryPort.Shared.PushContext(runContext);
-                            return InvokeStep(step);
-                        });
-                    string answer = await conversation.RunAsync(text, runContext, cts.Token);
-                    MascotState = reply.Steps.Count == 0 ? "idle" : failedCalls == 0 ? "success" : "error";
-                    reply.Complete(answer);
-                    return;
+                        break;
                 }
-                var plan = await planner.PlanAsync(text, context, cts.Token);
-                if (plan.Steps.Count == 0) {
-                    // 空计划可能是回答，也可能是规划失败；没有明确结果可判定。
-                    MascotState = "idle";
-                    reply.Complete(plan.Summary);
-                    return;
-                }
-                reply.SetPlan(plan);
-                int index = 0;
-                int failed = 0;
-                foreach (var step in plan.Steps) {
-                    cts.Token.ThrowIfCancellationRequested();
-                    // 等待规划或上一操作期间，配置可能已被关闭或清除。
-                    var current = AgentModelConfiguration.Current;
-                    if (!current.IsValid) {
-                        RefreshModelStatus();
-                        MascotState = "error";
-                        reply.Fail(current.ValidationError);
-                        return;
-                    }
-                    index++;
-                    StatusText = $"第 {index}/{plan.Steps.Count} 步：{Describe(step)}";
-                    MascotState = "tool";
-                    var result = InvokeStep(step);
-                    if (!result.Ok) {
-                        failed++;
-                    }
-                    reply.AddStep(step, result);
-                    NotifyContentChanged();
-                    // 让 UI 有机会刷新进度条与状态行。
-                    await Task.Yield();
-                }
-                MascotState = failed == 0 ? "success" : "error";
-                reply.Complete(failed == 0
-                    ? $"已完成 {plan.Steps.Count} 步。"
-                    : $"完成 {plan.Steps.Count} 步，其中 {failed} 步失败。");
-            } catch (OperationCanceledException) when (cts.IsCancellationRequested) {
-                MascotState = "idle";
-                reply.Complete("已取消。");
-            } catch (OperationCanceledException) {
-                MascotState = "error";
-                reply.Fail("模型请求超时或中断。");
-            } catch (Exception e) {
-                MascotState = "error";
-                reply.Fail("执行失败：" + e.Message);
-            } finally {
-                cancellation = null;
-                IsRunning = false;
-                StatusText = string.Empty;
-                NotifyContentChanged();
             }
+            if (queueChanged) SyncQueue();
+            this.RaisePropertyChanged(nameof(SessionTitle));
+            if (changed) NotifyContent();
+            Interlocked.Exchange(ref scheduled, 0);
+            if (!events.IsEmpty) ScheduleDrain();
         }
-
-        /// <summary>取消正在执行的指令。</summary>
-        public void Cancel() {
-            if (cancellation == null) {
-                return;
+        AssistantMessageViewModel Add(AssistantMessageViewModel message) { Messages.Add(message); return message; }
+        bool Project(AgentLoopEvent e) {
+            switch (e.Kind) {
+                case AgentLoopEventKind.UserMessage:
+                    EndTurn("未收到工具结果。"); Add(AssistantMessageViewModel.User(e.Text)); break;
+                case AgentLoopEventKind.ReasoningDelta:
+                    if (e.Text.Length == 0 || e.Number == -1) return false;
+                    tools = null;
+                    (reasoning ??= Add(AssistantMessageViewModel.Thinking())).AppendText(e.Text); break;
+                case AgentLoopEventKind.TextDelta:
+                    if (e.Text.Length == 0) return false;
+                    reasoning = tools = null;
+                    (output ??= Add(AssistantMessageViewModel.Assistant(""))).AppendText(e.Text); break;
+                case AgentLoopEventKind.AssistantMessage:
+                    if (e.Text.Length != 0) (output ?? Add(AssistantMessageViewModel.Assistant(""))).Complete(e.Text);
+                    output = reasoning = tools = null; break;
+                case AgentLoopEventKind.ToolStarted:
+                    output = reasoning = null;
+                    tools ??= Add(AssistantMessageViewModel.Assistant(""));
+                    tools.AddToolStart(e.Id, e.Text); pendingCalls[e.Id] = tools; break;
+                case AgentLoopEventKind.ToolResult:
+                    var owner = pendingCalls.Remove(e.Id, out var card) ? card : tools ??= Add(AssistantMessageViewModel.Assistant(""));
+                    owner.AddToolResult(e.Id, e.Text, e.Success); break;
+                case AgentLoopEventKind.Question:
+                    output = reasoning = tools = null; Add(AssistantMessageViewModel.Assistant(e.Text)); break;
+                case AgentLoopEventKind.CompactionFinished:
+                    output = reasoning = tools = null; Add(AssistantMessageViewModel.Notice(e.Text)); break;
+                case AgentLoopEventKind.Failed:
+                    EndTurn("未收到工具结果。"); Add(AssistantMessageViewModel.Error(e.Text, e.Diagnostic)); break;
+                case AgentLoopEventKind.Cancelled:
+                    EndTurn("已停止，未收到工具结果。"); Add(AssistantMessageViewModel.Notice(e.Text)); break;
+                case AgentLoopEventKind.Finished:
+                    EndTurn("未收到工具结果。"); break;
+                default: return false;
             }
-            StatusText = "正在取消…";
-            cancellation.Cancel();
+            return true;
         }
-
-        /// <summary>按搜索词重建操作清单分组（只重建分组，不动消息流）。</summary>
-        public void ApplyToolFilter() {
-            string keyword = ToolSearch.Trim();
-            ToolGroups.Clear();
-            int matched = 0;
-            foreach (var group in allSpecs.GroupBy(spec => spec.Category).OrderBy(group => group.Key)) {
-                var items = group
-                    .Where(spec => Matches(spec, keyword))
-                    .Select(spec => new AssistantToolItemViewModel(spec, RunTool))
-                    .ToList();
-                if (items.Count == 0) {
-                    continue;
-                }
-                matched += items.Count;
-                ToolGroups.Add(new AssistantToolGroupViewModel(CategoryTitle(group.Key), items));
+        void EndTurn(string missingResult) {
+            foreach (var pair in pendingCalls) pair.Value.AddToolResult(pair.Key, missingResult, false);
+            pendingCalls.Clear(); output = reasoning = tools = null;
+        }
+        void RestoreTranscript() {
+            pendingCalls.Clear(); output = reasoning = tools = null; Messages.Clear();
+            foreach (var item in runtime.Transcript) {
+                var kind = item.Role switch {
+                    "user" => AgentLoopEventKind.UserMessage, "assistant" => AgentLoopEventKind.AssistantMessage,
+                    "reasoning" => AgentLoopEventKind.ReasoningDelta, "tool_start" => AgentLoopEventKind.ToolStarted,
+                    "tool_result" => AgentLoopEventKind.ToolResult, "question" => AgentLoopEventKind.Question,
+                    "error" => AgentLoopEventKind.Failed, "cancelled" => AgentLoopEventKind.Cancelled,
+                    _ => AgentLoopEventKind.CompactionFinished, // notice, compaction, and older display-only records
+                };
+                Project(new AgentLoopEvent(kind, item.Text, item.CallId ?? item.Id, Success: item.Success));
             }
-            ToolCountText = keyword.Length == 0
-                ? $"{allSpecs.Count} 个操作"
-                : $"匹配 {matched} 个";
+            EndTurn("此会话没有记录工具结果。");
+            IsRunning = false; Input = ""; StatusText = ""; IsEffortOpen = false; ShowHistory = false; ShowTools = false; ShowQueue = false;
+            this.RaisePropertyChanged(nameof(SessionId));
+            SyncModels(); SyncPlan();
         }
-
-        // 没有工程时规划与工具都没有落点，先把原因说清楚。
-        // 没有选中片段不算阻塞：工程级操作（BPM、工程概况）不需要片段，
-        // 需要音符的工具会自己回一条中文失败说明。
-        string? MissingContext() {
-            if (context.Project == null) {
-                return "还没有打开工程。打开一个 .ustx 后我就能直接操作它。";
+        void SyncPlan() {
+            PlanItems.Clear();
+            foreach (var item in runtime.Plan.Items) PlanItems.Add(new AssistantPlanItemViewModel(item));
+            this.RaisePropertyChanged(nameof(HasPlan)); this.RaisePropertyChanged(nameof(PlanSummary)); this.RaisePropertyChanged(nameof(PlanProgress));
+        }
+        void NotifyContent() { this.RaisePropertyChanged(nameof(IsEmpty)); ContentChanged?.Invoke(this, EventArgs.Empty); }
+        void ApplyToolFilter() {
+            string query = ToolSearch.Trim(); ToolGroups.Clear(); int matched = 0;
+            VisibleLocalActions.Clear();
+            foreach (var action in localActions.Where(action => Matches(query, action.Title, action.Description, action.Name)))
+                VisibleLocalActions.Add(action);
+            this.RaisePropertyChanged(nameof(HasLocalActions));
+            foreach (var group in specs.GroupBy(spec => spec.Category).OrderBy(group => group.Key)) {
+                var items = group.Where(spec => Matches(query, spec.Name, spec.Title, spec.Description)).Select(spec => new AssistantToolItemViewModel(spec, DraftTool)).ToList();
+                if (items.Count == 0) continue;
+                matched += items.Count; ToolGroups.Add(new AssistantToolGroupViewModel(CategoryTitle(group.Key), items));
             }
-            return null;
+            ToolCountText = query.Length == 0 ? $"{specs.Count + localActions.Count} 项操作" : $"匹配 {matched + VisibleLocalActions.Count} 项";
+            this.RaisePropertyChanged(nameof(NoToolResults));
         }
-
-        static string BuildContextLine(AssistantContext context) {
-            if (context.Project == null) {
-                return "工程：未打开 · 轨道 — · 选中 0 个音符";
-            }
-            string track = context.Part == null
-                ? "—"
-                : (context.Part.trackNo + 1).ToString(CultureInfo.InvariantCulture);
-            return $"工程 {context.Project.name} · 轨道 {track} · 选中 {context.SelectedNotes.Count} 个音符";
-        }
-
-        static string Describe(AssistantStep step) =>
-            string.IsNullOrWhiteSpace(step.Label) ? step.ToolName : step.Label;
-
-        static bool Matches(AssistantToolSpec spec, string keyword) {
-            if (keyword.Length == 0) {
-                return true;
-            }
-            return spec.Title.Contains(keyword, StringComparison.OrdinalIgnoreCase)
-                || spec.Description.Contains(keyword, StringComparison.OrdinalIgnoreCase)
-                || spec.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase);
-        }
-
         static string CategoryTitle(AssistantToolCategory category) => category switch {
-            AssistantToolCategory.Edit => "音符编辑",
-            AssistantToolCategory.Tuning => "调教 / 声学参数",
-            AssistantToolCategory.Mix => "混音 / 轨道电平",
-            AssistantToolCategory.Track => "轨道管理",
-            AssistantToolCategory.Project => "工程设置",
-            AssistantToolCategory.Transcribe => "扒谱",
-            _ => "其他",
+            AssistantToolCategory.Edit => "音符编辑", AssistantToolCategory.Tuning => "调教 / 声学参数", AssistantToolCategory.Mix => "混音 / 轨道电平",
+            AssistantToolCategory.Track => "轨道管理", AssistantToolCategory.Project => "工程设置", AssistantToolCategory.Transcribe => "扒谱", _ => "其他",
         };
-
-        // 工具调用必须在 UI 线程；这里所有调用都发生在 UI 线程上的 VM 代码里。
-        static AssistantToolResult InvokeStep(AssistantStep step) {
-            string json = step.Arguments.ValueKind == JsonValueKind.Undefined
-                ? "{}"
-                : step.Arguments.GetRawText();
-            try {
-                return AssistantToolRegistry.InvokeJson(step.ToolName, json);
-            } catch (AssistantToolException e) {
-                return AssistantToolResult.Failure(e.Message);
-            } catch (Exception e) {
-                return AssistantToolResult.Failure($"工具 {step.ToolName} 执行失败：{e.Message}");
-            }
-        }
-
-        // 点操作清单里的一条：用参数默认值直接执行一步，结果同样进消息流。
-        void RunTool(AssistantToolItemViewModel item) {
-            if (IsRunning) {
-                StatusText = "上一条指令还在执行，先等它跑完或点「取消」。";
-                return;
-            }
-            RefreshModelStatus();
-            var configuration = AgentModelConfiguration.Current;
-            string? missing = configuration.IsValid ? MissingContext() : configuration.ValidationError;
-            if (missing != null) {
-                MascotState = "error";
-                AddMessage(AssistantMessageViewModel.User($"执行操作：{item.Title}"));
-                var hint = AssistantMessageViewModel.Assistant(missing);
-                hint.Complete(missing);
-                AddMessage(hint);
-                return;
-            }
-            AddMessage(AssistantMessageViewModel.User($"执行操作：{item.Title}"));
-            var reply = AssistantMessageViewModel.Assistant(item.Description);
-            AddMessage(reply);
-            IsRunning = true;
-            MascotState = "tool";
-            StatusText = $"正在执行：{item.Title}";
-            try {
-                var step = new AssistantStep(item.Name, ParseJson(item.DefaultArguments), item.Title);
-                var result = InvokeStep(step);
-                reply.AddStep(step, result);
-                MascotState = result.Ok ? "success" : "error";
-                reply.Complete(result.Ok ? result.Summary : "执行失败：" + result.Summary);
-            } catch (Exception e) {
-                MascotState = "error";
-                reply.Fail("执行失败：" + e.Message);
-            } finally {
-                IsRunning = false;
-                StatusText = string.Empty;
-                NotifyContentChanged();
-            }
-        }
-
-        /// <summary>按工具的 JSON Schema 生成一份「参数默认值」，供清单单项执行使用。</summary>
-        internal static string BuildDefaultArguments(string? schemaJson) {
-            if (string.IsNullOrWhiteSpace(schemaJson)) {
-                return "{}";
-            }
-            try {
-                using var document = JsonDocument.Parse(schemaJson);
-                var root = document.RootElement;
-                if (root.ValueKind != JsonValueKind.Object
-                    || !root.TryGetProperty("properties", out var properties)
-                    || properties.ValueKind != JsonValueKind.Object) {
-                    return "{}";
-                }
-                var arguments = new JsonObject();
-                foreach (var property in properties.EnumerateObject()) {
-                    arguments[property.Name] = BuildDefaultValue(property.Value);
-                }
-                return arguments.ToJsonString();
-            } catch (JsonException) {
-                return "{}";
-            }
-        }
-
-        static JsonNode? BuildDefaultValue(JsonElement schema) {
-            if (schema.ValueKind == JsonValueKind.Object
-                && schema.TryGetProperty("default", out var declared)) {
-                try {
-                    return JsonNode.Parse(declared.GetRawText());
-                } catch (JsonException) {
-                    // schema 里的 default 不是合法 JSON，退回按类型取默认值。
-                }
-            }
-            string? type = schema.ValueKind == JsonValueKind.Object
-                && schema.TryGetProperty("type", out var typeElement)
-                && typeElement.ValueKind == JsonValueKind.String
-                ? typeElement.GetString()
-                : null;
-            return type switch {
-                "integer" => JsonValue.Create(0),
-                "number" => JsonValue.Create(0.0),
-                "boolean" => JsonValue.Create(false),
-                "array" => new JsonArray(),
-                "object" => new JsonObject(),
-                "string" => JsonValue.Create(string.Empty),
-                _ => (JsonNode?)null,
-            };
-        }
-
-        static JsonElement ParseJson(string json) {
-            try {
-                using var document = JsonDocument.Parse(
-                    string.IsNullOrWhiteSpace(json) ? "{}" : json);
-                return document.RootElement.Clone();
-            } catch (JsonException) {
-                using var empty = JsonDocument.Parse("{}");
-                return empty.RootElement.Clone();
-            }
-        }
-
-        void AddMessage(AssistantMessageViewModel message) {
-            Messages.Add(message);
-            this.RaisePropertyChanged(nameof(IsEmpty));
-            NotifyContentChanged();
-        }
-
-        void NotifyContentChanged() => ContentChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>操作清单的分组（一个 <see cref="AssistantToolCategory"/> 一组）。</summary>
-    public sealed class AssistantToolGroupViewModel {
-        public AssistantToolGroupViewModel(string title, IReadOnlyList<AssistantToolItemViewModel> items) {
-            Title = title;
-            Items = items;
-        }
-
-        public string Title { get; }
-
-        public IReadOnlyList<AssistantToolItemViewModel> Items { get; }
-    }
-
-    /// <summary>操作清单里的一行：标题 + 说明，点一下就按默认参数执行。</summary>
+    public sealed record AssistantToolGroupViewModel(string Title, IReadOnlyList<AssistantToolItemViewModel> Items);
     public sealed class AssistantToolItemViewModel {
         public AssistantToolItemViewModel(AssistantToolSpec spec, Action<AssistantToolItemViewModel> run) {
-            Name = spec.Name;
-            Title = spec.Title;
-            Description = spec.Description;
-            DefaultArguments = AssistantChatViewModel.BuildDefaultArguments(spec.ParametersSchemaJson);
+            Name = spec.Name; Title = spec.Title; Description = spec.Description;
+            try {
+                using var schema = JsonDocument.Parse(spec.ParametersSchemaJson);
+                HasParameters = schema.RootElement.TryGetProperty("properties", out var properties)
+                    && properties.ValueKind == JsonValueKind.Object && properties.EnumerateObject().Any();
+            } catch (JsonException) { HasParameters = false; }
             RunCommand = ReactiveCommand.Create(() => run(this));
-            ToolTipText = $"{Name}\n参数：{DefaultArguments}";
         }
-
-        public string Name { get; }
-
-        public string Title { get; }
-
-        public string Description { get; }
-
-        /// <summary>按 schema 默认值生成的参数 JSON（悬停提示里能看到）。</summary>
-        public string DefaultArguments { get; }
-
-        public string ToolTipText { get; }
-
+        public string Name { get; } public string Title { get; } public string Description { get; }
+        public bool HasParameters { get; }
         public ICommand RunCommand { get; }
+    }
+    public sealed class AssistantPlanItemViewModel(AgentPlanItem item) {
+        public string Title => item.Title; public string Glyph => item.Glyph; public string Error => item.Error ?? "";
+        public bool IsDone => item.Status is "completed" or "skipped"; public bool IsFailed => item.Status == "failed";
+    }
+    public sealed class AssistantModelChoiceViewModel(AgentModelConfiguration model, bool selected) {
+        public string Id => model.Id; public string Name => model.Name; public string Provider => model.Provider;
+        public string ChannelId => string.IsNullOrEmpty(model.ChannelId) ? model.Provider : model.ChannelId;
+        public bool IsSelected => selected; public bool IsEnabled => model.IsValid;
+    }
+    public sealed class AssistantSessionViewModel {
+        public AssistantSessionViewModel(AgentSessionSummary session, AssistantChatViewModel owner) {
+            Id = session.Id; Title = session.Title; Preview = session.Preview;
+            OpenCommand = ReactiveCommand.CreateFromTask(() => owner.LoadSessionAsync(Id)); DeleteCommand = ReactiveCommand.Create(() => owner.DeleteSession(Id));
+        }
+        public string Id { get; } public string Title { get; } public string Preview { get; }
+        public ICommand OpenCommand { get; } public ICommand DeleteCommand { get; }
     }
 }

@@ -28,11 +28,16 @@ namespace OpenUtau.App.Views {
         }
 
         async System.Threading.Tasks.Task SetAssistantSidebarVisibleAsync(bool show) {
-            if (assistantOpen == show && assistantMotionCancellation == null) {
+            if (assistantOpen == show) {
                 return;
             }
             assistantOpen = show;
+            AssistantToggleButton.Classes.Set("active", show);
+            double x = AssistantPanel.IsVisible ? FluentMotion.EnsureTransform(AssistantPanel).X : 20;
+            double opacity = AssistantPanel.IsVisible ? AssistantPanel.Opacity : 0;
             assistantMotionCancellation?.Cancel();
+            FluentMotion.SetTransform(AssistantPanel, x);
+            AssistantPanel.Opacity = opacity;
             var cancellation = new CancellationTokenSource();
             assistantMotionCancellation = cancellation;
             try {
@@ -40,13 +45,13 @@ namespace OpenUtau.App.Views {
                     AssistantPanel.IsVisible = true;
                     RefreshAssistantContext();
                     StartAssistantContextPump();
-                    await FluentMotion.SlideAsync(AssistantPanel, 28, 0, 0, 1, 260,
+                    await FluentMotion.SlideAsync(AssistantPanel, x, 0, opacity, 1, 200,
                         FluentMotion.Enter, cancellation.Token);
                     AssistantPanel.FocusInput();
                     Log.Information("NEXTUTAU assistant sidebar opened.");
                 } else {
                     assistantContextPump?.Stop();
-                    await FluentMotion.SlideAsync(AssistantPanel, 0, 28, 1, 0, 170,
+                    await FluentMotion.SlideAsync(AssistantPanel, x, 20, opacity, 0, 140,
                         FluentMotion.Exit, cancellation.Token);
                     AssistantPanel.IsVisible = false;
                 }
@@ -87,7 +92,7 @@ namespace OpenUtau.App.Views {
         void RefreshAssistantContext() {
             var project = DocManager.Inst.Project;
             if (project == null) {
-                // 没有工程时不写 Registry.Context（为 null 时工具会自行推断并给出中文失败）。
+                // Clear the prior project selection in the view model and tool registry.
                 AssistantPanel.UpdateContext(AssistantContext.Empty);
                 return;
             }
@@ -98,6 +103,7 @@ namespace OpenUtau.App.Views {
             var context = new AssistantContext {
                 Project = project,
                 Part = part,
+                SelectedTrack = viewModel.TracksViewModel.SelectedTracks.Count == 1 ? viewModel.TracksViewModel.SelectedTracks[0] : null,
                 SelectedNotes = notes,
             };
             AssistantPanel.UpdateContext(context);
@@ -106,17 +112,18 @@ namespace OpenUtau.App.Views {
 
         UVoicePart? SelectedVoicePartForAssistant() {
             var project = DocManager.Inst.Project;
+            var selected = viewModel.TracksViewModel.SelectedParts.OfType<UVoicePart>()
+                .Where(part => project.parts.Contains(part)).Take(2).ToArray();
+            if (selected.Length != 0) return selected.Length == 1 ? selected[0] : null;
             var pianoPart = pianoRoll?.ViewModel?.NotesViewModel?.Part;
-            if (pianoPart != null && project.parts.Contains(pianoPart)) {
-                return pianoPart;
-            }
-            return viewModel.TracksViewModel.SelectedParts
-                .OfType<UVoicePart>()
-                .FirstOrDefault(part => project.parts.Contains(part));
+            if (pianoRoll?.IsEffectivelyVisible == true && pianoPart != null && project.parts.Contains(pianoPart)
+                    && viewModel.TracksViewModel.SelectedTracks.Count == 0) return pianoPart;
+            return null;
         }
 
         List<UNote> SelectedNotesForAssistant(UVoicePart part) {
-            var selection = pianoRoll?.ViewModel?.NotesViewModel?.Selection;
+            var editor = pianoRoll?.ViewModel?.NotesViewModel;
+            var selection = pianoRoll?.IsEffectivelyVisible == true && ReferenceEquals(editor?.Part, part) ? editor?.Selection : null;
             return selection == null
                 ? new List<UNote>()
                 : selection.Where(part.notes.Contains).ToList();

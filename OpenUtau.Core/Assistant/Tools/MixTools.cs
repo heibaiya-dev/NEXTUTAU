@@ -109,23 +109,6 @@ namespace OpenUtau.Core.Assistant.Tools {
     }
 
     /// <summary>替换整条轨道的混音 FX 状态（null 表示彻底关闭这条链）。</summary>
-    internal sealed class SetMixFxCommand : UCommand {
-        readonly UTrack track;
-        readonly UMixFx? newFx;
-        readonly UMixFx? oldFx;
-
-        public SetMixFxCommand(UTrack track, UMixFx? fx) {
-            this.track = track;
-            newFx = fx?.Clone();
-            oldFx = track.MixFx?.Clone();
-        }
-
-        public override ValidateOptions ValidateOptions => new ValidateOptions { SkipTiming = true };
-        public override void Execute() => track.MixFx = newFx?.Clone();
-        public override void Unexecute() => track.MixFx = oldFx?.Clone();
-        public override string ToString() => "Change mix fx";
-    }
-
     /// <summary>混音类工具的公共部分：目标轨道集合、预设表。</summary>
     internal static class MixToolSupport {
         public const double MinVolumeDb = -24;
@@ -433,7 +416,7 @@ namespace OpenUtau.Core.Assistant.Tools {
         public override AssistantToolSpec Spec { get; } = new AssistantToolSpec(
             "set_mix_fx",
             AssistantToolCategory.Mix,
-            "设置混音 FX",
+            "轨道精修（混音 FX）",
             "逐项设置轨道后处理：EQ（低/中/高频）、压缩（阈值/比例/补偿）、混响（空间/阻尼/湿声/预延迟）。"
             + "也可以用预设名一次性写入某个模块的参数。只改传进来的字段。",
             Schema);
@@ -447,7 +430,7 @@ namespace OpenUtau.Core.Assistant.Tools {
                 foreach (var track in tracks) {
                     var fx = track.MixFx?.Clone() ?? new UMixFx();
                     patch.Apply(fx);
-                    commands.Add(new SetMixFxCommand(track, fx));
+                    commands.Add(new TrackChangeMixFxCommand(scope.Project, track, fx));
                 }
                 return new ToolBuild(
                     MixToolSupport.Describe(scope.Project, tracks, $"已更新混音 FX：{patch.Describe()}"),
@@ -506,7 +489,7 @@ namespace OpenUtau.Core.Assistant.Tools {
                 var commands = new List<UCommand>();
                 foreach (var track in tracks) {
                     var fx = BuildPreset(preset);
-                    commands.Add(new SetMixFxCommand(track, fx));
+                    commands.Add(new TrackChangeMixFxCommand(scope.Project, track, fx));
                 }
                 return new ToolBuild(
                     MixToolSupport.Describe(scope.Project, tracks, $"已套用混音预设 {preset}"),

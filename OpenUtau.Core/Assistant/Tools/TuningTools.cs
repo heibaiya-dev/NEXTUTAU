@@ -18,7 +18,7 @@ namespace OpenUtau.Core.Assistant.Tools {
 
         /// <summary>
         /// 解析表情参数缩写，返回轨道/工程上注册的描述符。
-        /// 支持工程自带的 dyn/pitd/vel/vol/atk/dec/bre/tenc/clr/eng，也接受工程里自建的参数。
+        /// 支持工程自带的 vel/vol/atk/dec/bre/norm/clr/eng，也接受工程里自建的参数。
         /// </summary>
         public static UExpressionDescriptor RequireDescriptor(
                 UProject project, UTrack track, string abbr) {
@@ -224,7 +224,7 @@ namespace OpenUtau.Core.Assistant.Tools {
         }
     }
 
-    /// <summary>设置表情参数（dyn/pitd/vel/vol/...）。</summary>
+    /// <summary>设置音符数值和选项表情（vel/vol/norm/...）。</summary>
     internal class SetNoteExpressionTool : AssistantToolBase {
         const string Schema = """
 {
@@ -236,7 +236,7 @@ namespace OpenUtau.Core.Assistant.Tools {
       "type": "string",
       "description": "表情参数缩写，如 dyn/pitd/vel/vol/atk/dec/bre/tenc/clr/eng"
     },
-    "value": { "type": "number", "description": "参数值；dyn -240..120，pitd -1200..1200，vel/vol 0..200" },
+    "value": { "type": "number", "description": "数值或选项索引，例如 vel/vol 0..200" },
     "all": { "type": "boolean", "description": "true 时作用于整个片段" }
   },
   "required": ["abbr", "value"],
@@ -250,7 +250,7 @@ namespace OpenUtau.Core.Assistant.Tools {
         protected virtual string ToolTitle => "设置音符表情";
 
         protected virtual string ToolDescription =>
-            "给目标音符写入一个表情参数值。dyn -240..120、pitd -1200..1200、vel/vol 0..200（默认 100），"
+            "给目标音符写入一个数值或选项型表情参数。不适用于曲线；vel/vol 0..200（默认 100），"
             + "选项型参数（clr/eng）用选项索引。没有选中音符时作用于整个片段。";
 
         public override AssistantToolSpec Spec => new AssistantToolSpec(
@@ -270,6 +270,8 @@ namespace OpenUtau.Core.Assistant.Tools {
                 var part = ToolContext.RequirePart(scope);
                 var notes = ToolContext.Targets(scope, arguments, allByDefault: true);
                 var descriptor = TuningToolSupport.RequireDescriptor(project, track, abbr);
+                if (descriptor.type is not (UExpressionType.Numerical or UExpressionType.Options))
+                    throw new AssistantToolException($"{descriptor.abbr} 是曲线表情，不能用音符表情工具设置。");
                 float typed = TuningToolSupport.RequireExpressionValue(descriptor, value);
                 var commands = new List<UCommand> {
                     new SetNotesSameExpressionCommand(

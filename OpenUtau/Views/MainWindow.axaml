@@ -148,11 +148,12 @@
               </Flyout>
             </Button.Flyout>
           </Button>
-          <Button Name="AssistantToggleButton" Classes="clear" Width="24" Height="24" Margin="6,0,0,0" Padding="0"
-                  ToolTip.Tip="AI 侧边栏 / AI sidebar" Click="OnToggleAssistantSidebar">
-            <Path Width="14" Height="14" Stretch="Uniform"
-                  Fill="{DynamicResource SystemControlForegroundBaseMediumBrush}"
-                  Data="M2 3 H14 V11 H8 L4.5 14 V11 H2 Z"/>
+          <Button Name="AssistantToggleButton" Classes="clear assistantLauncher" Width="32" Height="30" Margin="6,0,0,0" Padding="0"
+                  ToolTip.Tip="智能助手" AutomationProperties.Name="切换智能助手侧栏" Click="OnToggleAssistantSidebar">
+            <Grid Width="16" Height="16">
+              <Path Stretch="Uniform" Fill="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                    Data="F0 M2 2H18V14H8L4 18V14H2Z M4 4V12H6V14L8 12H16V4Z"/>
+            </Grid>
           </Button>
           </StackPanel>
           <Border Grid.Column="1" Classes="appTopBarChrome" HorizontalAlignment="Center"
@@ -624,7 +625,7 @@
         </Grid>
       </Carousel>
     </Grid>
-    <views:AssistantSidebar x:Name="AssistantPanel" Grid.Column="1" Width="360"
+    <views:AssistantSidebar x:Name="AssistantPanel" Grid.Column="1" Width="460" HorizontalAlignment="Right"
                             IsVisible="False" Opacity="0" Margin="0,8,12,8"
                             CloseRequested="OnAssistantCloseRequested"/>
   </Grid>

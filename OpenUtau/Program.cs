@@ -2,7 +2,6 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using Avalonia;
@@ -44,7 +43,7 @@ namespace OpenUtau.App {
             Log.Information($"{RuntimeInformation.OSDescription} " +
                 $"{RuntimeInformation.OSArchitecture} " +
                 $"{RuntimeInformation.ProcessArchitecture}");
-            Log.Information($"OpenUtau Lunai v{Assembly.GetEntryAssembly()?.GetName().Version} " +
+            Log.Information($"NEXTUTAU v{AppReleaseVersion.Label} " +
                 $"{RuntimeInformation.RuntimeIdentifier}");
             Log.Information($"Installed = {PathManager.Inst.IsInstalled}");
             Log.Information($"Data path = {PathManager.Inst.DataPath}");

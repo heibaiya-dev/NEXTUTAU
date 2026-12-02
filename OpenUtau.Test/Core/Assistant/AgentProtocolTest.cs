@@ -67,6 +67,117 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
             return doc.RootElement.GetProperty("messages").Clone();
         }
 
+        [Fact]
+        public async Task AgentCanReadBuiltInSkillThenUseItsTool() {
+            const string read = """
+                {"choices":[{"message":{"role":"assistant","tool_calls":[
+                  {"id":"skill","type":"function","function":{"name":"read_skill","arguments":"{\"name\":\"whisper-tuning\"}"}}
+                ]}}]}
+                """;
+            const string apply = """
+                {"choices":[{"message":{"role":"assistant","tool_calls":[
+                  {"id":"edit","type":"function","function":{"name":"apply_whisper_tuning","arguments":"{}"}}
+                ]}}]}
+                """;
+            var handler = Sequence(read, apply, FinalAnswer);
+            using var http = new HttpClient(handler);
+            using var model = new AgentModelClient(TestConfiguration, http);
+            using var gate = new SemaphoreSlim(1, 1);
+            var folder = System.IO.Directory.CreateTempSubdirectory("whisper-agent-test-");
+            try {
+                int calls = 0;
+                var skills = new AgentSkillRegistry(folder.FullName);
+                var port = new DelegateToolPort(new[] { new Tools.ApplyWhisperTuningTool().Spec }, (name, args) => {
+                    Assert.Equal("apply_whisper_tuning", name);
+                    Assert.False(args.TryGetProperty("vol_boost", out _));
+                    calls++;
+                    return AssistantToolResult.Success("Whisper applied");
+                });
+                var engine = new AgentConversationEngine { Skills = skills, McpStore = new Extensions.AgentMcpStore(System.IO.Path.Combine(folder.FullName, "mcp.json")) };
+                var result = await engine.RunAsync("请对选中的音符做耳语调音，不增加音量", new AgentContextHistory(), new AgentTaskPlan(),
+                    model, TestConfiguration, port, AgentExecutionMode.Agent, null, gate, CancellationToken.None);
+                Assert.True(result.Success);
+                Assert.Equal(1, calls);
+                var skillResponse = Assert.Single(System.Linq.Enumerable.Where(Messages(handler.Bodies[1]).EnumerateArray(), m => m.GetProperty("role").GetString() == "tool"));
+                Assert.Contains("BREC 取 25", skillResponse.GetProperty("content").GetString());
+            } finally { folder.Delete(true); }
+        }
+
+        [Fact]
+        public async Task PlanCanRunAudioAnalysisOutsideTheEditorGate() {
+            const string compare = """
+                {"choices":[{"message":{"role":"assistant","tool_calls":[
+                  {"id":"audio","type":"function","function":{"name":"compare_audio_timing","arguments":"{\"accompaniment_part\":0,\"vocal_part\":1}"}}
+                ]}}]}
+                """;
+            var handler = Sequence(compare, FinalAnswer);
+            using var http = new HttpClient(handler);
+            using var model = new AgentModelClient(TestConfiguration, http);
+            using var gate = new SemaphoreSlim(1, 1);
+            var port = new BackgroundReadPort(gate);
+            var engine = new AgentConversationEngine();
+            var result = await engine.RunAsync("对比伴奏与人声", new AgentContextHistory(), new AgentTaskPlan(),
+                model, TestConfiguration, port, AgentExecutionMode.Plan, dispatch: null,
+                projectGate: gate, token: CancellationToken.None);
+            Assert.True(result.Success);
+            Assert.True(port.PreparedUnderGate);
+            Assert.True(port.RanOutsideGate);
+            Assert.Contains("measured_entry_difference_ms", Messages(handler.Bodies[1]).ToString());
+        }
+
+        sealed class BackgroundReadPort(SemaphoreSlim gate) : IAgentToolPort {
+            public bool PreparedUnderGate { get; private set; }
+            public bool RanOutsideGate { get; private set; }
+            public IReadOnlyList<AssistantToolSpec> Specs => new[] { Tools.CompareAudioTool.Spec };
+            public AssistantToolResult Invoke(string toolName, JsonElement arguments) => throw new InvalidOperationException("Wrong execution path");
+            public string InvokeJson(string toolName, string arguments) => throw new InvalidOperationException("Wrong execution path");
+            public Func<CancellationToken, AssistantToolResult>? PrepareBackground(string name, JsonElement args, AssistantContext context) {
+                PreparedUnderGate = gate.CurrentCount == 0;
+                return _ => {
+                    RanOutsideGate = gate.CurrentCount == 1;
+                    return AssistantToolResult.Success("Audio", """{"measured_entry_difference_ms":50}""");
+                };
+            }
+        }
+
+        [Fact]
+        public async Task AnonymousChannelUsesSharedEndpointWithoutSendingAnAuthorizationHeader() {
+            var channel = new AgentModelChannel("local", "Local", TestConfiguration.Endpoint, AllowAnonymous: true);
+            var entry = new AgentModelConfiguration("", "unit-model", "", true);
+            var configuration = channel.Resolve(entry);
+            Assert.True(configuration.IsValid);
+            Assert.False((channel with { Enabled = false }).Resolve(entry).IsValid);
+            Assert.Equal("Local", configuration.Provider);
+            using var handler = new AnonymousChannelHandler();
+            using var http = new HttpClient(handler);
+            using var model = new AgentModelClient(configuration, http);
+            await model.CompleteAsync(new[] { AgentMessage.User("test") }, Array.Empty<AssistantToolSpec>(), CancellationToken.None);
+        }
+
+        sealed class AnonymousChannelHandler : HttpMessageHandler {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+                Assert.False(request.Headers.Contains("Authorization"));
+                Assert.Equal("https://unit.invalid/v1/chat/completions", request.RequestUri?.ToString());
+                return Task.FromResult(Response(FinalAnswer));
+            }
+        }
+
+        [Fact]
+        public void ChannelSettingsNeverSerializeRawWindowsKey() {
+            if (!OperatingSystem.IsWindows()) return;
+            string secret = Guid.NewGuid().ToString();
+            var channel = new AgentModelChannel("key-test", "Test", TestConfiguration.Endpoint).WithNewKey(secret);
+            string json = JsonSerializer.Serialize(channel);
+            Assert.DoesNotContain(secret, json);
+            var restored = JsonSerializer.Deserialize<AgentModelChannel>(json)!;
+            Assert.Equal(secret, restored.ResolveKey());
+            var resolved = restored.Resolve(new AgentModelConfiguration("", "test", "", true));
+            var storedModel = AgentModelCatalog.ForStorage(resolved);
+            Assert.DoesNotContain(secret, JsonSerializer.Serialize(storedModel));
+            Assert.Equal(channel.Id, storedModel.ChannelId);
+            Assert.Equal("", storedModel.Endpoint);
+        }
+
         [Theory]
         [InlineData(null)]
         [InlineData("")]
@@ -95,7 +206,8 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
                 if (present) Assert.Equal(effort, value.GetString());
                 Assert.Equal("unit-model", document.RootElement.GetProperty("model").GetString());
                 Assert.False(document.RootElement.GetProperty("stream").GetBoolean());
-                Assert.Equal("auto", document.RootElement.GetProperty("tool_choice").GetString());
+                if (body == agentHandler.Bodies[0]) Assert.False(document.RootElement.TryGetProperty("tool_choice", out _));
+                else Assert.Equal("auto", document.RootElement.GetProperty("tool_choice").GetString());
             }
         }
 
@@ -149,7 +261,7 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
             using var firstDocument = JsonDocument.Parse(handler.Bodies[0]);
             var firstRoot = firstDocument.RootElement;
             Assert.Equal("unit-model", firstRoot.GetProperty("model").GetString());
-            Assert.False(firstRoot.GetProperty("stream").GetBoolean());
+            Assert.True(firstRoot.GetProperty("stream").GetBoolean());
             Assert.Equal("auto", firstRoot.GetProperty("tool_choice").GetString());
             Assert.Equal(JsonValueKind.Array, firstRoot.GetProperty("tools").ValueKind);
             var firstMessages = firstRoot.GetProperty("messages");
@@ -268,7 +380,7 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
         [InlineData("\"   \"")]
         public async Task EmptyFinalTextIsFailure(string content) {
             string response = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":" + content + "}}]}";
-            var handler = Sequence(response);
+            var handler = Sequence(response, response);
             using var http = new HttpClient(handler);
             using var model = new AgentModelClient(TestConfiguration, http);
             using var gate = new SemaphoreSlim(1, 1);
@@ -277,7 +389,8 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
 
             Assert.Equal(SubAgentState.Failed, task.State);
             Assert.Contains("空内容", task.Result!);
-            Assert.Single(handler.Bodies);
+            Assert.Equal(2, handler.Bodies.Count);
+            Assert.Contains("finish_reason", task.Diagnostic);
         }
 
         [Theory]
@@ -314,6 +427,8 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
 
             Assert.Equal(SubAgentState.Failed, task.State);
             Assert.Contains("HTTP 503", task.Result!);
+            Assert.Contains("service unavailable", task.Diagnostic);
+            Assert.DoesNotContain(TestConfiguration.ApiKey, task.Diagnostic);
             Assert.DoesNotContain("dummy-not-a-real-key", task.Result!);
             Assert.DoesNotContain("Authorization", task.Result!);
             Assert.DoesNotContain("private prompt", task.Result!);
@@ -323,6 +438,43 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
                 Assert.DoesNotContain("private prompt", entry.Message);
             }
             Assert.Single(handler.Bodies);
+        }
+
+        [Theory]
+        [InlineData("text/plain", 429, "quota exceeded", false)]
+        [InlineData("application/json", 200, "{broken:", false)]
+        [InlineData("application/json", 200, "{\"error\":{\"message\":\"bad model\"}}", false)]
+        [InlineData("text/event-stream", 200, "{\"error\":{\"code\":\"upstream_failure\"}}", true)]
+        [InlineData("text/event-stream", 200, "{broken:", true)]
+        public async Task ReportsFullFailingPayloadWithoutReplayingSecrets(string media, int status, string error, bool stream) {
+            string marker = new string('x', 6000) + "-end";
+            // Whitespace is allowed after JSON; insert markers inside valid provider error objects.
+            string data = error.EndsWith("}}") ? error[..^2] + ",\"detail\":\"" + marker + TestConfiguration.ApiKey + "\"}}"
+                : error + marker + TestConfiguration.ApiKey;
+            string body = stream ? "data: " + data.Replace("{\"error\":", "{\n" + "data: \"error\":") + "\n\ndata: [DONE]\n\n" : data;
+            var handler = new MockHandler((_, _) => Task.FromResult(new HttpResponseMessage((HttpStatusCode)status) {
+                Content = new StringContent(body, Encoding.UTF8, media),
+            }));
+            using var http = new HttpClient(handler);
+            using var model = new AgentModelClient(TestConfiguration, http);
+            var ex = await Assert.ThrowsAsync<AgentModelException>(() => model.StreamAsync(
+                new[] { AgentMessage.User("test") }, Array.Empty<AssistantToolSpec>(), _ => {}, CancellationToken.None));
+            Assert.Contains(marker, ex.DisplayDiagnostic);
+            Assert.Contains($"HTTP {status}", ex.DisplayDiagnostic);
+            Assert.DoesNotContain(TestConfiguration.ApiKey, ex.DisplayDiagnostic);
+            Assert.DoesNotContain(marker, ex.Message);
+        }
+
+        [Fact]
+        public async Task OverflowWithoutCompactableHistoryPreservesProviderError() {
+            var handler = new MockHandler((_, _) => Task.FromResult(Response("context_length_exceeded: detail-A", HttpStatusCode.BadRequest)));
+            using var http = new HttpClient(handler);
+            using var model = new AgentModelClient(TestConfiguration, http);
+            using var gate = new SemaphoreSlim(1, 1);
+            var task = await Executor(model, DelegateToolPort.Names()).RunAsync(NewTask(), AssistantContext.Empty, gate, CancellationToken.None);
+            Assert.Equal(SubAgentState.Failed, task.State);
+            Assert.Contains("detail-A", task.Diagnostic);
+            Assert.Contains("压缩失败", task.Diagnostic);
         }
 
         [Fact]
@@ -347,7 +499,7 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
             using var gate = new SemaphoreSlim(1, 1);
             using var cancellation = new CancellationTokenSource();
             int invoked = 0;
-            var port = new DelegateToolPort(Array.Empty<AssistantToolSpec>(), (_, _) => {
+            var port = new DelegateToolPort(DelegateToolPort.Names("edit_note").Specs, (_, _) => {
                 invoked++;
                 cancellation.Cancel();
                 return AssistantToolResult.Success("first complete");

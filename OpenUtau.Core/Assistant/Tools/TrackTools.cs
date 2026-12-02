@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using OpenUtau.Api;
+using OpenUtau.Core.Render;
 using OpenUtau.Core.Ustx;
 
 namespace OpenUtau.Core.Assistant.Tools {
@@ -129,8 +130,7 @@ namespace OpenUtau.Core.Assistant.Tools {
             Schema);
 
         protected override AssistantToolResult InvokeCore(JsonElement arguments) {
-            var scope = ToolContext.Resolve(arguments, requirePart: false);
-            var project = scope.Project;
+            var project = ProjectToolSupport.RequireProject();
             var name = ToolArgs.GetStringOrNull(arguments, "name");
             var singerName = ToolArgs.GetStringOrNull(arguments, "singer");
             var phonemizerName = ToolArgs.GetStringOrNull(arguments, "phonemizer");
@@ -274,6 +274,48 @@ namespace OpenUtau.Core.Assistant.Tools {
                 return new ToolBuild(
                     $"轨道 {project.tracks.IndexOf(track) + 1} 已换成音源「{singer.Name}」", commands);
             });
+        }
+    }
+
+    /// <summary>Switch only the renderer of one explicit or selected voice track.</summary>
+    internal sealed class SetTrackRendererTool : AssistantToolBase {
+        public override AssistantToolSpec Spec { get; } = new(
+            "set_track_renderer", AssistantToolCategory.Track, "切换音轨渲染器",
+            "设置某条音轨的渲染器。先用 get_project_info 查询该音轨的 supported_renderers；default 使用该音源类型的默认值。"
+            + "如未提供轨道索引，必须有选中的声乐片段。不会改变全局默认设置。",
+            """{"type":"object","properties":{"track":{"type":"integer","minimum":0,"description":"从 0 开始的轨道索引；省略时使用选中的声乐片段所在轨道"},"renderer":{"type":"string","description":"兼容的渲染器 ID，例如 CLASSIC、WORLDLINE-R、WORLDLINE-R1.1，或 default"}},"required":["renderer"],"additionalProperties":false}""");
+
+        protected override AssistantToolResult InvokeCore(JsonElement arguments) {
+            var project = DocManager.Inst.Project;
+            if (project == null) throw new AssistantToolException("当前没有打开的工程。");
+            int index;
+            if (ToolArgs.Has(arguments, "track")) {
+                var raw = arguments.GetProperty("track");
+                if (raw.ValueKind != JsonValueKind.Number || !raw.TryGetInt32(out index))
+                    throw new AssistantToolException("轨道索引必须是 0 起算的整数。");
+            } else {
+                var context = ToolContext.Current;
+                var target = ReferenceEquals(context.Project, project) ? context.Track : null;
+                if (target == null && project.tracks.Count == 1) target = project.tracks[0];
+                if (target == null) throw new AssistantToolException("请指定要调整的音轨索引，无需打开钢琴卷帘。");
+                index = project.tracks.IndexOf(target);
+            }
+            if ((uint)index >= (uint)project.tracks.Count) throw new AssistantToolException("轨道索引超出范围。");
+            var track = project.tracks[index];
+            if (track.Singer is not { Found: true } singer)
+                throw new AssistantToolException("先为目标音轨分配一个已安装的音源，再切换渲染器。");
+            var supported = Renderers.GetSupportedRenderers(singer.SingerType);
+            string requested = ToolArgs.GetRequiredString(arguments, "renderer", "渲染器").Trim();
+            if (supported.Length == 0) throw new AssistantToolException("此音源没有可选渲染器。");
+            string? renderer = requested.Equals("default", StringComparison.OrdinalIgnoreCase) || requested == "默认"
+                ? Renderers.GetDefaultRenderer(singer.SingerType)
+                : supported.FirstOrDefault(id => id.Equals(requested, StringComparison.OrdinalIgnoreCase));
+            if (renderer == null) throw new AssistantToolException($"音源「{singer.Name}」不支持 {requested}。可用：{string.Join("、", supported)}。");
+            if (renderer == track.RendererSettings.renderer) return AssistantToolResult.Success($"第 {index + 1} 轨已在使用 {renderer}，未修改。");
+            var settings = track.RendererSettings.Clone();
+            settings.renderer = renderer;
+            return ToolContext.Run(() => new ToolBuild($"第 {index + 1} 轨的渲染器已切换为 {renderer}。",
+                new TrackChangeRenderSettingCommand(project, track, settings)));
         }
     }
 

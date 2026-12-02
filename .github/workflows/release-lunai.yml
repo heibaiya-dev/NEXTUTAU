@@ -1,32 +1,31 @@
-name: Release Build New
+name: Build NEXTUTAU Release
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version (SemVer 3-part for Velopack, e.g. 0.1.0 or 0.1.529; 4-part 0.1.529.0 is normalized)"
+        description: "NEXTUTAU version (YY.N-AlphaVn, YY.N-BetaVn, YY.N-RCVn or YY.N-Release)"
         required: true
-        default: "0.1.0"
+        default: "26.1-AlphaV1"
         type: string
       release:
         description: "Release"
         type: boolean
         default: true
-      beta:
-        description: "Beta"
-        type: boolean
-        default: false
       draft:
         description: "Draft"
         type: boolean
         default: false
 
 env:
-  RELEASE_NAME: ${{ inputs.version }}${{ inputs.beta && ' Beta' || '' }}
-  REPO_URL: "https://github.com/keirokeer/OpenUtau-lunai"
+  RELEASE_VERSION: ${{ inputs.version }}
+  RELEASE_NAME: NEXTUTAU ${{ inputs.version }}
+  REPO_URL: ${{ github.server_url }}/${{ github.repository }}
 
 jobs:
   build:
+    permissions:
+      contents: write
     runs-on: ${{ matrix.arch.runs-on }}
 
     strategy:
@@ -65,15 +64,20 @@ jobs:
         with:
           node-version: 20
 
-      - name: Patch Version
-        uses: justalemon/VersionPatcher@v0.8
-        with:
-          version: ${{ inputs.version }}
-          csproj-files: "OpenUtau/*.csproj"
+      - name: Resolve and validate version
+        shell: pwsh
+        run: |
+          $raw = dotnet msbuild OpenUtau/OpenUtau.csproj -nologo "-p:NextUtauReleaseVersion=$env:RELEASE_VERSION" -getProperty:NextUtauVersionValid,NextUtauPackageVersion,NextUtauPrerelease
+          if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the release version.' }
+          $version = ($raw | ConvertFrom-Json).Properties
+          if ($version.NextUtauVersionValid -ne 'true') { throw 'Invalid public version. See NextUtau.Version.props.' }
+          "PACKAGE_VERSION=$($version.NextUtauPackageVersion)" >> $env:GITHUB_ENV
+          "IS_PRERELEASE=$($version.NextUtauPrerelease)" >> $env:GITHUB_ENV
 
       # Test
       - name: Run Tests
-        run: dotnet run --project OpenUtau.Test/OpenUtau.Test.csproj
+        run: dotnet run --project OpenUtau.Test/OpenUtau.Test.csproj "-p:NextUtauReleaseVersion=$RELEASE_VERSION"
+        shell: bash
 
       # Build
       - name: Restore dependencies (Windows ONNX backend)
@@ -85,21 +89,22 @@ jobs:
         run: dotnet restore OpenUtau -r ${{ matrix.arch.rid }}
 
       - name: Publish (Windows)
+        shell: bash
         if: matrix.arch.os == 'win'
-        run: dotnet publish OpenUtau -c Release -r ${{ matrix.arch.rid }} --self-contained true -o bin/${{ matrix.arch.name }} -p:OpenUtauOnnxBackend=${{ matrix.arch.onnx }}
+        run: dotnet publish OpenUtau -c Release -r ${{ matrix.arch.rid }} --self-contained true -o bin/${{ matrix.arch.name }} "-p:NextUtauReleaseVersion=$RELEASE_VERSION" -p:OpenUtauOnnxBackend=${{ matrix.arch.onnx }}
 
       - name: Publish (Linux)
         if: matrix.arch.os == 'linux'
-        run: dotnet publish OpenUtau -c Release -r ${{ matrix.arch.rid }} --self-contained true -o bin/${{ matrix.arch.name }}
+        run: dotnet publish OpenUtau -c Release -r ${{ matrix.arch.rid }} --self-contained true -o bin/${{ matrix.arch.name }} "-p:NextUtauReleaseVersion=$RELEASE_VERSION"
 
       - name: Build (MacOS)
         if: matrix.arch.os == 'osx'
-        run: dotnet msbuild OpenUtau -t:BundleApp -p:Configuration=Release -p:RuntimeIdentifier=${{ matrix.arch.rid }} -p:UseAppHost=true -p:SelfContained=true -p:OutputPath=../bin/${{ matrix.arch.name }}/
+        run: dotnet msbuild OpenUtau -t:BundleApp -p:Configuration=Release -p:RuntimeIdentifier=${{ matrix.arch.rid }} -p:UseAppHost=true -p:SelfContained=true -p:OutputPath=../bin/${{ matrix.arch.name }}/ "-p:NextUtauReleaseVersion=$RELEASE_VERSION"
 
       # Write release channel info
       - name: Write release channel info
         run: |
-          echo '{ "Beta": ${{ inputs.beta }} }' > "bin/${{ matrix.arch.name }}/prefs-default.json"
+          echo '{ "Beta": ${{ env.IS_PRERELEASE }} }' > "bin/${{ matrix.arch.name }}/prefs-default.json"
 
       # Windows specific (DirectML builds only — CUDA flavor ships Gpu.Windows natives)
       - name: Download DirectML (Windows)
@@ -141,43 +146,21 @@ jobs:
           $rid = '${{ matrix.arch.rid }}'
           $channelBase = '${{ matrix.arch.name }}'
           $arch = '${{ matrix.arch.arch }}'
-          $channel = if ('${{ inputs.beta }}' -eq 'true') { "$channelBase-beta" } else { $channelBase }
+          $channel = if ($env:IS_PRERELEASE -eq 'true') { "$channelBase-beta" } else { $channelBase }
           $vcredist = "vcredist143-$arch"
-          $rawVersion = '${{ inputs.version }}'.Trim().TrimStart('v', 'V')
-          # Velopack requires SemVer2 with exactly 3 numeric parts (not 0.0.0.0 / 1.2.3.4).
-          if ($rawVersion -notmatch '^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?((?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$') {
-            throw "Invalid version '$rawVersion'. Use SemVer 3-part (e.g. 0.1.0 or 0.1.529). Four-part versions like 0.1.529.0 are normalized automatically."
-          }
-          $major = $Matches[1]
-          $minor = $Matches[2]
-          $patch = $Matches[3]
-          $revision = $Matches[4]
-          $suffix = $Matches[5]
-          $packVersion = "$major.$minor.$patch$suffix"
-          if ($revision -and $revision -ne '0') {
-            # Preserve non-zero 4th component as build metadata: 1.2.3.4 -> 1.2.3+4
-            if ($suffix -match '\+') {
-              $packVersion = "$major.$minor.$patch$($suffix -replace '^\+', "+$revision.")"
-            } else {
-              $packVersion = "$major.$minor.$patch$suffix+$revision"
-            }
-          }
-          if ($packVersion -match '^\d+\.\d+\.\d+\.\d+') {
-            throw "Velopack packVersion must not be 4-part: '$packVersion'"
-          }
-          Write-Host "Input version: $rawVersion"
-          Write-Host "Velopack packVersion: $packVersion"
-          Write-Host "Velopack channel: $channel (publish rid: $rid)"
+          $rawVersion = $env:RELEASE_VERSION
+          $packVersion = $env:PACKAGE_VERSION
+          Write-Host "Packing $rawVersion as $packVersion ($channel)"
           $outDir = "Releases/$channelBase"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
           $notesFile = Join-Path $PWD "velopack-release-notes.md"
           $notesLines = [System.Collections.Generic.List[string]]::new()
-          [void]$notesLines.Add("## OpenUtau Lunai $packVersion")
+          [void]$notesLines.Add("## NEXTUTAU $rawVersion")
           [void]$notesLines.Add("")
           $prevTag = $null
           try {
-            $prevTag = (git describe --tags --abbrev=0 --match '0.*' "HEAD^" 2>$null)
+            $prevTag = (git describe --tags --abbrev=0 --match '[0-9][0-9].*' "HEAD^" 2>$null)
           } catch { }
           if (-not $prevTag) {
             $prevTag = git tag --list --sort=-v:refname |
@@ -203,12 +186,12 @@ jobs:
           # Pull previous releases for deltas (must not fail the job on first channel release).
           $downloadArgs = @(
             'download', 'github',
-            '--repoUrl', 'https://github.com/keirokeer/OpenUtau-lunai',
+            '--repoUrl', $env:REPO_URL,
             '--channel', $channel,
             '--token', $env:GITHUB_TOKEN,
             '--outputDir', $outDir
           )
-          if ('${{ inputs.beta }}' -eq 'true') { $downloadArgs += '--pre' }
+          if ($env:IS_PRERELEASE -eq 'true') { $downloadArgs += '--pre' }
           # Native tools can throw under $ErrorActionPreference=Stop on some pwsh versions.
           $prevNative = $PSNativeCommandUseErrorActionPreference
           $PSNativeCommandUseErrorActionPreference = $false
@@ -222,11 +205,11 @@ jobs:
           }
 
           & vpk pack `
-            --packId OpenUtau.Lunai `
+            --packId NEXTUTAU.Local `
             --packVersion $packVersion `
             --packDir "bin/${{ matrix.arch.name }}" `
-            --mainExe OpenUtau-Lunai.exe `
-            --packTitle "OpenUtau Lunai" `
+            --mainExe NEXTUTAU.exe `
+            --packTitle NEXTUTAU `
             --icon "OpenUtau/Assets/open-utau.ico" `
             --channel $channel `
             --runtime $rid `
@@ -242,8 +225,8 @@ jobs:
           $portable = Get-ChildItem $outDir -Filter '*Portable*.zip' | Select-Object -First 1
           if (-not $portable) { throw "Velopack Portable.zip not found in $outDir" }
           # Stable download names; keep Releases/ for nupkg + feed metadata only (no duplicates).
-          Copy-Item $setup.FullName "OpenUtau-Lunai-$channelBase-Setup.exe" -Force
-          Copy-Item $portable.FullName "OpenUtau-Lunai-$channelBase-Portable.zip" -Force
+          Copy-Item $setup.FullName "NEXTUTAU-$rawVersion-$channelBase-Setup.exe" -Force
+          Copy-Item $portable.FullName "NEXTUTAU-$rawVersion-$channelBase-Portable.zip" -Force
           Remove-Item $setup.FullName -Force
           Remove-Item $portable.FullName -Force
           # assets.*.json still lists Setup/Portable by Velopack names; rewrite to match what we ship in Releases/.
@@ -298,8 +281,8 @@ jobs:
         with:
           name: artifacts-${{ matrix.arch.name }}
           path: |
-            OpenUtau-Lunai-${{ matrix.arch.name }}-Setup.exe
-            OpenUtau-Lunai-${{ matrix.arch.name }}-Portable.zip
+            NEXTUTAU-${{ inputs.version }}-${{ matrix.arch.name }}-Setup.exe
+            NEXTUTAU-${{ inputs.version }}-${{ matrix.arch.name }}-Portable.zip
             OpenUtau-Lunai-${{ matrix.arch.name }}.zip
             OpenUtau-Lunai-${{ matrix.arch.name }}.dmg
             OpenUtau-Lunai-${{ matrix.arch.name }}.tar.gz
@@ -315,11 +298,11 @@ jobs:
         with:
           tag_name: ${{ inputs.version }}
           name: ${{ env.RELEASE_NAME }}
-          prerelease: ${{ inputs.beta }}
+          prerelease: ${{ env.IS_PRERELEASE == 'true' }}
           draft: ${{ inputs.draft }}
           files: |
-            OpenUtau-Lunai-${{ matrix.arch.name }}-Setup.exe
-            OpenUtau-Lunai-${{ matrix.arch.name }}-Portable.zip
+            NEXTUTAU-${{ inputs.version }}-${{ matrix.arch.name }}-Setup.exe
+            NEXTUTAU-${{ inputs.version }}-${{ matrix.arch.name }}-Portable.zip
             OpenUtau-Lunai-${{ matrix.arch.name }}.zip
             OpenUtau-Lunai-${{ matrix.arch.name }}.dmg
             OpenUtau-Lunai-${{ matrix.arch.name }}.tar.gz
@@ -330,12 +313,12 @@ jobs:
             ### Download for your OS:
 
             **Windows (Velopack — recommended)**  
-            [Setup 64-bit (DirectML)](${{ env.REPO_URL }}/releases/download/${{ inputs.version }}/OpenUtau-Lunai-win-x64-Setup.exe)  
-            [Setup 64-bit (CUDA)](${{ env.REPO_URL }}/releases/download/${{ inputs.version }}/OpenUtau-Lunai-win-x64-cuda-Setup.exe)  
-            [Setup ARM64](${{ env.REPO_URL }}/releases/download/${{ inputs.version }}/OpenUtau-Lunai-win-arm64-Setup.exe)  
-            [Portable ZIP (self-updating) 64-bit DirectML](${{ env.REPO_URL }}/releases/download/${{ inputs.version }}/OpenUtau-Lunai-win-x64-Portable.zip)  
-            [Portable ZIP (self-updating) 64-bit CUDA](${{ env.REPO_URL }}/releases/download/${{ inputs.version }}/OpenUtau-Lunai-win-x64-cuda-Portable.zip)  
-            [Portable ZIP (self-updating) ARM64](${{ env.REPO_URL }}/releases/download/${{ inputs.version }}/OpenUtau-Lunai-win-arm64-Portable.zip)
+            - [Setup 64-bit (DirectML)](${{ env.REPO_URL }}/releases/download/${{ inputs.version }}/NEXTUTAU-${{ inputs.version }}-win-x64-Setup.exe)
+            - [Setup 64-bit (CUDA)](${{ env.REPO_URL }}/releases/download/${{ inputs.version }}/NEXTUTAU-${{ inputs.version }}-win-x64-cuda-Setup.exe)
+            - [Setup ARM64](${{ env.REPO_URL }}/releases/download/${{ inputs.version }}/NEXTUTAU-${{ inputs.version }}-win-arm64-Setup.exe)
+            - [Portable ZIP (self-updating) 64-bit DirectML](${{ env.REPO_URL }}/releases/download/${{ inputs.version }}/NEXTUTAU-${{ inputs.version }}-win-x64-Portable.zip)
+            - [Portable ZIP (self-updating) 64-bit CUDA](${{ env.REPO_URL }}/releases/download/${{ inputs.version }}/NEXTUTAU-${{ inputs.version }}-win-x64-cuda-Portable.zip)
+            - [Portable ZIP (self-updating) ARM64](${{ env.REPO_URL }}/releases/download/${{ inputs.version }}/NEXTUTAU-${{ inputs.version }}-win-arm64-Portable.zip)
 
             **Migrating from older NSIS installs:** install the new Setup once. After that, use Help → Check for Update inside the app.
 

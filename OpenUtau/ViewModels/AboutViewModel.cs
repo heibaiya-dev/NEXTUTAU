@@ -11,7 +11,7 @@ namespace OpenUtau.App.ViewModels {
     public partial class AboutViewModel : ViewModelBase {
         public const string LunaiRepository = "keirokeer/OpenUtau-lunai";
 
-        public string AppVersion => $"v{System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version}";
+        public string AppVersion => $"v{AppReleaseVersion.Label}";
         public bool IsDarkMode => ThemeManager.IsDarkMode;
         [Reactive] public partial string SectionTitle { get; private set; } = string.Empty;
         [Reactive] public partial string StatusText { get; private set; } = string.Empty;

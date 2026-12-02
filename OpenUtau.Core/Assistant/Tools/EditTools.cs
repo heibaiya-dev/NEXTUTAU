@@ -116,6 +116,8 @@ namespace OpenUtau.Core.Assistant.Tools {
                     if (trackIndex < 0) {
                         throw new AssistantToolException("当前没有可用轨道，请先新建轨道");
                     }
+                    if (project.parts.OfType<UVoicePart>().Any(candidate => candidate.trackNo == trackIndex))
+                        throw new AssistantToolException("该轨有多个声乐片段，请指定 part，或先用 create_voice_part 新建片段再写入。");
                     part = new UVoicePart {
                         name = "Part",
                         trackNo = trackIndex,
@@ -140,6 +142,7 @@ namespace OpenUtau.Core.Assistant.Tools {
                             $"音符时长至少 {ToolContext.MinNoteDuration} tick（收到 {duration}）");
                     }
                     int position = ReadPosition(project, part, item);
+                    if ((long)position + duration + part.position > 100000000) throw new AssistantToolException("音符结束位置超出工程范围。");
                     string lyric = ToolArgs.GetStringOrNull(item, "lyric") ?? EditToolSupport.DefaultLyric;
                     var note = project.CreateNote(tone, position, duration);
                     note.lyric = lyric;

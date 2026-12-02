@@ -28,6 +28,7 @@ namespace OpenUtau.Core.Assistant.Agents {
         readonly object gate = new();
         readonly Dictionary<string, AgentDescriptor> agents = new(StringComparer.Ordinal);
         readonly Dictionary<string, AgentMailbox> mailboxes = new(StringComparer.Ordinal);
+        readonly Dictionary<string, Action<string,string>> leadInboxes = new(StringComparer.Ordinal);
         readonly Dictionary<string, Task<SubAgentTask>> runs = new(StringComparer.Ordinal);
 
         public AgentTeamRuntime() {
@@ -49,9 +50,10 @@ namespace OpenUtau.Core.Assistant.Agents {
             }
         }
 
-        internal string RegisterFromMain(string id, string name, string role) {
+        internal string RegisterFromMain(string id, string name, string role, Action<string,string>? inbox = null) {
             lock (gate) {
                 if (string.IsNullOrWhiteSpace(id) || agents.ContainsKey(id)) throw new InvalidOperationException("智能体 ID 无效或已存在。");
+                if (inbox != null) leadInboxes[id] = inbox;
                 agents[id] = new AgentDescriptor(id, name, role, "queued", MaxDepth);
                 mailboxes[id] = new AgentMailbox();
                 return id;
@@ -70,7 +72,9 @@ namespace OpenUtau.Core.Assistant.Agents {
                 if (!agents.ContainsKey(target)) throw new InvalidOperationException($"未知智能体：{target}");
                 mailbox = mailboxes[target];
             }
-            mailbox.Send(from, message);
+            Action<string,string>? deliver = null;
+            if (target == "lead") { lock(gate) leadInboxes.TryGetValue(from, out deliver); }
+            if (deliver == null) mailbox.Send(from, message); else deliver(from, message);
             return $"已发送给 {target}，对方会在下一轮推理前读取。";
         }
 

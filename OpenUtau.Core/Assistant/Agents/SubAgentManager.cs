@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using OpenUtau.Core.Ustx;
@@ -126,9 +127,14 @@ namespace OpenUtau.Core.Assistant.Agents {
         public SubAgentTask Spawn(string instruction, string? title = null) =>
             throw new InvalidOperationException("只有主智能体可以创建子智能体。");
 
+        internal SemaphoreSlim ProjectGate => projectGate;
+        internal Func<Action,Task>? Dispatch => dispatch;
+
         /// <summary>Host entry point for a delegation issued by the main agent.</summary>
-        public SubAgentTask SpawnFromMain(string instruction, string? title = null, string? role = null) {
-            AgentModelConfiguration.Current.ThrowIfInvalid();
+        internal SubAgentTask SpawnFromMain(string instruction, string title, string role, string sessionId,
+                AgentModelConfiguration model, AgentExecutionMode mode, AssistantContext context,
+                Action<string,string> inbox, Func<AssistantStep,CancellationToken,Task<bool>>? confirm) {
+            model.ThrowIfInvalid();
             if (string.IsNullOrWhiteSpace(instruction)) {
                 throw new ArgumentException("子代理需要一条非空指令。", nameof(instruction));
             }
@@ -136,14 +142,16 @@ namespace OpenUtau.Core.Assistant.Agents {
             var task = new SubAgentTask(NewId(), ResolveTitle(title, text), text) {
                 ParentId = "lead", Depth = AgentTeamRuntime.MaxDepth,
                 Role = string.IsNullOrWhiteSpace(role) ? "specialist" : role.Trim(),
+                ModelId = model.Id, SessionId = sessionId,
+                Mode = mode,
             };
-            var entry = new Entry(task);
+            var entry = new Entry(task) { Model = model, Context = context, Confirm = confirm };
             lock (gate) {
                 if (disposed) {
                     entry.TokenSource.Dispose();
                     throw new ObjectDisposedException(nameof(SubAgentManager));
                 }
-                teamRuntime.RegisterFromMain(task.Id, task.Title, task.Role);
+                teamRuntime.RegisterFromMain(task.Id, task.Title, task.Role, inbox);
                 teamRuntime.Track(task.Id, entry.Completion.Task);
                 tasks.Add(task);
                 entries[task.Id] = entry;
@@ -161,6 +169,28 @@ namespace OpenUtau.Core.Assistant.Agents {
         public IReadOnlyList<AgentDescriptor> ListAgents() => teamRuntime.ListAgents();
 
         public string SendFromMain(string id, string message) => teamRuntime.SendMessage("lead", id, message);
+
+        /// <summary>Main-agent writes use exactly the same UI dispatch and project gate as children.</summary>
+        public async Task<AssistantToolResult> ExecuteFromMainAsync(string name, JsonElement arguments,
+                AssistantContext context, CancellationToken token) {
+            var port = toolPortProvider();
+            if (port == null) return AssistantToolResult.Failure("工具层尚未就绪。");
+            await projectGate.WaitAsync(token).ConfigureAwait(false);
+            IDisposable? scope = null;
+            try {
+                AssistantToolResult? captured = null;
+                void Body() {
+                    token.ThrowIfCancellationRequested();
+                    scope = port.PushContext(context);
+                    captured = port.Invoke(name, arguments);
+                }
+                if (dispatch == null) Body(); else await dispatch(Body).ConfigureAwait(false);
+                return captured ?? AssistantToolResult.Failure("工具未执行。");
+            } finally {
+                scope?.Dispose();
+                projectGate.Release();
+            }
+        }
 
         public IReadOnlyList<(string From, string Message)> DrainMainMessages() => teamRuntime.Mailbox("lead").Drain();
 
@@ -346,18 +376,10 @@ namespace OpenUtau.Core.Assistant.Agents {
                     task.State = SubAgentState.Failed;
                     return;
                 }
-                var model = new AgentModelClient(AgentModelConfiguration.Current);
+                using var model = new AgentModelClient(entry.Model!);
                 var executor = new AutonomousAgentExecutor(model, port, teamRuntime, dispatch,
-                    async (child, childTeam, depth, childDispatch) => {
-                        var childContext = await ResolveContextAsync().ConfigureAwait(false);
-                        var childModel = new AgentModelClient(AgentModelConfiguration.Current);
-                        var childExecutor = new AutonomousAgentExecutor(childModel, port, childTeam, childDispatch,
-                            (_, _, _, _) => throw new InvalidOperationException("已达到最大委派深度。"), RaiseChanged);
-                        return await childExecutor.RunAsync(child, childContext, projectGate, entry.TokenSource.Token)
-                            .ConfigureAwait(false);
-                    });
-                var context = await ResolveContextAsync().ConfigureAwait(false);
-                await executor.RunAsync(task, context, projectGate, entry.TokenSource.Token)
+                    (_,_,_,_) => throw new InvalidOperationException("只有主 Agent 可委派。"), RaiseChanged) { ConfirmAction = entry.Confirm };
+                await executor.RunAsync(task, entry.Context, projectGate, entry.TokenSource.Token)
                     .ConfigureAwait(false);
             } catch (OperationCanceledException) {
                 // 取消由 Cancel() 或执行器收尾，这里只保证状态干净。
@@ -379,8 +401,8 @@ namespace OpenUtau.Core.Assistant.Agents {
                     runningCount = Math.Max(0, runningCount - 1);
                 }
                 teamRuntime.SetStatus(task.Id, task.State.ToString().ToLowerInvariant());
-                entry.Completion.TrySetResult(task);
                 teamRuntime.SendMessage(task.Id, "lead", $"{task.Title}：{task.State}，{task.Result}");
+                entry.Completion.TrySetResult(task);
                 entry.DisposeToken();
                 ReleasePump();
                 RaiseChanged(task);
@@ -524,6 +546,9 @@ namespace OpenUtau.Core.Assistant.Agents {
                 TokenSource = new CancellationTokenSource();
             }
 
+            public AgentModelConfiguration? Model { get; init; }
+            public AssistantContext Context { get; init; } = AssistantContext.Empty;
+            public Func<AssistantStep,CancellationToken,Task<bool>>? Confirm { get; init; }
             public SubAgentTask Task { get; }
             public TaskCompletionSource<SubAgentTask> Completion { get; } =
                 new TaskCompletionSource<SubAgentTask>(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using OpenUtau.Core.Ustx;
+using OpenUtau.Core.Render;
 
 namespace OpenUtau.Core.Assistant.Tools {
     /// <summary>工程参数类工具：BPM、拍号、工程概况。</summary>
@@ -148,7 +149,7 @@ namespace OpenUtau.Core.Assistant.Tools {
             "get_project_info",
             AssistantToolCategory.Project,
             "工程概况",
-            "返回当前工程的结构摘要：BPM、拍号、轨道列表（音源/音量/声像/静音/独奏/FX 开关）、"
+            "返回当前工程的结构摘要：BPM、拍号、轨道列表（音源/当前及兼容渲染器/音量/声像/静音/独奏/FX 开关）、"
             + "片段列表（轨道/类型/位置/时长/音符数）以及当前选中状态。只读，不改工程。",
             Schema);
 
@@ -186,6 +187,8 @@ namespace OpenUtau.Core.Assistant.Tools {
                     index,
                     name = track.TrackName,
                     singer = track.Singer?.Name ?? string.Empty,
+                    renderer = track.RendererSettings?.renderer ?? string.Empty,
+                    supported_renderers = track.Singer is { Found: true } singer ? Renderers.GetSupportedRenderers(singer.SingerType) : Array.Empty<string>(),
                     phonemizer = track.Phonemizer?.Name ?? string.Empty,
                     volume_db = track.Volume,
                     pan = track.Pan,
@@ -208,9 +211,12 @@ namespace OpenUtau.Core.Assistant.Tools {
                         name = item.part.name,
                         position = item.part.position,
                         duration = item.part.Duration,
+                        start_ms = Math.Round(project.timeAxis.TickPosToMsPos(item.part.position), 1),
+                        end_ms = Math.Round(project.timeAxis.TickPosToMsPos(item.part.End), 1),
                         note_count = item.part is UVoicePart voice ? voice.notes.Count : 0,
                     })
                     .ToArray(),
+                selected_track_index = context.Track is { } selectedTrack ? project.tracks.IndexOf(selectedTrack) : -1,
                 selected_part_index = selectedPartIndex,
                 selected_note_count = context.SelectedNotes.Count,
                 selected_notes = context.SelectedNotes

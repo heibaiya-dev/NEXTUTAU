@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -65,19 +66,19 @@ namespace OpenUtau.Core {
         public const string OudepExt = ".oudep";
         const string registryUrl = "https://openutau.github.io/svs-index/registry/v1/softwares/all.json";
 
-        public async Task<List<RegistrySoftware>> FetchRegistryAsync() {
+        public async Task<List<RegistrySoftware>> FetchRegistryAsync(CancellationToken token = default) {
             using var client = new HttpClient();
             client.DefaultRequestHeaders.Add("Accept", "application/json");
             client.DefaultRequestHeaders.Add("User-Agent", "OpenUtau");
             client.Timeout = TimeSpan.FromSeconds(30);
-            using var response = await client.GetAsync(registryUrl);
+            using var response = await client.GetAsync(registryUrl, token);
             response.EnsureSuccessStatusCode();
-            string body = await response.Content.ReadAsStringAsync();
+            string body = await response.Content.ReadAsStringAsync(token);
 
             List<RegistrySoftware> list = new List<RegistrySoftware>();
             try {
-                var token = JToken.Parse(body);
-                var items = token["items"];
+                var root = JToken.Parse(body);
+                var items = root["items"];
                 if (items != null && items.Type == JTokenType.Array) {
                     list = items.ToObject<List<RegistrySoftware>>() ?? new List<RegistrySoftware>();
                 }
@@ -233,7 +234,7 @@ namespace OpenUtau.Core {
             return versions.OrderByDescending(v => v.version, VersionComparer).First().version;
         }
 
-        public async Task InstallAsync(RegistrySoftware software, IProgress<int>? progress = null) {
+        public async Task InstallAsync(RegistrySoftware software, IProgress<int>? progress = null, CancellationToken token = default) {
             ArgumentNullException.ThrowIfNull(software);
             if (software.versions == null || software.versions.Length == 0) throw new ArgumentException("No versions available");
             var version = software.versions.OrderByDescending(v => v.version, VersionComparer).First();
@@ -244,16 +245,16 @@ namespace OpenUtau.Core {
             byte[] data;
             using (var client = new HttpClient()) {
                 client.Timeout = TimeSpan.FromMinutes(5);
-                using var response = await client.GetAsync(mirror.url, HttpCompletionOption.ResponseHeadersRead);
+                using var response = await client.GetAsync(mirror.url, HttpCompletionOption.ResponseHeadersRead, token);
                 response.EnsureSuccessStatusCode();
                 var contentLength = response.Content.Headers.ContentLength;
-                using var responseStream = await response.Content.ReadAsStreamAsync();
+                using var responseStream = await response.Content.ReadAsStreamAsync(token);
                 using var ms = new MemoryStream();
                 var buffer = new byte[81920];
                 long totalRead = 0;
                 int read;
                 if (contentLength.HasValue && progress != null) progress.Report(0);
-                while ((read = await responseStream.ReadAsync(buffer, 0, buffer.Length)) > 0) {
+                while ((read = await responseStream.ReadAsync(buffer.AsMemory(), token)) > 0) {
                     ms.Write(buffer, 0, read);
                     totalRead += read;
                     if (contentLength.HasValue && progress != null) {
@@ -272,6 +273,7 @@ namespace OpenUtau.Core {
                     throw new InvalidOperationException("Downloaded file hash does not match expected value");
                 }
             }
+            token.ThrowIfCancellationRequested();
             using (var ms = new MemoryStream(data)) {
                 await InstallFromStreamAsync(ms, software.id, version.version);
             }

@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using System.Threading.Tasks;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -13,14 +12,14 @@ using Velopack.Sources;
 
 namespace OpenUtau.App.ViewModels {
     public partial class UpdaterViewModel : ViewModelBase {
-        public const string LunaiRepository = "keirokeer/OpenUtau-lunai";
-        public const string LunaiReleasesUrl = "https://github.com/keirokeer/OpenUtau-lunai/releases";
-        public const string LunaiRepoUrl = "https://github.com/keirokeer/OpenUtau-lunai";
+        public const string NextUtauRepository = "heibaiya-dev/NEXTUTAU";
+        public const string NextUtauReleasesUrl = NextUtauRepoUrl + "/releases";
+        public const string NextUtauRepoUrl = "https://github.com/" + NextUtauRepository;
         public const string LunaiDiscordInviteUrl = "https://discord.gg/GKSxrSd7mB";
         public const string LunaiSupportEmail = "lunaiproject@gmail.com";
-        public const string VelopackPackId = "OpenUtau.Lunai";
+        public const string VelopackPackId = "NEXTUTAU.Local";
 
-        public string AppVersion => $"v{Assembly.GetEntryAssembly()?.GetName().Version}";
+        public string AppVersion => $"v{AppReleaseVersion.Label}";
         public bool IsDarkMode => ThemeManager.IsDarkMode;
         [Reactive] public partial string UpdaterStatus { get; set; }
         [Reactive] public partial string ReleaseNotes { get; set; }
@@ -45,19 +44,21 @@ namespace OpenUtau.App.ViewModels {
             _ = InitAsync();
         }
 
+        static bool UsesPreviewChannel => AppReleaseVersion.IsPrerelease || Preferences.Default.Beta;
+
         public static string GetVelopackChannel() {
             string rid = OS.GetUpdaterRid();
-            return Preferences.Default.Beta ? $"{rid}-beta" : rid;
+            return UsesPreviewChannel ? $"{rid}-beta" : rid;
         }
 
         public static UpdateManager? TryCreateUpdateManager() {
             if (!OS.IsWindows()) {
                 return null;
             }
-            var source = new GithubSource(LunaiRepoUrl, accessToken: null, prerelease: Preferences.Default.Beta);
+            var source = new GithubSource(NextUtauRepoUrl, accessToken: null, prerelease: UsesPreviewChannel);
             var options = new UpdateOptions {
                 ExplicitChannel = GetVelopackChannel(),
-                AllowVersionDowngrade = true,
+                AllowVersionDowngrade = false,
             };
             return new UpdateManager(source, options);
         }
@@ -141,7 +142,7 @@ namespace OpenUtau.App.ViewModels {
 
         public void OnGithub() {
             try {
-                OS.OpenWeb(LunaiReleasesUrl);
+                OS.OpenWeb(NextUtauReleasesUrl);
             } catch (Exception e) {
                 DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(e));
             }

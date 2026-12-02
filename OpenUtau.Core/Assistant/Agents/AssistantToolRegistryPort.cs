@@ -16,6 +16,11 @@ namespace OpenUtau.Core.Assistant.Agents {
 
         public IReadOnlyList<AssistantToolSpec> Specs => AssistantToolRegistry.Specs;
 
+        public Func<CancellationToken, AssistantToolResult>? PrepareBackground(string name, JsonElement arguments, AssistantContext context) =>
+            name == Tools.CompareAudioTool.Name ? Tools.CompareAudioTool.Prepare(context, arguments) : null;
+
+        public AssistantContext Context => AssistantToolRegistry.Context ?? AssistantContext.Empty;
+
         public AssistantToolResult Invoke(string toolName, JsonElement arguments) {
             if (string.IsNullOrWhiteSpace(toolName)) {
                 return AssistantToolResult.Failure("工具名为空。");

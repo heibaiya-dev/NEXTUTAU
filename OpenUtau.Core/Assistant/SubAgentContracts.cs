@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using OpenUtau.Core.Assistant.Agents;
 
 namespace OpenUtau.Core.Assistant {
     public enum SubAgentState {
@@ -40,9 +41,15 @@ namespace OpenUtau.Core.Assistant {
         public string Title { get; }
         public string Instruction { get; }
         public string Role { get; init; } = "general";
+        public string SessionId { get; init; } = string.Empty;
+        public string ModelId { get; init; } = string.Empty;
+        public AgentExecutionMode Mode { get; init; } = AgentExecutionMode.Agent;
         public string? ParentId { get; init; }
         public int Depth { get; init; }
         public int Turns { get; internal set; }
+        // Local UI only; never include in tool results, log entries or team messages.
+        [System.Text.Json.Serialization.JsonIgnore, Newtonsoft.Json.JsonIgnore]
+        public string? Diagnostic { get; internal set; }
         public int ToolCalls { get; internal set; }
         public string AgentId => Id;
         public DateTime CreatedAt { get; }
@@ -103,19 +110,19 @@ namespace OpenUtau.Core.Assistant {
             }
         }
 
-        public IReadOnlyList<SubAgentLogEntry> Log => log.AsReadOnly();
+        public IReadOnlyList<SubAgentLogEntry> Log { get { lock (log) return log.ToArray(); } }
 
         public bool IsFinished => State is SubAgentState.Succeeded
             or SubAgentState.Failed or SubAgentState.Cancelled;
 
         internal void AppendLog(string message, bool isError = false) {
-            log.Add(new SubAgentLogEntry { Message = message, IsError = isError });
+            lock (log) log.Add(new SubAgentLogEntry { Message = message, IsError = isError });
             Raise(nameof(Log));
             Raise(nameof(LogTail));
         }
 
         /// <summary>Last log line, handy for compact list rows.</summary>
-        public string LogTail => log.Count == 0 ? string.Empty : log[^1].Message;
+        public string LogTail { get { lock (log) return log.Count == 0 ? string.Empty : log[^1].Message; } }
 
         void Raise(string? name = null) =>
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name ?? string.Empty));

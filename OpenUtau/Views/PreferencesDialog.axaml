@@ -91,6 +91,7 @@
              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
              ScrollViewer.VerticalScrollBarVisibility="Auto">
       <ListBoxItem Content="{DynamicResource prefs.general}"/>
+      <ListBoxItem x:Name="AgentsPageItem" Content="Agents"/>
       <ListBoxItem Content="{DynamicResource prefs.shortcuts}"/>
       <ListBoxItem Content="{DynamicResource prefs.playback}"/>
       <ListBoxItem Content="{DynamicResource prefs.paths}"/>
@@ -158,6 +159,17 @@
             <TextBlock Text="{DynamicResource prefs.advanced.autosave.deleteautosave}" HorizontalAlignment="Left"/>
             <ToggleSwitch IsChecked="{Binding DeleteAutoSaveOnClose}"/>
           </Grid>
+        </StackPanel>
+
+        <!-- Agents -->
+        <StackPanel Spacing="10">
+          <TextBlock Text="Agents" Margin="0,10,0,2" FontSize="18" FontWeight="SemiBold"/>
+          <TextBlock Text="模型服务" FontWeight="SemiBold" Margin="0,6,0,0"/>
+          <TextBlock Text="管理供应商、模型和默认思考强度。" TextWrapping="Wrap"/>
+          <Button x:Name="AgentModelsButton" Content="管理模型…" MinHeight="40" Click="OpenAgentModels"/>
+          <TextBlock Text="技能与 MCP" FontWeight="SemiBold" Margin="0,12,0,0"/>
+          <TextBlock Text="编辑本机技能、连接 MCP 服务，或设置必应搜索和网页读取权限。" TextWrapping="Wrap"/>
+          <Button x:Name="AgentExtensionsButton" Content="管理技能与 MCP…" MinHeight="40" Click="OpenAgentExtensions"/>
         </StackPanel>
 
         <!-- Shortcuts -->

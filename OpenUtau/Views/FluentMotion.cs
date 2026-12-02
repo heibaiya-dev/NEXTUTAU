@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Animation;
@@ -17,7 +18,12 @@ namespace OpenUtau.App.Views {
         public static readonly Easing Enter = new SplineEasing(0.1, 0.9, 0.2, 1.0);
         public static readonly Easing Exit = new SplineEasing(0.4, 0.0, 1.0, 1.0);
 
-        public static bool ReducedMotion { get; set; }
+        public static bool ReducedMotion => OperatingSystem.IsWindows()
+            && SystemParametersInfo(0x1042, 0, out bool enabled, 0) && !enabled;
+
+        // SPI_GETCLIENTAREAANIMATION: honor the desktop motion setting on each transition.
+        [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+        static extern bool SystemParametersInfo(uint action, uint param, [MarshalAs(UnmanagedType.Bool)] out bool value, uint flags);
 
         public static async Task SlideAsync(Control control, double fromX, double toX,
                 double fromOpacity, double toOpacity, int milliseconds, Easing easing,
@@ -60,6 +66,7 @@ namespace OpenUtau.App.Views {
                 },
             };
             await animation.RunAsync(control, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             SetTransform(control, toX);
             control.Opacity = toOpacity;
         }

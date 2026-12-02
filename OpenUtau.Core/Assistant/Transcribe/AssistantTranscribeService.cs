@@ -145,8 +145,8 @@ namespace OpenUtau.Core.Assistant.Transcribe {
                     createdNotes.Add(created);
                 }
                 doc.ExecuteCmd(new AddNoteCommand(targetPart, createdNotes));
-                if (request.PitchCurveAmount > 0 && run != null) {
-                    ApplyPitchCurve(request, run, project, targetPart, createdNotes);
+                if (request.PitchCurveAmount > 0 && (run?.Track ?? transcribed.PitchTrack) is { } pitch) {
+                    ApplyPitchCurve(request, pitch, project, targetPart, createdNotes);
                 }
                 doc.EndUndoGroup();
             } catch (Exception e) {
@@ -188,7 +188,7 @@ namespace OpenUtau.Core.Assistant.Transcribe {
                 Log.Error(e, "RMVPE 扒谱失败：{Path}", request.AudioPath);
                 return (new AssistantTranscribeResult(false, $"RMVPE 推理失败：{e.Message}", empty), null);
             }
-            return (engine.BuildResult(run, request), run);
+            return (engine.BuildResult(run, request) with { PitchTrack = request.PitchCurveAmount > 0 ? run.Track : null }, run);
         }
 
         /// <summary>
@@ -253,42 +253,56 @@ namespace OpenUtau.Core.Assistant.Transcribe {
         /// 数值是“相对音符基线的音分偏差”，与 Rmvpe.cs 的 ApplyToPart 同一套语义；
         /// 音符两端钉回 0，避免曲线跨休止处被插值拉过去。
         /// </summary>
-        static void ApplyPitchCurve(AssistantTranscribeRequest request, RmvpeRunResult run,
+        static void ApplyPitchCurve(AssistantTranscribeRequest request, RmvpeFrameTrack track,
                 UProject project, UVoicePart part, IReadOnlyList<UNote> notes) {
-            if (!project.expressions.TryGetValue(Format.Ustx.PITD, out var descriptor)) {
-                Log.Warning("工程没有 pitd 表达式，跳过音高曲线写入");
-                return;
-            }
+            if (!project.expressions.TryGetValue(Format.Ustx.PITD, out var descriptor)) return;
             double amount = Math.Clamp(request.PitchCurveAmount, 0, 1);
-            double offsetMs = request.OffsetSeconds * 1000.0;
-            var points = new SortedDictionary<int, int>();
-            foreach (var note in notes) {
-                if (note.position > 0) {
-                    points[note.position - 1] = 0;
-                }
-                points[note.End] = 0;
-                for (int tick = note.position; tick < note.End; tick++) {
-                    double songMs = project.timeAxis.TickPosToMsPos(part.position + tick);
-                    float midi = run.Track.MidiAt(songMs - offsetMs);
-                    if (!float.IsFinite(midi)) {
-                        continue;
-                    }
-                    double deviation = (midi - note.AdjustedTone) * 100.0 * amount;
-                    points[tick] = (int)Math.Round(Math.Clamp(deviation, descriptor.min, descriptor.max));
-                }
-            }
-            if (points.Count == 0) {
-                return;
-            }
+            double offsetMs = request.OffsetSeconds * 1000;
             var existing = part.curves.FirstOrDefault(curve => curve.abbr == Format.Ustx.PITD);
-            DocManager.Inst.ExecuteCmd(new MergedSetCurveCommand(
-                project,
-                part,
-                Format.Ustx.PITD,
-                existing?.xs.ToArray() ?? Array.Empty<int>(),
-                existing?.ys.ToArray() ?? Array.Empty<int>(),
-                points.Keys.ToArray(),
-                points.Values.ToArray()));
+            var curve = existing?.Clone() ?? new UCurve(descriptor);
+            int written = 0;
+            int baseline = OpenUtau.Core.Util.ExpressionDefaultResolver.GetEffectiveDefaultInt(project, project.tracks[part.trackNo], descriptor.abbr);
+            foreach (var note in notes) {
+                // Do not overwrite pitch on existing notes if the user appends overlapping notes.
+                if (part.notes.Any(other => !ReferenceEquals(other, note) && other.position < note.End && other.End > note.position)) continue;
+                int from = (note.position + UCurve.interval - 1) / UCurve.interval * UCurve.interval;
+                int to = (note.End - 1) / UCurve.interval * UCurve.interval;
+                var traced = new List<(int Tick, int Value)>();
+                for (int tick = from; tick <= to; tick += UCurve.interval) {
+                    double ms = project.timeAxis.TickPosToMsPos(part.position + tick) - offsetMs;
+                    double delta = StablePitchDeviation(track, ms, note.AdjustedTone);
+                    if (double.IsFinite(delta)) traced.Add((tick, (int)Math.Round(Math.Clamp(delta * amount, descriptor.min, descriptor.max))));
+                }
+                if (traced.Count == 0) continue;
+                int previousX = from - UCurve.interval, previousY = baseline;
+                // An unvoiced gap must not draw a slope between two voiced frames.
+                var traces = traced.ToDictionary(point => point.Tick, point => point.Value);
+                for (int tick = from; tick <= to; tick += UCurve.interval) {
+                    int y = traces.GetValueOrDefault(tick, baseline);
+                    curve.Set(tick, y, previousX, previousY, baseline);
+                    previousX = tick; previousY = y;
+                }
+                curve.Set(to + UCurve.interval, existing?.Sample(to + UCurve.interval, baseline) ?? baseline, to, previousY, baseline);
+                written += traced.Count;
+            }
+            if (written == 0) return;
+            DocManager.Inst.ExecuteCmd(new MergedSetCurveCommand(project, part, descriptor.abbr,
+                existing?.xs.ToArray()!, existing?.ys.ToArray()!, existing?.breaks.ToArray()!,
+                curve.xs.ToArray(), curve.ys.ToArray(), curve.breaks.ToArray()));
+        }
+
+        internal static double StablePitchDeviation(RmvpeFrameTrack track, double audioMs, double noteTone) {
+            if (!double.IsFinite(audioMs) || audioMs < 0 || track.FrameSeconds <= 0) return double.NaN;
+            double position = audioMs / (1000 * track.FrameSeconds);
+            if (position >= track.FrameCount) return double.NaN;
+            int center = (int)Math.Round(position);
+            double Read(int i) => i >= 0 && i < track.FrameCount && i < track.VoicedFrames.Length && track.VoicedFrames[i]
+                ? (track.MidiPitch[i] - noteTone) * 100d : double.NaN;
+            double middle = Read(center);
+            if (!double.IsFinite(middle) || Math.Abs(middle) > 350) return double.NaN;
+            double left = Read(center - 1), right = Read(center + 1);
+            if (!double.IsFinite(left) || !double.IsFinite(right) || Math.Abs(left) > 350 || Math.Abs(right) > 350) return middle;
+            return Math.Max(Math.Min(left, middle), Math.Min(Math.Max(left, middle), right));
         }
     }
 }

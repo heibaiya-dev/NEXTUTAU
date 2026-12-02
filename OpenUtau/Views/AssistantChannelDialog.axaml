@@ -1,0 +1,58 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="OpenUtau.App.Views.AssistantChannelDialog" x:CompileBindings="False"
+        Title="编辑渠道" Width="650" Height="700" MinWidth="460" MinHeight="385" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource WorkspaceCanvasBrush}">
+  <Window.Styles><StyleInclude Source="/Styles/ModelServiceStyles.axaml"/></Window.Styles>
+  <Grid RowDefinitions="Auto,*,Auto" Margin="22,18" RowSpacing="12">
+    <TextBlock Name="ChannelTitle" Text="编辑渠道" Classes="serviceTitle"/>
+    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="0,0,6,2" Spacing="14">
+        <Border Classes="serviceGroup" Padding="14">
+          <StackPanel Spacing="9">
+            <StackPanel Spacing="4"><TextBlock Text="渠道名称" FontWeight="SemiBold"/><TextBox Name="ChannelNameBox" PlaceholderText="例如 DeepSeek 官方" AutomationProperties.Name="渠道名称"/></StackPanel>
+            <StackPanel Spacing="4"><TextBlock Text="Base URL" FontWeight="SemiBold"/><TextBox Name="ChannelEndpointBox" PlaceholderText="https://api.example.com/v1" AutomationProperties.Name="Base URL"/></StackPanel>
+            <StackPanel Spacing="4"><TextBlock Text="API Key" FontWeight="SemiBold"/>
+              <ComboBox Name="KeyMode" HorizontalAlignment="Stretch" SelectionChanged="OnKeyModeChanged" AutomationProperties.Name="API Key 来源"/>
+              <TextBox Name="ChannelKeyBox" PasswordChar="●" AutomationProperties.Name="API Key"/>
+              <TextBox Name="KeyEnvironmentBox" PlaceholderText="例如 DEEPSEEK_API_KEY" AutomationProperties.Name="API Key 环境变量名"/>
+              <TextBlock Name="KeyHint" Classes="serviceMeta"/>
+            </StackPanel>
+            <Border Classes="serviceDivider" Margin="0,4"/>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+              <StackPanel Spacing="2"><TextBlock Text="启用渠道" FontWeight="SemiBold"/><TextBlock Text="禁用时，旗下模型不再接收新请求。" Classes="serviceMeta"/></StackPanel>
+              <ToggleSwitch Grid.Column="1" Name="ChannelEnabled" OnContent="" OffContent="" AutomationProperties.Name="启用渠道"/>
+            </Grid>
+          </StackPanel>
+        </Border>
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+          <TextBlock Name="ModelsHeading" Text="模型列表" Classes="serviceHeading" VerticalAlignment="Center"/>
+          <Button Grid.Column="1" Name="FetchModelsButton" Content="获取模型列表" Click="OnFetchModels"/>
+          <Button Grid.Column="2" Name="AddModelButton" Content="＋ 添加模型" Classes="accent" Click="OnAddModel"/>
+        </Grid>
+        <Border Name="EmptyModels" Classes="serviceGroup" Padding="14"><TextBlock Text="暂无模型。可从供应商获取，或手动填写 API 模型名。" Classes="serviceMeta"/></Border>
+        <ItemsControl Name="ChannelModelList">
+          <ItemsControl.ItemTemplate><DataTemplate>
+            <Border Classes="serviceGroup" Padding="11,8" Margin="0,0,0,5">
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <StackPanel Spacing="2" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                  <TextBlock Text="{Binding Subtitle}" Classes="serviceMeta"/>
+                </StackPanel>
+                <Button Grid.Column="1" Content="编辑" Tag="{Binding Id}" Click="OnEditModel" VerticalAlignment="Center"/>
+                <Button Grid.Column="2" Content="移除" Tag="{Binding Id}" Click="OnRemoveModel" VerticalAlignment="Center"/>
+              </Grid>
+            </Border>
+          </DataTemplate></ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </ScrollViewer>
+    <Grid Grid.Row="2" RowDefinitions="Auto,Auto" RowSpacing="7">
+      <ScrollViewer MaxHeight="90" HorizontalScrollBarVisibility="Disabled"><SelectableTextBlock Name="ChannelStatus" TextWrapping="Wrap"/></ScrollViewer>
+      <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+        <Button Name="DeleteChannelButton" Content="删除渠道…" Click="OnDeleteChannel"/>
+        <Button Grid.Column="2" Content="取消" Click="OnCancel"/>
+        <Button Grid.Column="3" Content="保存渠道" Classes="accent" Click="OnSave"/>
+      </Grid>
+    </Grid>
+  </Grid>
+</Window>

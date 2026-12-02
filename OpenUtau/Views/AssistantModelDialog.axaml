@@ -1,68 +1,93 @@
-<Window xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Class="OpenUtau.App.Views.AssistantModelDialog"
-        Title="Agents 大模型设置" Width="520" SizeToContent="Height"
-        WindowStartupLocation="CenterOwner" CanResize="False"
-        Background="{DynamicResource WorkspaceCanvasBrush}"
-        Icon="/Assets/open-utau.ico">
-  <Border Padding="20" Background="{DynamicResource WorkspaceCardBrush}">
-    <StackPanel Spacing="12">
-      <TextBlock Text="连接大模型" FontSize="20" FontWeight="SemiBold"/>
-      <TextBlock Text="支持 OpenAI 兼容的 /chat/completions 接口（OpenAI、DeepSeek、Kimi、通义、Ollama、LM Studio 等）。使用 Agents 必须填写 API 地址、模型名称和 API Key；模型请求会包含指令与必要的工程上下文，不会上传音频文件。"
-                 FontSize="12" TextWrapping="Wrap"
-                 Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
-
-      <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
-        <StackPanel Spacing="2">
-          <TextBlock Text="启用大模型" FontWeight="SemiBold"/>
-          <TextBlock Text="使用 Agents 前请启用并填写完整配置" FontSize="12"
-                     Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
-        </StackPanel>
-        <ToggleSwitch Grid.Column="1" x:Name="UseLlmSwitch" OnContent="" OffContent=""/>
-      </Grid>
-
-      <StackPanel Spacing="4">
-        <TextBlock Text="API 地址" FontWeight="SemiBold"/>
-        <TextBox x:Name="EndpointBox" Watermark="https://api.openai.com/v1"/>
-        <TextBlock Text="可填到 /v1，也可直接填完整的 /chat/completions" FontSize="11"
-                   Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="OpenUtau.App.Views.AssistantModelDialog" x:CompileBindings="False"
+        Title="模型服务" Width="760" Height="650" MinWidth="500" MinHeight="400" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource WorkspaceCanvasBrush}">
+  <Window.Styles><StyleInclude Source="/Styles/ModelServiceStyles.axaml"/></Window.Styles>
+  <Grid RowDefinitions="Auto,*,Auto" Margin="24,18" RowSpacing="15">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+      <StackPanel Spacing="5">
+        <TextBlock Text="模型服务" Classes="serviceTitle"/>
+        <TextBlock Text="管理 OpenAI 兼容渠道、模型与不同任务的模型选择。" Classes="serviceMeta"/>
       </StackPanel>
-
-      <StackPanel Spacing="4">
-        <TextBlock Text="模型名称" FontWeight="SemiBold"/>
-        <TextBox x:Name="ModelBox" Watermark="例如 gpt-4o-mini / deepseek-chat / kimi-k2"/>
+      <Button Grid.Column="1" Content="技能与 MCP…" Click="OnExtensions" VerticalAlignment="Top"/>
+    </Grid>
+    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="0" Margin="0,0,6,2">
+        <Border Classes="serviceGroup">
+          <StackPanel Spacing="0">
+            <Grid ColumnDefinitions="*,220" ColumnSpacing="16" Margin="12,10">
+              <StackPanel Spacing="3"><TextBlock Text="默认会话模型" FontWeight="SemiBold"/><TextBlock Text="新会话默认使用，可在输入栏单独切换。" Classes="serviceMeta"/></StackPanel>
+              <ComboBox Grid.Column="1" Name="DefaultModelBox" HorizontalAlignment="Stretch" VerticalAlignment="Center" SelectionChanged="OnSlotsChanged" AutomationProperties.Name="默认会话模型"/>
+            </Grid>
+            <Border Classes="serviceDivider"/>
+            <Grid ColumnDefinitions="*,220" ColumnSpacing="16" Margin="12,10">
+              <StackPanel Spacing="3"><TextBlock Text="上下文压缩模型" FontWeight="SemiBold"/><TextBlock Text="未指定时跟随会话。指定其他渠道后，摘要请求会发送到该渠道。" Classes="serviceMeta"/></StackPanel>
+              <ComboBox Grid.Column="1" Name="SummaryModelBox" HorizontalAlignment="Stretch" VerticalAlignment="Center" SelectionChanged="OnSlotsChanged" AutomationProperties.Name="上下文压缩模型"/>
+            </Grid>
+            <Border Classes="serviceDivider"/>
+            <StackPanel Spacing="7" Margin="12,10">
+              <TextBlock Text="子代理模型候选" FontWeight="SemiBold"/>
+              <TextBlock Text="主 Agent 只能从此处配置的模型中挑选；不指定时继承当前会话。用途说明会提供给主 Agent。" Classes="serviceMeta"/>
+              <ItemsControl Name="CandidatesList">
+                <ItemsControl.ItemTemplate><DataTemplate>
+                  <Grid ColumnDefinitions="160,*,Auto" ColumnSpacing="8" Margin="0,3">
+                    <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Label}" VerticalAlignment="Center"/>
+                    <TextBox Grid.Column="1" Text="{Binding Description, Mode=TwoWay}" PlaceholderText="适用任务，如快速检查" AutomationProperties.Name="子代理模型用途"/>
+                    <Button Grid.Column="2" Content="移除" Tag="{Binding Id}" Click="OnRemoveCandidate"/>
+                  </Grid>
+                </DataTemplate></ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <ComboBox Name="AddCandidateBox" HorizontalAlignment="Stretch" PlaceholderText="选择一个候选模型" AutomationProperties.Name="选择子代理候选"/>
+                <Button Grid.Column="1" Content="添加候选" Click="OnAddCandidate"/>
+              </Grid>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,20,0,9">
+          <StackPanel Spacing="4"><TextBlock Text="渠道" Classes="serviceHeading"/>
+            <TextBlock Text="每个渠道共用 Base URL 与 API Key，下面可管理多个模型。" Classes="serviceMeta"/>
+          </StackPanel>
+          <Button Grid.Column="1" Content="＋ 添加渠道" Click="OnAddChannel" VerticalAlignment="Center" Classes="accent"/>
+        </Grid>
+        <Border Name="EmptyChannels" Classes="serviceGroup" Padding="16">
+          <TextBlock Text="还没有渠道。添加渠道后，可获取供应商的模型清单或手动添加。" Classes="serviceMeta"/>
+        </Border>
+        <ItemsControl Name="ChannelList">
+          <ItemsControl.ItemTemplate><DataTemplate>
+            <Border Classes="serviceGroup" Padding="9,8" Margin="0,0,0,6">
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                <StackPanel VerticalAlignment="Center" Spacing="2">
+                  <Button Classes="serviceIcon" Content="⌃" IsEnabled="{Binding CanMoveUp}" Tag="{Binding Id}" Click="OnMoveUp" AutomationProperties.Name="上移渠道"/>
+                  <Button Classes="serviceIcon" Content="⌄" IsEnabled="{Binding CanMoveDown}" Tag="{Binding Id}" Click="OnMoveDown" AutomationProperties.Name="下移渠道"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}"/>
+                  <TextBlock Text="{Binding Endpoint}" Classes="serviceMeta" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Endpoint}"/>
+                  <TextBlock Text="{Binding Summary}" Classes="serviceMeta"/>
+                </StackPanel>
+                <Button Grid.Column="2" Tag="{Binding Id}" Content="编辑" Click="OnEditChannel" VerticalAlignment="Center"/>
+                <ToggleSwitch Grid.Column="3" IsChecked="{Binding Enabled, Mode=OneWay}" Tag="{Binding Id}" Click="OnToggleChannel" OnContent="" OffContent="" VerticalAlignment="Center" AutomationProperties.Name="启用或禁用渠道"/>
+              </Grid>
+            </Border>
+          </DataTemplate></ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <ItemsControl Name="LegacyList">
+          <ItemsControl.ItemTemplate><DataTemplate>
+            <Border Classes="serviceGroup" Padding="12" Margin="0,0,0,6">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <StackPanel Spacing="2"><TextBlock Text="{Binding Name}" FontWeight="SemiBold"/><TextBlock Text="旧版独立配置 · 仍可使用" Classes="serviceMeta"/></StackPanel>
+                <Button Grid.Column="1" Tag="{Binding Id}" Content="迁移到渠道…" Click="OnAdoptLegacy"/>
+              </Grid>
+            </Border>
+          </DataTemplate></ItemsControl.ItemTemplate>
+        </ItemsControl>
       </StackPanel>
-
-      <StackPanel Spacing="4">
-        <TextBlock Text="思考强度" FontWeight="SemiBold"/>
-        <ComboBox x:Name="ReasoningEffortBox" HorizontalAlignment="Stretch" SelectedIndex="0">
-          <ComboBoxItem Content="默认（不发送参数）" Tag=""/>
-          <ComboBoxItem Content="低" Tag="low"/>
-          <ComboBoxItem Content="中" Tag="medium"/>
-          <ComboBoxItem Content="高" Tag="high"/>
-        </ComboBox>
-        <TextBlock Text="仅适用于支持 reasoning_effort 的兼容接口；不支持时请选择默认。"
-                   FontSize="11" TextWrapping="Wrap"
-                   Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
-      </StackPanel>
-
-      <StackPanel Spacing="4">
-        <TextBlock Text="API Key" FontWeight="SemiBold"/>
-        <TextBox x:Name="KeyBox" PasswordChar="●" Watermark="必填（本地服务也需要填写）"/>
-        <TextBlock Text="仅保存在本机 prefs.json，不会写入工程；请求时用于服务认证。" FontSize="11"
-                   Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
-      </StackPanel>
-
-      <Border x:Name="StatusPanel" IsVisible="False" Padding="10" CornerRadius="4"
-              Background="{DynamicResource AgentSubtleBrush}">
-        <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="12"/>
-      </Border>
-
-      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
-        <Button x:Name="TestButton" Content="测试连接" Click="OnTestClick"/>
-        <Button Grid.Column="2" Content="取消" Click="OnCancelClick"/>
-        <Button Grid.Column="3" x:Name="SaveButton" Classes="accent" Content="保存" Click="OnSaveClick"/>
-      </Grid>
-    </StackPanel>
-  </Border>
+    </ScrollViewer>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+      <TextBlock Name="ServiceStatus" Classes="serviceMeta" VerticalAlignment="Center"/>
+      <Button Grid.Column="1" Content="保存模型分配" Click="OnSaveSlots"/>
+      <Button Grid.Column="2" Content="关闭" Classes="accent" Click="OnClose"/>
+    </Grid>
+  </Grid>
 </Window>
