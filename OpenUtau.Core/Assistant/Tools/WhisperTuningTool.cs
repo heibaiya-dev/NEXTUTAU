@@ -11,7 +11,7 @@ using OpenUtau.Core.Util;
 namespace OpenUtau.Core.Assistant.Tools {
     internal sealed class ApplyWhisperTuningTool : AssistantToolBase {
         public override AssistantToolSpec Spec { get; } = new("apply_whisper_tuning", AssistantToolCategory.Tuning, "耳语调音",
-            "把选中音符的 VOIC、NORM、TENC 降到最低，BREC 设为约 25；渲染器或音源不支持的参数会跳过。"
+            "为选中音符应用柔和气声：保留大部分 VOIC，仅适度降低 NORM、TENC 并增加 BREC；不支持的参数会跳过。"
             + "仅在用户明确需要补音量时传 vol_boost。默认只改所选音符，整段必须显式指定。",
             """{"type":"object","properties":{"all":{"type":"boolean","description":"仅当用户明确要求整段时设为 true"},"vol_boost":{"type":"number","minimum":0,"maximum":100,"description":"给目标音素原有 VOL 加多少点，默认不改，建议小幅增加并试听"}},"additionalProperties":false}""");
 
@@ -37,22 +37,30 @@ namespace OpenUtau.Core.Assistant.Tools {
                     skipped.Add(abbr.ToUpperInvariant());
                     return false;
                 }
+                // Anchor to the track baseline, not the already edited notes: applying this preset
+                // again must not progressively mute the voice or keep adding breathiness.
+                float Target(UExpressionDescriptor desc, float limit, float amount) {
+                    float baseline = ExpressionDefaultResolver.GetEffectiveDefault(project, track, desc.abbr);
+                    return baseline + (limit - baseline) * amount;
+                }
                 var intervals = NoteRanges(notes, part.Duration);
                 if (intervals.Count == 0) throw new AssistantToolException("选中的音符没有可用的曲线区间。");
                 foreach (string abbr in new[] { Expr.VOIC, Expr.BREC, Expr.TENC }) {
                     if (!TryDescriptor(abbr, UExpressionType.Curve, out var desc)) continue;
-                    // The curve format stores integer values. Use the first representable value at the lower bound.
+                    // Curve values must be representable integers in the descriptor range.
                     int min = (int)Math.Ceiling(desc.min), max = (int)Math.Floor(desc.max);
                     if (min > max) { skipped.Add(abbr.ToUpperInvariant()); continue; }
-                    int value = abbr == Expr.BREC ? Math.Clamp(25, min, max) : min;
+                    float limit = abbr == Expr.BREC ? desc.max : desc.min;
+                    int value = Math.Clamp((int)MathF.Round(Target(desc, limit, abbr == Expr.VOIC ? .25f : .20f)), min, max);
                     var before = part.curves.FirstOrDefault(c => c.abbr == abbr);
                     var after = Overlay(desc, before, intervals, value, ExpressionDefaultResolver.GetEffectiveDefaultInt(project, track, abbr));
                     changes.Add(new ReplaceWhisperCurveCommand(part, before, after));
                     applied.Add($"{abbr.ToUpperInvariant()}={value}");
                 }
                 if (TryDescriptor(Expr.NORM, UExpressionType.Numerical, out var norm)) {
-                    changes.Add(new WhisperNoteExpressionCommand(project, track, part, notes, norm, (_, _) => norm.min));
-                    applied.Add($"NORM={ToolArgs.Format(norm.min)}");
+                    float value = Math.Clamp(MathF.Round(Target(norm, norm.min, .20f)), norm.min, norm.max);
+                    changes.Add(new WhisperNoteExpressionCommand(project, track, part, notes, norm, (_, _) => value));
+                    applied.Add($"NORM={ToolArgs.Format(value)}");
                 }
                 if (boost > 0 && TryDescriptor(Expr.VOL, UExpressionType.Numerical, out var vol)) {
                     float fallback = ExpressionDefaultResolver.GetEffectiveDefault(project, track, Expr.VOL);
@@ -62,7 +70,7 @@ namespace OpenUtau.Core.Assistant.Tools {
                     applied.Add($"VOL +{ToolArgs.Format(boost)}（不超过上限）");
                 }
                 if (changes.Count == 0) throw new AssistantToolException($"当前渲染器或音源不支持这些耳语参数：{string.Join("、", skipped)}。");
-                string summary = $"已对 {notes.Count} 个音符应用耳语调音：{string.Join("、", applied)}。";
+                string summary = $"已对 {notes.Count} 个音符应用柔和耳语调音：{string.Join("、", applied)}。";
                 if (skipped.Count != 0) summary += $" 当前渲染器、音源或表情不支持，已跳过：{string.Join("、", skipped)}。";
                 if (boost == 0) summary += " VOL 未改；请试听，偏小再补。";
                 return new ToolBuild(summary, changes);

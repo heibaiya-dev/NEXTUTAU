@@ -82,7 +82,7 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
                 Assert.Equal("whisper-tuning", entry.Name);
                 Assert.Contains("耳语调音", entry.Description);
                 string instructions = skills.ReadEnabled(entry.Name);
-                foreach (var part in new[] { "apply_whisper_tuning", "VOIC", "NORM", "TENC", "BREC", "25", "vol_boost" }) Assert.Contains(part, instructions);
+                foreach (var part in new[] { "apply_whisper_tuning", "VOIC 75", "NORM 69", "TENC -20", "BREC 20", "vol_boost" }) Assert.Contains(part, instructions);
                 Assert.Throws<InvalidOperationException>(() => skills.Save(entry.Name, "替换", "内容", true, overwrite: true));
                 Assert.Throws<InvalidOperationException>(() => skills.Remove(entry.Name));
                 skills.Save("fixture-notes", "本地技能测试", "真实读写", true, overwrite: false);

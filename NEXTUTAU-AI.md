@@ -58,7 +58,7 @@ Agents 是 NEXTUTAU 原生 Avalonia 界面的侧边栏。点击主窗口顶部�
 
 ### 内置技能：耳语调音
 
-用 Agent 模式说「对副歌片段整段做耳语调音」，或沿用已有的音符选区；不必打开钢琴卷帘或按 Ctrl+A。技能 `whisper-tuning` 会使用 `apply_whisper_tuning` 一次调整 VOIC / NORM / TENC 到各自最低值、BREC 到 25；VOL 默认不变，觉得偏小时可说「耳语调音，VOL 加 10」。整段处理须明确指定。变化可一次撤销，音源或渲染器不支持的参数会列出并跳过。可在「模型服务 → 技能与 MCP → 本机技能」查看内置说明。
+用 Agent 模式说「对副歌片段整段做耳语调音」，或沿用已有的音符选区；不必打开钢琴卷帘或按 Ctrl+A。技能 `whisper-tuning` 会使用 `apply_whisper_tuning` 套用柔和气声预设：按轨道默认值适度调整，标准范围下为 VOIC 75、NORM 69、TENC -20、BREC 20，不把有声度拉到底。VOL 默认不变，试听后偏小时可说「耳语调音，VOL 加 5」。整段处理须明确指定。变化可一次撤销，音源或渲染器不支持的参数会列出并跳过。可在「模型服务 → 技能与 MCP → 本机技能」查看内置说明。
 
 MCP 集成测试使用仓库内的回显服务，分别走 stdio 与本机 Streamable HTTP（包含 SSE 响应），不依赖账号、密钥或预先配置的 MCP 服务。运行这些用例需要 PATH 上的 Node.js。
 

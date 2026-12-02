@@ -157,6 +157,8 @@ namespace OpenUtau.UiTest {
                 var window = new Window { Width = 460, Height = 720, Content = panel };
                 try {
                     window.Show();
+                    DocManager.Inst.ExecuteCmd(new LoadProjectNotification(OpenUtau.Core.Format.Ustx.Create()));
+                    HeadlessUi.Flush();
                     var project = DocManager.Inst.Project;
                     var part = new UVoicePart { trackNo = 0, name = "旋律 A", Duration = 1920 };
                     var first = project.CreateNote(60, 29, 60);
@@ -166,8 +168,10 @@ namespace OpenUtau.UiTest {
                     DocManager.Inst.StartUndoGroup();
                     DocManager.Inst.ExecuteCmd(new AddPartCommand(project, part));
                     DocManager.Inst.EndUndoGroup();
-                    panel.UpdateContext(new AssistantContext { Project = project, Part = part, SelectedNotes = new[] { first } });
+                    var context = new AssistantContext { Project = project, Part = part, SelectedNotes = new[] { first } };
+                    panel.UpdateContext(context);
                     var chat = panel.ViewModel.Chat;
+                    chat.RefreshContext = () => panel.UpdateContext(context);
                     var input = panel.FindControl<TextBox>("ChatInputBox")!;
                     input.Text = "/quantize_selection";
                     HeadlessUi.Flush();
@@ -180,9 +184,11 @@ namespace OpenUtau.UiTest {
                     Click(window, quantize);
                     Assert.False(chat.ShowTools);
                     Assert.Empty(chat.Input);
+                    var result = Assert.Single(chat.Messages);
+                    Assert.False(result.IsError, result.Text);
+                    Assert.Contains("对齐", result.Text);
                     Assert.Equal(0, first.position);
                     Assert.Equal(151, second.position);
-                    Assert.Contains("对齐", chat.Messages.Last().Text);
                     DocManager.Inst.Undo();
                     Assert.Equal(29, first.position);
 
@@ -505,21 +511,35 @@ namespace OpenUtau.UiTest {
                     Assert.True(result.Ok, result.Summary);
                     Assert.Contains("VOL 未改", result.Summary);
                     int Sample(string abbr, int at) => part.curves.Single(c => c.abbr == abbr).Sample(at);
-                    Assert.Equal(0, Sample("voic", 50));
-                    Assert.Equal(0, Sample("voic", 360));
+                    Assert.Equal(75, Sample("voic", 50));
+                    Assert.Equal(75, Sample("voic", 360));
                     Assert.Equal(65, Sample("voic", 160));
-                    Assert.Equal(25, Sample("brec", 50));
-                    Assert.Equal(-100, Sample("tenc", 50));
-                    Assert.Equal(0, picked.phonemeExpressions.First(e => e.abbr == "norm").value);
+                    Assert.Equal(20, Sample("brec", 50));
+                    Assert.Equal(-20, Sample("tenc", 50));
+                    Assert.Equal(69, picked.phonemeExpressions.First(e => e.abbr == "norm").value);
                     Assert.DoesNotContain(other.phonemeExpressions, e => e.abbr == "norm");
                     Assert.DoesNotContain(picked.phonemeExpressions, e => e.abbr == "vol");
+                    var repeated = AssistantToolRegistry.InvokeJson("apply_whisper_tuning", "{}");
+                    Assert.True(repeated.Ok, repeated.Summary);
+                    Assert.Equal(75, Sample("voic", 50));
+                    Assert.Equal(20, Sample("brec", 50));
+                    Assert.Equal(69, picked.phonemeExpressions.First(e => e.abbr == "norm").value);
+                    DocManager.Inst.Undo();
                     DocManager.Inst.Undo();
                     Assert.Equal(65, Sample("voic", 160));
                     Assert.Single(part.curves);
                     Assert.DoesNotContain(picked.phonemeExpressions, e => e.abbr == "norm");
-                    var boosted = AssistantToolRegistry.InvokeJson("apply_whisper_tuning", """{"vol_boost":10}""");
+                    track.ExpressionDefaultOverrides["voic"] = 80;
+                    track.ExpressionDefaultOverrides["brec"] = 10;
+                    track.ExpressionDefaultOverrides["tenc"] = 20;
+                    track.ExpressionDefaultOverrides["norm"] = 90;
+                    var boosted = AssistantToolRegistry.InvokeJson("apply_whisper_tuning", """{"vol_boost":5}""");
                     Assert.True(boosted.Ok, boosted.Summary);
-                    Assert.Equal(110, picked.phonemeExpressions.First(e => e.abbr == "vol").value);
+                    Assert.Equal(60, Sample("voic", 50));
+                    Assert.Equal(28, Sample("brec", 50));
+                    Assert.Equal(-4, Sample("tenc", 50));
+                    Assert.Equal(72, picked.phonemeExpressions.First(e => e.abbr == "norm").value);
+                    Assert.Equal(105, picked.phonemeExpressions.First(e => e.abbr == "vol").value);
                     Assert.DoesNotContain(other.phonemeExpressions, e => e.abbr == "vol");
                     DocManager.Inst.Undo();
                     Assert.DoesNotContain(picked.phonemeExpressions, e => e.abbr == "vol");
@@ -544,7 +564,7 @@ namespace OpenUtau.UiTest {
                     window.Show(); HeadlessUi.Flush();
                     Assert.Contains("耳语调音", window.FindControl<TextBlock>("SkillTitle")!.Text);
                     Assert.Null(window.FindControl<TextBox>("SkillBodyBox"));
-                    Assert.Contains("BREC 取 25", window.FindControl<SelectableTextBlock>("SkillBodyText")!.Text);
+                    Assert.Contains("VOIC 75、NORM 69、TENC -20、BREC 20", window.FindControl<SelectableTextBlock>("SkillBodyText")!.Text);
                     Assert.Equal("添加 skill", window.FindControl<Button>("AddSkillButton")!.Content);
                     Assert.False(window.FindControl<Button>("DeleteSkillButton")!.IsVisible);
                 } finally { window.Close(); folder.Delete(true); }

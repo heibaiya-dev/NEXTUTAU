@@ -133,7 +133,7 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
                 Assert.True(result.Success);
                 Assert.Equal(1, calls);
                 var skillResponse = Assert.Single(System.Linq.Enumerable.Where(Messages(handler.Bodies[1]).EnumerateArray(), m => m.GetProperty("role").GetString() == "tool"));
-                Assert.Contains("BREC 取 25", skillResponse.GetProperty("content").GetString());
+                Assert.Contains("VOIC 75、NORM 69、TENC -20、BREC 20", skillResponse.GetProperty("content").GetString());
             } finally { folder.Delete(true); }
         }
 
