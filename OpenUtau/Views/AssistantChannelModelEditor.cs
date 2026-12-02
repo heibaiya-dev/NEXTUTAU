@@ -7,6 +7,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using OpenUtau.Core.Assistant;
 using OpenUtau.Core.Assistant.Agents;
 
@@ -101,27 +102,50 @@ namespace OpenUtau.App.Views {
     }
 
     sealed class AssistantModelDiscoveryDialog : Window {
-        public AssistantModelDiscoveryDialog(string[] ids) {
+        public AssistantModelDiscoveryDialog(string[] ids, IReadOnlySet<string>? added = null) {
             AssistantFormSizing.Apply(this);
             Title = "从供应商获取模型"; Width = 440; Height = 480; MinWidth = 330; MinHeight = 250; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            var existing = added ?? new HashSet<string>(StringComparer.Ordinal);
             var selected = new HashSet<string>(StringComparer.Ordinal);
             var search = new TextBox { PlaceholderText = "搜索模型 ID" };
             var list = new ListBox();
+            // 全局样式把 CheckBox 模板的根 Grid 固定为 20×20（列表里只放方框）。
+            // 模型名放在复选框旁边而不是 Content 里，否则会被裁成只剩方框。
+            list.Styles.Add(new Style(selector => selector.OfType<ListBoxItem>()) {
+                Setters = {
+                    new Setter(Layoutable.HeightProperty, double.NaN),
+                    new Setter(Layoutable.MinHeightProperty, 28d),
+                },
+            });
             var add = new Button { Content = "添加所选 · 0", Classes = { "accent" }, IsEnabled = false };
             var cancel = new Button { Content = "取消" };
+            var hint = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
             var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 8, Margin = new Thickness(16) };
-            void Refresh() => list.ItemsSource = ids.Where(id => id.Contains(search.Text ?? "", StringComparison.OrdinalIgnoreCase)).Take(200).Select(id => {
-                var toggle = new CheckBox { IsChecked = selected.Contains(id), Content = new TextBlock { Text = id, TextWrapping = TextWrapping.Wrap } };
-                toggle.IsCheckedChanged += (_, _) => {
-                    if (toggle.IsChecked == true) selected.Add(id); else selected.Remove(id);
-                    add.Content = $"添加所选 · {selected.Count}"; add.IsEnabled = selected.Count > 0;
-                };
-                return toggle;
-            }).ToArray();
+            void Refresh() {
+                list.ItemsSource = ids.Where(id => id.Contains(search.Text ?? "", StringComparison.OrdinalIgnoreCase)).Take(200).Select(id => {
+                    bool isAdded = existing.Contains(id);
+                    var toggle = new CheckBox { IsChecked = selected.Contains(id), IsEnabled = !isAdded };
+                    var label = new TextBlock {
+                        Text = isAdded ? $"{id}（已添加）" : id,
+                        TextWrapping = TextWrapping.Wrap,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    toggle.IsCheckedChanged += (_, _) => {
+                        if (toggle.IsChecked == true) selected.Add(id); else selected.Remove(id);
+                        add.Content = $"添加所选 · {selected.Count}"; add.IsEnabled = selected.Count > 0;
+                    };
+                    var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 8 };
+                    row.Children.Add(toggle); Grid.SetColumn(label, 1); row.Children.Add(label);
+                    return row;
+                }).ToArray();
+                hint.Text = "供应商返回的模型都已在本渠道中。";
+                hint.IsVisible = ids.Length > 0 && ids.All(existing.Contains);
+            }
             search.TextChanged += (_, _) => Refresh(); Refresh();
             add.Click += (_, _) => Close(selected.Order(StringComparer.OrdinalIgnoreCase).ToArray());
             cancel.Click += (_, _) => Close(null);
-            var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancel, add } };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancel, add } };
+            var footer = new StackPanel { Spacing = 6, Children = { hint, buttons } };
             Grid.SetRow(list, 1); Grid.SetRow(footer, 2);
             grid.Children.Add(search); grid.Children.Add(list); grid.Children.Add(footer); Content = grid;
         }
