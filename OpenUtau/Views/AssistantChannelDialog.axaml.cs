@@ -144,17 +144,15 @@ namespace OpenUtau.App.Views {
                 ChannelStatus.Text = "正在获取模型列表…";
                 using var response = await discovery.SendAsync(request, cts.Token);
                 if (!response.IsSuccessStatusCode) { ChannelStatus.Text = $"获取失败：HTTP {(int)response.StatusCode}。也可手动添加模型。"; return; }
-                using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cts.Token));
-                string[] ids = doc.RootElement.GetProperty("data").EnumerateArray()
-                    .Where(item => item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
-                    .Select(item => item.GetProperty("id").GetString()).OfType<string>().Where(id => !string.IsNullOrWhiteSpace(id))
-                    .Distinct(StringComparer.Ordinal).Where(id => !models.Any(model => model.Model == id)).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+                string json = await response.Content.ReadAsStringAsync(cts.Token);
+                string[] ids = AgentModelDiscovery.Parse(json).Order(StringComparer.OrdinalIgnoreCase).ToArray();
                 if (closed) return;
-                if (ids.Length == 0) { ChannelStatus.Text = "供应商没有返回可添加的模型。"; return; }
-                if (await new AssistantModelDiscoveryDialog(ids).ShowDialog<string[]?>(this) is not { Length: > 0 } selection) {
-                    ChannelStatus.Text = "未添加任何模型。"; return;
+                if (ids.Length == 0) { ChannelStatus.Text = "供应商没有返回可识别的模型 ID。也可手动添加模型。"; return; }
+                var added = models.Select(model => model.Model).OfType<string>().ToHashSet(StringComparer.Ordinal);
+                if (await new AssistantModelDiscoveryDialog(ids, added).ShowDialog<string[]?>(this) is not { Length: > 0 } selection) {
+                    ChannelStatus.Text = added.Count >= ids.Length ? "供应商返回的模型都已添加。" : "未添加任何模型。"; return;
                 }
-                foreach (string id in selection) models.Add(new("", id, "", true) { Id = AgentModelCatalog.NewModelId() });
+                foreach (string id in selection.Where(id => !added.Contains(id))) models.Add(new("", id, "", true) { Id = AgentModelCatalog.NewModelId() });
                 RefreshModels();
                 ChannelStatus.Text = $"已加入 {selection.Length} 个模型，保存渠道后生效。";
             } catch (ArgumentException ex) { if (!closed) ChannelStatus.Text = ex.Message; }
