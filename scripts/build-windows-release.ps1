@@ -23,7 +23,7 @@ if (-not $VpkPath) {
     $localVpk = Join-Path $repo '.tools/vpk/vpk.exe'
     $VpkPath = if (Test-Path -LiteralPath $localVpk) { $localVpk } else { 'vpk' }
 }
-$stage = Join-Path $repo ('_tools/builds/' + $label + '-' + [Guid]::NewGuid().ToString('N')[..7])
+$stage = Join-Path $repo ('_tools/builds/' + $label + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 $publish = Join-Path $stage 'publish'
 $packages = Join-Path $stage 'packages'
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
