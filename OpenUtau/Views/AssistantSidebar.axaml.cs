@@ -18,6 +18,9 @@ namespace OpenUtau.App.Views {
     public partial class AssistantSidebar : UserControl {
         public AssistantSidebar() {
             InitializeComponent();
+            // TextBox with AcceptsReturn swallows Enter in its class handler; listen on the
+            // tunnel route so plain Enter sends before the newline is inserted.
+            ChatInputBox.AddHandler(KeyDownEvent, OnChatInputKeyDown, RoutingStrategies.Tunnel);
             ViewModel = new AssistantSidebarViewModel();
             ViewModel.Transcribe.ConfirmModelDownload = async model => TopLevel.GetTopLevel(this) is Window owner
                 && await MessageBox.Show(owner, $"首次使用需要下载 {model}模型。仅下载模型，音频在本机处理。是否继续？", "下载模型", MessageBox.MessageBoxButtons.YesNo)
@@ -167,14 +170,16 @@ namespace OpenUtau.App.Views {
             }
         }
 
-        // 回车发送，Shift+回车换行。
+        // 回车发送；Shift+回车、Ctrl+回车换行。
         void OnChatInputKeyDown(object? sender, KeyEventArgs e) {
             if (e.Key == Key.Escape && (ViewModel.Chat.ShowTools || ViewModel.Chat.ShowHistory)) {
                 ViewModel.Chat.ShowTools = ViewModel.Chat.ShowHistory = false;
                 e.Handled = true;
                 return;
             }
-            if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) {
+            if (e.Key != Key.Enter
+                    || e.KeyModifiers.HasFlag(KeyModifiers.Shift)
+                    || e.KeyModifiers.HasFlag(KeyModifiers.Control)) {
                 return;
             }
             e.Handled = true;

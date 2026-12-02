@@ -126,7 +126,7 @@
             <Grid RowDefinitions="Auto,Auto">
               <TextBox Name="ChatInputBox" Classes="agentComposerInput" Text="{Binding Chat.Input, Mode=TwoWay}" PlaceholderText="描述任务，或输入 / 查找操作"
                        AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42" MaxHeight="120" MaxLength="20000"
-                       FontSize="13" KeyDown="OnChatInputKeyDown" AutomationProperties.Name="智能助手任务输入"/>
+                       FontSize="13" AutomationProperties.Name="智能助手任务输入"/>
               <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="2">
                 <ToggleButton Name="AgentToolDrawerToggle" Classes="agentGhost agentIcon" Classes.active="{Binding Chat.ShowTools}"
                               IsChecked="{Binding Chat.ShowTools, Mode=TwoWay}" Click="OnToolToggleClick" ToolTip.Tip="查找操作 (/)" AutomationProperties.Name="查找操作">
