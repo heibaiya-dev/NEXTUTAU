@@ -29,6 +29,7 @@ namespace OpenUtau.Core.Assistant.Agents {
         public Action<AgentTokenUsage?>? UsageChanged { get; init; }
         public string Instructions { get; init; } = "";
         public bool IsWake { get; init; }
+        public bool InteractiveQuestions { get; init; }
         public Func<Preferences.SerializablePreferences> Settings { get; init; } = () => Preferences.Default;
         void Publish(AgentLoopEventKind kind, string text, string id = "", bool ok = true, int number = 0) => Emit?.Invoke(new(kind, text, id, Success: ok, Number: number));
 
@@ -36,7 +37,7 @@ namespace OpenUtau.Core.Assistant.Agents {
             var p = Settings();
             return name switch {
                 AgentTeamToolset.Spawn => IsMain && Spawn != null && p.AssistantAllowSubAgents,
-                AgentTeamToolset.Finish => !IsMain, AgentTeamToolset.AskUser => IsMain,
+                AgentTeamToolset.Finish => !IsMain, AgentTeamToolset.AskUser => IsMain && InteractiveQuestions && !IsWake && Emit != null,
                 AgentTeamToolset.Send => SendToChild != null, AgentTeamToolset.Wait => IsMain && WaitChild != null,
                 AgentTeamToolset.CreateSkill => IsMain && mode != AgentExecutionMode.Plan && Skills != null && p.AssistantAllowSkillCreation,
                 AgentTeamToolset.ReadSkill => Skills != null,
@@ -126,15 +127,20 @@ namespace OpenUtau.Core.Assistant.Agents {
                 if (turn.OriginalMessage == null || turn.ToolCalls.Count > 32 || turn.FinishReason == "length") throw IncompleteTurn("工具调用不完整或超过单轮上限；未执行。");
                 history.Add(AgentMessage.Assistant(turn)); string? end = null; int completed = 0;
                 var observations = new List<string>(turn.ToolCalls.Count);
+                // A mixed batch was planned before the user's answer. Only the first question
+                // may run; the model must issue a new call for everything else afterwards.
+                var pendingQuestion = catalog.ContainsKey(AgentTeamToolset.AskUser)
+                    ? turn.ToolCalls.FirstOrDefault(call => call.Name == AgentTeamToolset.AskUser) : null;
                 try {
                     foreach (var call in turn.ToolCalls) {
                         token.ThrowIfCancellationRequested(); Publish(AgentLoopEventKind.ToolStarted, call.Name, call.Id);
-                        var result = end != null ? AssistantToolResult.Failure("未执行：本轮已结束。") : !catalog.ContainsKey(call.Name) || !Enabled(call.Name, mode, history)
+                        var result = end != null ? AssistantToolResult.Failure("未执行：本轮已结束。") : pendingQuestion != null && !ReferenceEquals(pendingQuestion, call)
+                            ? AssistantToolResult.Failure("未执行：同批工具来自回答之前，请先依据用户答复重新决定。")
+                            : !catalog.ContainsKey(call.Name) || !Enabled(call.Name, mode, history)
                             ? AssistantToolResult.Failure("此模式或权限下未提供该工具，未执行。")
                             : await Invoke(call, plan, history, tools, mode, dispatch, projectGate, mcp, token).ConfigureAwait(false);
                         // Decisions depend on the selected local tool identity, not a prefix in untrusted output.
                         if (result.Ok && call.Name == AgentTeamToolset.Finish) end = result.Summary;
-                        if (result.Ok && call.Name == AgentTeamToolset.AskUser) { end = result.Summary; Publish(AgentLoopEventKind.Question, end); }
                         string observation = (result.Ok ? "OK: " : "ERROR: ") + result.Summary + (string.IsNullOrEmpty(result.Detail) ? "" : "\n" + result.Detail);
                         history.Add(AgentMessage.Tool(call.Id, call.Name, observation)); completed++;
                         observations.Add(observation);
@@ -173,9 +179,10 @@ namespace OpenUtau.Core.Assistant.Agents {
                         string status = call.Name == AgentTeamToolset.CreatePlan ? plan.Create(args) : call.Name == AgentTeamToolset.UpdatePlan ? plan.Update(args) : plan.Edit(args);
                         PlanChanged?.Invoke(plan); return status.StartsWith("ERROR:",StringComparison.Ordinal) ? AssistantToolResult.Failure(status[6..].Trim()) : Ok(status.Replace("OK: ","",StringComparison.Ordinal));
                     case AgentTeamToolset.AskUser:
-                        if (S("question").Length == 0) return AssistantToolResult.Failure("question 不能为空。");
-                        var choices = args.TryGetProperty("options", out var opts) && opts.ValueKind == JsonValueKind.Array ? opts.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.String).Take(6).Select(v => "\n• " + v.GetString()) : Array.Empty<string>();
-                        return Ok(S("question") + string.Concat(choices));
+                        var prompt = AgentQuestionPrompt.Parse(args);
+                        Emit?.Invoke(new(AgentLoopEventKind.Question, prompt.Summary, call.Id, Question: prompt));
+                        try { return await prompt.WaitAsync(ct).ConfigureAwait(false); }
+                        finally { Emit?.Invoke(new(AgentLoopEventKind.QuestionClosed, Id: call.Id, Question: prompt)); }
                     case AgentTeamToolset.Finish: return S("summary").Length > 0 ? Ok(S("summary")) : AssistantToolResult.Failure("finish 需要非空 summary。");
                     case AgentTeamToolset.Spawn: return Ok("已派发子代理：" + Spawn!(S("name"),S("role"),S("prompt"),S("child_model_id")));
                     case AgentTeamToolset.List: return Ok(JsonSerializer.Serialize(ListChildren?.Invoke() ?? Array.Empty<AgentDescriptor>()));
@@ -206,6 +213,7 @@ namespace OpenUtau.Core.Assistant.Agents {
                 }
             } catch (OperationCanceledException) { throw; }
             catch (JsonException) { return AssistantToolResult.Failure("工具执行失败：参数必须为有效 JSON 对象。"); }
+            catch (AssistantToolException ex) { return AssistantToolResult.Failure(ex.Message); }
             catch (Exception ex) { return AssistantToolResult.Failure("工具执行失败：" + ex.Message); }
         }
         async Task Compact(AgentContextHistory history, AgentModelClient model, IReadOnlyList<AssistantToolSpec> tools, bool force, CancellationToken ct) {

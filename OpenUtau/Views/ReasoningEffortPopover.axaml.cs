@@ -1,5 +1,9 @@
 using System;
 using System.Linq;
+using System.Threading;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
+using Avalonia.Styling;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -16,25 +20,52 @@ namespace OpenUtau.App.Views {
         Button? selection;
         string[] levels = Array.Empty<string>();
         bool loadingSlider;
+        CancellationTokenSource? entrance;
+        static readonly IBrush NormalLight = Brush.Parse("#215EAF"), NormalDark = Brush.Parse("#60A5FA"),
+            MaxLight = Brush.Parse("#7738B6"), MaxDark = Brush.Parse("#C084FC");
         public event EventHandler? HideRequested;
 
         public ReasoningEffortPopover(AssistantChatViewModel chat) {
             this.chat = chat;
             InitializeComponent();
             DataContext = chat;
-            EffortSlider.ValueChanged += (_, _) => UpdateSliderLabel();
-            // Slider capture may mark release handled; save once the drag or keyboard adjustment ends.
-            EffortSlider.AddHandler(PointerReleasedEvent, (_, _) => ApplyEffort(close: false), RoutingStrategies.Bubble, handledEventsToo: true);
-            EffortSlider.AddHandler(KeyUpEvent, (_, e) => {
-                if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.PageUp or Key.PageDown)
-                    ApplyEffort(close: false);
-            }, RoutingStrategies.Bubble, handledEventsToo: true);
+            EffortSlider.ValueChanged += (_, _) => {
+                if (loadingSlider) return;
+                UpdateSliderLabel();
+                if (!EffortSlider.IsAdjusting) SaveEffort(SliderIndex);
+            };
+            EffortSlider.AdjustmentEnded += (_, _) => SaveEffort(SliderIndex);
+            EffortSlider.AdjustmentCancelled += (_, _) => SyncSlider();
             if (chat.CanChangeEffort) ShowEfforts(); else ShowModels();
         }
 
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
             base.OnAttachedToVisualTree(e);
+            UpdateSliderLabel();
+            PlayEntrance();
             QueueFocus();
+        }
+
+        protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) {
+            entrance?.Cancel();
+            base.OnDetachedFromVisualTree(e);
+        }
+
+        async void PlayEntrance() {
+            if (FluentMotion.ReducedMotion) return;
+            using var cancellation = new CancellationTokenSource(); entrance?.Cancel(); entrance = cancellation;
+            EffortSurface.RenderTransformOrigin = new RelativePoint(.5, 0, RelativeUnit.Relative);
+            EffortSurface.RenderTransform = new TransformGroup { Children = { new ScaleTransform(), new TranslateTransform() } };
+            static KeyFrame At(double cue, double opacity, double y, double scale) => new() { Cue = new Cue(cue), Setters = {
+                new Setter(OpacityProperty, opacity), new Setter(TranslateTransform.YProperty, y),
+                new Setter(ScaleTransform.ScaleXProperty, scale), new Setter(ScaleTransform.ScaleYProperty, scale),
+            } };
+            try {
+                await new Animation { Duration = TimeSpan.FromMilliseconds(220), Easing = new SplineEasing(.22, 1, .36, 1),
+                    Children = { At(0, 0, -5, .965), At(.7, 1, 1, 1.008), At(1, 1, 0, 1) },
+                }.RunAsync(EffortSurface, cancellation.Token);
+            } catch (OperationCanceledException) { }
+            finally { if (ReferenceEquals(entrance, cancellation)) entrance = null; }
         }
 
         void QueueFocus() => Dispatcher.UIThread.Post(() => {
@@ -47,9 +78,6 @@ namespace OpenUtau.App.Views {
                 if (chat.IsModelListOpen && chat.CanChangeEffort) { ShowEfforts(); QueueFocus(); }
                 else HideRequested?.Invoke(this, EventArgs.Empty);
                 e.Handled = true;
-            } else if (e.Key == Key.Enter && EffortSlider.IsFocused && ApplyEffortButton.IsEnabled) {
-                ApplyEffort();
-                e.Handled = true;
             } else base.OnKeyDown(e);
         }
 
@@ -59,32 +87,34 @@ namespace OpenUtau.App.Views {
         void ShowEfforts() {
             chat.IsModelListOpen = false;
             selection = null;
-            levels = chat.CurrentEfforts.ToArray();
+            SyncSlider();
+        }
+
+        void SyncSlider() {
             loadingSlider = true;
+            levels = chat.CurrentEfforts.ToArray();
             EffortSlider.Maximum = levels.Length;
             EffortSlider.Value = chat.EffortIndex;
-            EffortLastLabel.Text = levels.Length == 0 ? "" : AgentModelCatalog.EffortLabel(levels[^1]);
-            ToolTip.SetTip(EffortLastLabel, EffortLastLabel.Text);
             loadingSlider = false;
             UpdateSliderLabel();
         }
 
         int SliderIndex => (int)Math.Round(EffortSlider.Value);
         void UpdateSliderLabel() {
-            if (loadingSlider) return;
             int index = SliderIndex;
             string label = index <= 0 || index > levels.Length ? "默认" : AgentModelCatalog.EffortLabel(levels[index - 1]);
+            bool dark = ActualThemeVariant == ThemeVariant.Dark;
             EffortReadout.Text = label;
+            EffortReadout.Foreground = EffortSlider.IsMaximum ? (dark ? MaxDark : MaxLight) : (dark ? NormalDark : NormalLight);
             ToolTip.SetTip(EffortReadout, label);
-            AutomationProperties.SetHelpText(EffortSlider, $"{label} · 第 {index} 档，共 {levels.Length + 1} 档");
-            ApplyEffortButton.IsEnabled = chat.CanChangeEffort && index != chat.EffortIndex;
+            AutomationProperties.SetHelpText(EffortSlider, $"{label} · 第 {index + 1} 档，共 {levels.Length + 1} 档");
+            ResetEffortButton.IsEnabled = chat.CanChangeEffort && chat.EffortIndex != 0;
         }
 
-        void OnApplyEffortClick(object? sender, RoutedEventArgs e) => ApplyEffort();
-        void ApplyEffort(bool close = true) {
-            if (!ApplyEffortButton.IsEnabled) return;
-            if (chat.CommitEffort(SliderIndex) && close) HideRequested?.Invoke(this, EventArgs.Empty);
-            else ShowEfforts();
+        void OnResetEffortClick(object? sender, RoutedEventArgs e) { SaveEffort(0); QueueFocus(); }
+        void SaveEffort(int index) {
+            if (index != chat.EffortIndex) chat.CommitEffort(index);
+            SyncSlider();
         }
 
         void ShowModels() {
@@ -101,7 +131,9 @@ namespace OpenUtau.App.Views {
                     ToolTip.SetTip(option, model.Name);
                     if (model.IsEnabled && (selection == null || model.IsSelected)) selection = option;
                     option.Click += (_, _) => {
-                        if (chat.SelectModel(model.Id)) HideRequested?.Invoke(this, EventArgs.Empty);
+                        if (!chat.SelectModel(model.Id)) return;
+                        if (chat.CanChangeEffort) { ShowEfforts(); QueueFocus(); }
+                        else { ShowModels(); QueueFocus(); }
                     };
                     ModelItems.Children.Add(option);
                 }

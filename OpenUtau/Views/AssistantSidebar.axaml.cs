@@ -16,12 +16,13 @@ namespace OpenUtau.App.Views {
     /// 打开时聚焦输入框（<see cref="FocusInput"/>）。
     /// </summary>
     public partial class AssistantSidebar : UserControl {
-        public AssistantSidebar() {
+        public AssistantSidebar() : this(new AssistantSidebarViewModel()) { }
+        public AssistantSidebar(AssistantSidebarViewModel model) {
             InitializeComponent();
             // TextBox with AcceptsReturn swallows Enter in its class handler; listen on the
             // tunnel route so plain Enter sends before the newline is inserted.
             ChatInputBox.AddHandler(KeyDownEvent, OnChatInputKeyDown, RoutingStrategies.Tunnel);
-            ViewModel = new AssistantSidebarViewModel();
+            ViewModel = model;
             ViewModel.Transcribe.ConfirmModelDownload = async model => TopLevel.GetTopLevel(this) is Window owner
                 && await MessageBox.Show(owner, $"首次使用需要下载 {model}模型。仅下载模型，音频在本机处理。是否继续？", "下载模型", MessageBox.MessageBoxButtons.YesNo)
                     == MessageBox.MessageBoxResult.Yes;
@@ -34,6 +35,7 @@ namespace OpenUtau.App.Views {
                 AgentPlanScroller.MaxHeight = Math.Clamp((e.NewSize.Height - 340) * 0.35, 0, 108);
                 AgentQueueScroller.MaxHeight = Math.Clamp((e.NewSize.Height - 270) * 0.26, 0, 93);
                 ChatInputBox.MaxHeight = Math.Clamp((e.NewSize.Height - 210) * 0.25, 42, 120);
+                if (QuestionHost.Content is AssistantQuestionCard card) card.SizeForSidebar(e.NewSize.Height);
             };
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
             ViewModel.Chat.ConfirmAction = ConfirmToolAsync;
@@ -42,6 +44,7 @@ namespace OpenUtau.App.Views {
                     ViewModel.IsTaskCenterOpen = false;
                     ViewModel.Agents.Attach(ViewModel.Chat.SessionId);
                 }
+                if (change.PropertyName == nameof(ViewModel.Chat.PendingQuestion)) UpdateQuestionCard();
                 if (change.PropertyName == nameof(ViewModel.Chat.IsRunning) && ViewModel.Chat.IsRunning) ModelPopup.IsOpen = false;
                 if (change.PropertyName == nameof(ViewModel.Chat.IsTranscriptVisible) && ViewModel.Chat.IsTranscriptVisible && needsChatFollow) {
                     needsChatFollow = false;
@@ -134,7 +137,27 @@ namespace OpenUtau.App.Views {
 
         /// <summary>聚焦底部输入框。</summary>
         public void FocusInput() {
-            ChatInputBox.Focus();
+            if (QuestionHost.Content is AssistantQuestionCard card) card.FocusAnswer();
+            else ChatInputBox.Focus();
+        }
+
+        public event EventHandler? QuestionRequested;
+        void UpdateQuestionCard() {
+            bool hadFocus = QuestionHost.Content is AssistantQuestionCard old && old.IsKeyboardFocusWithin;
+            if (ViewModel.Chat.PendingQuestion is { } question) {
+                ViewModel.SelectedTab = AssistantSidebarTab.Operate;
+                ViewModel.IsTaskCenterOpen = ViewModel.Chat.ShowHistory = ViewModel.Chat.ShowTools = false;
+                var card = new AssistantQuestionCard(question);
+                card.SizeForSidebar(Bounds.Height);
+                QuestionHost.Content = card;
+                QuestionHost.IsVisible = true;
+                QuestionRequested?.Invoke(this, EventArgs.Empty);
+                card.FocusAnswer();
+            } else {
+                QuestionHost.IsVisible = false;
+                QuestionHost.Content = null;
+                if (hadFocus) FocusInput();
+            }
         }
 
         // 只有用户原本贴近底部时才跟随新消息；向上查看历史时不强制抢走滚动位置。
@@ -225,7 +248,7 @@ namespace OpenUtau.App.Views {
             if (ViewModel.Chat.IsRunning) return;
             if (AgentModelCatalog.Models.Count == 0) { OpenModelSettings(); return; }
             ViewModel.Chat.IsEffortOpen = true;
-            var picker = new ReasoningEffortPopover(ViewModel.Chat) { Width = Math.Clamp(Bounds.Width - 16, 200, 272) };
+            var picker = new ReasoningEffortPopover(ViewModel.Chat) { Width = Math.Clamp(Bounds.Width - 16, 160, 228) };
             picker.HideRequested += (_, _) => ModelPopup.IsOpen = false;
             ModelPopup.Child = picker;
             ModelPopup.IsOpen = true;

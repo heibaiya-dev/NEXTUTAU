@@ -1,4 +1,4 @@
-﻿using OpenUtau.Core.Assistant;
+using OpenUtau.Core.Assistant;
 using ReactiveUI;
 
 namespace OpenUtau.App.ViewModels.Assistant {
@@ -19,8 +19,9 @@ namespace OpenUtau.App.ViewModels.Assistant {
         public bool IsTaskCenterOpen { get => taskCenterOpen; set => this.RaiseAndSetIfChanged(ref taskCenterOpen, value); }
         AssistantSidebarTab selectedTab = AssistantSidebarTab.Operate;
 
-        public AssistantSidebarViewModel() {
-            Chat = new AssistantChatViewModel();
+        public AssistantSidebarViewModel() : this(new AssistantChatViewModel()) { }
+        public AssistantSidebarViewModel(AssistantChatViewModel chat) {
+            Chat = chat;
             Agents = new AssistantAgentsViewModel();
             Transcribe = new AssistantTranscribeViewModel();
         }

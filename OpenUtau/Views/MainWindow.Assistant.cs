@@ -27,6 +27,10 @@ namespace OpenUtau.App.Views {
             await SetAssistantSidebarVisibleAsync(false);
         }
 
+        async void OnAssistantQuestionRequested(object? sender, EventArgs e) {
+            await SetAssistantSidebarVisibleAsync(true);
+        }
+
         public async void AddPianoRollNotesToAssistant(UVoicePart part, IReadOnlyList<UNote> notes) {
             var project = DocManager.Inst.Project;
             if (project == null || !project.parts.Contains(part)) return;

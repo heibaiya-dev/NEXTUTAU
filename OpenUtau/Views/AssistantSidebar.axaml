@@ -165,18 +165,19 @@
           </StackPanel>
           <Border Grid.Row="3" Name="AgentComposer" Margin="10,5,10,10" Padding="6" CornerRadius="10" BorderThickness="1"
                   Background="{DynamicResource AgentComposerBrush}">
-            <Grid RowDefinitions="Auto,Auto,Auto">
-              <Border IsVisible="{Binding Chat.HasNoteAttachment}" Background="{DynamicResource AgentAccentSoftBrush}" CornerRadius="5" Margin="3,2,3,4" Padding="8,1,1,1">
+            <Grid RowDefinitions="Auto,Auto,Auto,Auto">
+              <ContentControl Name="QuestionHost" HorizontalContentAlignment="Stretch" IsVisible="False" Margin="0,0,0,5"/>
+              <Border Grid.Row="1" IsVisible="{Binding Chat.HasNoteAttachment}" Background="{DynamicResource AgentAccentSoftBrush}" CornerRadius="5" Margin="3,2,3,4" Padding="8,1,1,1">
                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
                   <PathIcon Data="{StaticResource AgentIconWave}" Width="14" Height="14"/>
                   <TextBlock Grid.Column="1" Text="{Binding Chat.NoteAttachmentLabel}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Chat.NoteAttachmentLabel}"/>
                   <Button Grid.Column="2" Classes="agentGhost agentIcon" Click="OnRemoveNoteAttachment" ToolTip.Tip="移除音符引用" AutomationProperties.Name="移除音符引用"><PathIcon Data="{StaticResource AgentIconClose}"/></Button>
                 </Grid>
               </Border>
-              <TextBox Grid.Row="1" Name="ChatInputBox" Classes="agentComposerInput" Text="{Binding Chat.Input, Mode=TwoWay}" PlaceholderText="描述任务，或输入 / 查找操作"
+              <TextBox Grid.Row="2" Name="ChatInputBox" Classes="agentComposerInput" Text="{Binding Chat.Input, Mode=TwoWay}" PlaceholderText="描述任务，或输入 / 查找操作"
                        AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42" MaxHeight="120" MaxLength="20000"
                        FontSize="13" AutomationProperties.Name="智能助手任务输入"/>
-              <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="2">
+              <Grid Grid.Row="3" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="2">
                 <ToggleButton Name="AgentToolDrawerToggle" Classes="agentGhost agentIcon" Classes.active="{Binding Chat.ShowTools}"
                               IsChecked="{Binding Chat.ShowTools, Mode=TwoWay}" Click="OnToolToggleClick" ToolTip.Tip="查找操作 (/)" AutomationProperties.Name="查找操作">
                   <PathIcon Data="{StaticResource AgentIconNew}"/>
@@ -190,9 +191,11 @@
                   <StackPanel Orientation="Horizontal" Spacing="4"><TextBlock Text="{Binding Chat.ModeLabel}"/><PathIcon Data="{StaticResource AgentIconChevronDown}"/></StackPanel>
                 </Button>
                 <Button Grid.Column="2" Name="AgentComposerModelButton" Classes="agentGhost" Click="OnEffortClick"
-                        HorizontalContentAlignment="Stretch" IsEnabled="{Binding Chat.IsIdle}" ToolTip.Tip="{Binding Chat.ModelStatus}">
-                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4"><TextBlock Text="{Binding Chat.ModelShortStatus}" TextTrimming="CharacterEllipsis"/>
-                    <PathIcon Grid.Column="1" Data="{StaticResource AgentIconChevronDown}"/>
+                        HorizontalContentAlignment="Stretch" CornerRadius="14" IsEnabled="{Binding Chat.IsIdle}" ToolTip.Tip="{Binding Chat.ModelStatus}">
+                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
+                    <PathIcon Data="{StaticResource AgentIconSliders}" Width="13" Height="13"/>
+                    <TextBlock Grid.Column="1" Text="{Binding Chat.ModelShortStatus}" TextTrimming="CharacterEllipsis"/>
+                    <PathIcon Grid.Column="2" Data="{StaticResource AgentIconChevronDown}"/>
                   </Grid>
                 </Button>
                 <Popup Name="ModelPopup" PlacementTarget="{Binding #AgentComposerModelButton}" Placement="TopEdgeAlignedLeft" VerticalOffset="-8" IsLightDismissEnabled="True" Closed="OnModelPopupClosed"/>

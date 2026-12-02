@@ -627,6 +627,6 @@
     </Grid>
     <views:AssistantSidebar x:Name="AssistantPanel" Grid.Column="1" Width="460" HorizontalAlignment="Right"
                             IsVisible="False" Opacity="0" Margin="0,8,12,8"
-                            CloseRequested="OnAssistantCloseRequested"/>
+                            CloseRequested="OnAssistantCloseRequested" QuestionRequested="OnAssistantQuestionRequested"/>
   </Grid>
 </Window>

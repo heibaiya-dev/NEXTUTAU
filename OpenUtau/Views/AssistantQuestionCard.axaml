@@ -1,0 +1,49 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="OpenUtau.App.Views.AssistantQuestionCard" AutomationProperties.Name="助手提问">
+  <UserControl.Styles>
+    <Style Selector="ToggleButton.questionOption">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="MinHeight" Value="36"/>
+      <Setter Property="Padding" Value="9,6"/>
+      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource AgentDividerBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+    </Style>
+    <Style Selector="ToggleButton.questionOption:checked /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AgentAccentSoftBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource AgentAccentBrush}"/>
+    </Style>
+  </UserControl.Styles>
+  <Border Background="{DynamicResource AgentSurfaceBrush}" BorderBrush="{DynamicResource AgentAccentBrush}"
+          BorderThickness="1" CornerRadius="9" ClipToBounds="True">
+    <Grid RowDefinitions="Auto,Auto,Auto">
+      <Border BorderBrush="{DynamicResource AgentDividerBrush}" BorderThickness="0,0,0,1" Padding="10,3,5,3">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="7">
+          <PathIcon Data="{DynamicResource AgentIconQuestion}" Width="15" Height="15" Foreground="{DynamicResource AgentAccentBrush}"/>
+          <TextBlock Grid.Column="1" Name="QuestionTitle" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          <TextBlock Grid.Column="2" Name="QuestionPage" Classes="agentMeta" VerticalAlignment="Center"/>
+          <Button Grid.Column="3" Name="QuestionSkip" MinWidth="36" MinHeight="34" Classes="agentGhost"
+                  Click="OnSkip" ToolTip.Tip="跳过本次提问" AutomationProperties.Name="跳过本次提问">
+            <PathIcon Data="{DynamicResource AgentIconClose}" Width="12" Height="12"/>
+          </Button>
+        </Grid>
+      </Border>
+      <ScrollViewer Grid.Row="1" Name="QuestionScroll" MaxHeight="218" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="10,8" Spacing="7">
+          <TextBlock Name="QuestionText" TextWrapping="Wrap" FontSize="13"/>
+          <StackPanel Name="QuestionOptions" Spacing="4"/>
+          <TextBox Name="QuestionInput" MinHeight="36" MaxHeight="72" AcceptsReturn="True" TextWrapping="Wrap"
+                   AutomationProperties.Name="自定义回答" TextChanged="OnAnswerChanged"/>
+        </StackPanel>
+      </ScrollViewer>
+      <Border Grid.Row="2" BorderBrush="{DynamicResource AgentDividerBrush}" BorderThickness="0,1,0,0" Padding="8,5">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+          <Button Name="QuestionBack" Classes="agentGhost" MinHeight="34" Content="上一题" Click="OnBack"/>
+          <Button Grid.Column="2" Name="QuestionNext" Classes="accent" MinHeight="34" Click="OnNext"/>
+        </Grid>
+      </Border>
+    </Grid>
+  </Border>
+</UserControl>

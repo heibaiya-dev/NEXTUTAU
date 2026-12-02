@@ -41,16 +41,20 @@ namespace OpenUtau.App.ViewModels.Assistant {
             ApplyToolFilter();
             SyncModels();
             runtime.Event += OnRuntimeEvent;
+            runtime.InteractiveQuestions = true;
         }
         public void Dispose() {
             if (disposed) return;
             disposed = true;
+            runtime.InteractiveQuestions = false;
             runtime.Event -= OnRuntimeEvent;
             runtime.Dispose();
             events.Clear();
         }
 
         public Func<AssistantStep,CancellationToken,Task<bool>>? ConfirmAction { set => runtime.ConfirmAction = value; }
+        AgentQuestionPrompt? pendingQuestion;
+        public AgentQuestionPrompt? PendingQuestion { get => pendingQuestion; private set => this.RaiseAndSetIfChanged(ref pendingQuestion, value); }
         public event EventHandler? ContentChanged;
         public ObservableCollection<AssistantMessageViewModel> Messages { get; } = new();
         public ObservableCollection<AssistantToolGroupViewModel> ToolGroups { get; } = new();
@@ -258,6 +262,13 @@ namespace OpenUtau.App.ViewModels.Assistant {
                 switch (e.Kind) {
                     case AgentLoopEventKind.SessionReset: RestoreTranscript(); changed = true; break;
                     case AgentLoopEventKind.QueueChanged: queueChanged = true; break;
+                    case AgentLoopEventKind.QuestionClosed:
+                        if (ReferenceEquals(PendingQuestion, e.Question)) {
+                            PendingQuestion = null;
+                            StatusText = "正在继续…";
+                            changed |= Project(new(AgentLoopEventKind.Question, e.Question?.Summary ?? ""));
+                        }
+                        break;
                     case AgentLoopEventKind.SessionChanged: SyncModels(); break;
                     case AgentLoopEventKind.PlanChanged: SyncPlan(); break;
                     case AgentLoopEventKind.Usage: SyncUsage(); break;
@@ -267,8 +278,12 @@ namespace OpenUtau.App.ViewModels.Assistant {
                         changed |= Project(e);
                         if (e.Kind == AgentLoopEventKind.UserMessage) { IsRunning = true; StatusText = "正在准备上下文…"; }
                         if (e.Kind == AgentLoopEventKind.ToolStarted) StatusText = "正在执行：" + e.Text;
-                        if (e.Kind == AgentLoopEventKind.Question) StatusText = "等待你的回答";
+                        if (e.Kind == AgentLoopEventKind.Question) {
+                            StatusText = "等待你的回答";
+                            PendingQuestion = e.Question;
+                        }
                         if (e.Kind is AgentLoopEventKind.Finished or AgentLoopEventKind.Failed or AgentLoopEventKind.Cancelled) {
+                            PendingQuestion = null;
                             IsRunning = runtime.IsRunning;
                             StatusText = "";
                             if (ShowHistory) RefreshSessions();
@@ -306,6 +321,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
                     var owner = pendingCalls.Remove(e.Id, out var card) ? card : tools ??= Add(AssistantMessageViewModel.Assistant(""));
                     owner.AddToolResult(e.Id, e.Text, e.Success); break;
                 case AgentLoopEventKind.Question:
+                    if (e.Question != null) return false; // The live card displays the question until it is closed.
                     output = reasoning = tools = null; Add(AssistantMessageViewModel.Assistant(e.Text)); break;
                 case AgentLoopEventKind.CompactionFinished:
                     output = reasoning = tools = null; Add(AssistantMessageViewModel.Notice(e.Text)); break;
@@ -324,6 +340,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
             pendingCalls.Clear(); output = reasoning = tools = null;
         }
         void RestoreTranscript() {
+            PendingQuestion = null;
             pendingCalls.Clear(); output = reasoning = tools = null; Messages.Clear();
             foreach (var item in runtime.Transcript) {
                 var kind = item.Role switch {

@@ -67,6 +67,79 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
             return doc.RootElement.GetProperty("messages").Clone();
         }
 
+        const string QuestionBatch = """
+            {"choices":[{"message":{"role":"assistant","tool_calls":[
+              {"id":"ask-1","type":"function","function":{"name":"ask_user","arguments":"{\"questions\":[{\"header\":\"目标\",\"question\":\"调整哪段？\",\"multiple\":true,\"options\":[{\"label\":\"副歌\"},{\"label\":\"主歌\"}]},{\"header\":\"风格\",\"question\":\"有什么风格要求？\"}]}"}},
+              {"id":"dependent","type":"function","function":{"name":"edit_note","arguments":"{}"}}
+            ]}}]}
+            """;
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task AskUserWaitsForAnswerAndResumesInTheSameTurn(bool skip) {
+            var handler = Sequence(QuestionBatch, FinalAnswer);
+            using var http = new HttpClient(handler);
+            using var model = new AgentModelClient(TestConfiguration, http);
+            using var gate = new SemaphoreSlim(1, 1);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var opened = new TaskCompletionSource<AgentQuestionPrompt>(TaskCreationOptions.RunContinuationsAsynchronously);
+            AgentQuestionPrompt? closed = null;
+            var engine = new AgentConversationEngine {
+                IsMain = true, InteractiveQuestions = true,
+                Emit = e => { if (e.Kind == AgentLoopEventKind.Question) opened.TrySetResult(e.Question!);
+                    if (e.Kind == AgentLoopEventKind.QuestionClosed) closed = e.Question; },
+            };
+            var history = new AgentContextHistory();
+            var port = new DelegateToolPort(DelegateToolPort.Names("edit_note").Specs,
+                (_, _) => throw new InvalidOperationException("A tool in the same batch must not use stale assumptions"));
+            var run = engine.RunAsync("调整唱法", history, new AgentTaskPlan(), model, TestConfiguration, port,
+                AgentExecutionMode.Agent, null, gate, timeout.Token);
+            var prompt = await opened.Task.WaitAsync(timeout.Token);
+            Assert.False(run.IsCompleted);
+            Assert.Single(handler.Bodies);
+            Assert.Equal(2, prompt.Questions.Count);
+            Assert.True(prompt.Questions[0].Multiple);
+            Assert.False(prompt.TryAnswer(new[] { new AgentQuestionAnswer(new[] { 99 }, ""), new AgentQuestionAnswer(Array.Empty<int>(), "") }));
+            if (skip) Assert.True(prompt.Skip());
+            else Assert.True(prompt.TryAnswer(new[] { new AgentQuestionAnswer(new[] { 1, 0 }, ""), new AgentQuestionAnswer(Array.Empty<int>(), "自然一点") }));
+            Assert.False(prompt.Skip());
+            Assert.True((await run).Success);
+            Assert.Same(prompt, closed);
+            Assert.Equal(2, handler.Bodies.Count);
+            var toolResults = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(Messages(handler.Bodies[1]).EnumerateArray(),
+                item => item.GetProperty("role").GetString() == "tool"));
+            Assert.Equal(2, toolResults.Length);
+            string answer = toolResults[0].GetProperty("content").GetString()!;
+            Assert.Contains(skip ? "skipped" : "自然一点", answer);
+            if (!skip) { Assert.Contains("副歌", answer); Assert.Contains("主歌", answer); }
+            Assert.Contains("同批工具", toolResults[1].GetProperty("content").GetString());
+        }
+
+        [Fact]
+        public async Task CancellingAnOpenQuestionClosesItWithoutSendingAnotherRequest() {
+            var handler = Sequence(QuestionBatch);
+            using var http = new HttpClient(handler);
+            using var model = new AgentModelClient(TestConfiguration, http);
+            using var gate = new SemaphoreSlim(1, 1);
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var opened = new TaskCompletionSource<AgentQuestionPrompt>(TaskCreationOptions.RunContinuationsAsynchronously);
+            AgentQuestionPrompt? closed = null;
+            var engine = new AgentConversationEngine {
+                IsMain = true, InteractiveQuestions = true,
+                Emit = e => { if (e.Kind == AgentLoopEventKind.Question) opened.TrySetResult(e.Question!);
+                    if (e.Kind == AgentLoopEventKind.QuestionClosed) closed = e.Question; },
+            };
+            var run = engine.RunAsync("执行任务", new AgentContextHistory(), new AgentTaskPlan(), model, TestConfiguration,
+                DelegateToolPort.Names(), AgentExecutionMode.Agent, null, gate, stop.Token);
+            var prompt = await opened.Task.WaitAsync(stop.Token);
+            stop.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await run);
+            Assert.Same(prompt, closed);
+            Assert.False(prompt.Skip());
+            Assert.Single(handler.Bodies);
+        }
+
         [Theory]
         [InlineData(true)]
         [InlineData(false)]

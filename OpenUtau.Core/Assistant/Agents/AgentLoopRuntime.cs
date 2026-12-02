@@ -10,8 +10,8 @@ using OpenUtau.Core.Assistant.Extensions;
 using OpenUtau.Core.Util;
 
 namespace OpenUtau.Core.Assistant.Agents {
-    public enum AgentLoopEventKind { SessionReset, UserMessage, TextDelta, ReasoningDelta, AssistantMessage, ToolStarted, ToolResult, Status, Usage, CompactionStarted, CompactionFinished, PlanChanged, Question, Finished, Failed, Cancelled, SessionChanged, QueueChanged }
-    public sealed record AgentLoopEvent(AgentLoopEventKind Kind, string Text = "", string Id = "", string ModelId = "", bool Success = true, int Number = 0, string? Diagnostic = null);
+    public enum AgentLoopEventKind { SessionReset, UserMessage, TextDelta, ReasoningDelta, AssistantMessage, ToolStarted, ToolResult, Status, Usage, CompactionStarted, CompactionFinished, PlanChanged, Question, Finished, Failed, Cancelled, SessionChanged, QueueChanged, QuestionClosed }
+    public sealed record AgentLoopEvent(AgentLoopEventKind Kind, string Text = "", string Id = "", string ModelId = "", bool Success = true, int Number = 0, string? Diagnostic = null, AgentQuestionPrompt? Question = null);
 
     /// <summary>A single consumer owns the session journal through the final disk write. No idle polling or additional model calls.</summary>
     public sealed class AgentLoopRuntime : IDisposable {
@@ -36,6 +36,7 @@ namespace OpenUtau.Core.Assistant.Agents {
         }
         public event Action<AgentLoopEvent>? Event;
         public Func<AssistantStep,CancellationToken,Task<bool>>? ConfirmAction { get; set; }
+        public bool InteractiveQuestions { get; set; }
         public string SessionId { get { lock(gate) return session.Id; } }
         public string Title { get { lock(gate) return session.Title; } }
         public AgentTaskPlan Plan => plan;
@@ -158,7 +159,7 @@ namespace OpenUtau.Core.Assistant.Agents {
                     SummaryModelFactory = () => AgentModelCatalog.SummaryModel is { } summary && summary.Id != config.Id ? makeModel(summary) : null,
                     SubAgentModels = choices.Select(entry => (entry.Choice.ModelId, entry.Model!.Name, entry.Choice.Description)).ToArray(),
                     IsMain = true, IsWake = input.Notice,
-                    ContextProvider = Target, Skills = skills, Memory = memory, McpStore = mcpStore, ConfirmAction = ConfirmAction, Emit = Observe,
+                    ContextProvider = Target, Skills = skills, Memory = memory, McpStore = mcpStore, ConfirmAction = ConfirmAction, Emit = Observe, InteractiveQuestions = InteractiveQuestions,
                     Instructions = Preferences.Default.AssistantCustomInstructions, PlanChanged = _ => Emit(new(AgentLoopEventKind.PlanChanged)),
                     UsageChanged = usage => { session.ContextEstimated = usage == null; session.ContextTokens = usage?.PromptTokens ?? history.Measure(tools.Specs,config).UsedTokens;
                         session.PromptTokens += usage?.PromptTokens ?? 0; session.CompletionTokens += usage?.CompletionTokens ?? 0; Emit(new(AgentLoopEventKind.Usage)); },
