@@ -234,7 +234,7 @@ namespace OpenUtau.Core.Assistant.Tools {
     "track": { "type": "integer", "minimum": 0, "description": "轨道索引，0 起算" },
     "abbr": {
       "type": "string",
-      "description": "表情参数缩写，如 dyn/pitd/vel/vol/atk/dec/bre/tenc/clr/eng"
+      "description": "非曲线参数缩写，如 vel/vol/atk/dec/bre/norm/clr/eng"
     },
     "value": { "type": "number", "description": "数值或选项索引，例如 vel/vol 0..200" },
     "all": { "type": "boolean", "description": "true 时作用于整个片段" }
@@ -250,7 +250,7 @@ namespace OpenUtau.Core.Assistant.Tools {
         protected virtual string ToolTitle => "设置音符表情";
 
         protected virtual string ToolDescription =>
-            "给目标音符写入一个数值或选项型表情参数。不适用于曲线；vel/vol 0..200（默认 100），"
+            "给目标音符写入一个数值或选项型表情参数。曲线请用 set_expression_curve；vel/vol 0..200（默认 100），"
             + "选项型参数（clr/eng）用选项索引。没有选中音符时作用于整个片段。";
 
         public override AssistantToolSpec Spec => new AssistantToolSpec(
@@ -271,7 +271,7 @@ namespace OpenUtau.Core.Assistant.Tools {
                 var notes = ToolContext.Targets(scope, arguments, allByDefault: true);
                 var descriptor = TuningToolSupport.RequireDescriptor(project, track, abbr);
                 if (descriptor.type is not (UExpressionType.Numerical or UExpressionType.Options))
-                    throw new AssistantToolException($"{descriptor.abbr} 是曲线表情，不能用音符表情工具设置。");
+                    throw new AssistantToolException($"{descriptor.abbr.ToUpperInvariant()} 是曲线表情，可以用 set_expression_curve 直接修改。");
                 float typed = TuningToolSupport.RequireExpressionValue(descriptor, value);
                 var commands = new List<UCommand> {
                     new SetNotesSameExpressionCommand(

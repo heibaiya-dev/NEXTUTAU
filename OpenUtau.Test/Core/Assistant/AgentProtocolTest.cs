@@ -101,6 +101,34 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
             } finally { dir.Delete(true); }
         }
 
+        [Theory]
+        [InlineData(AgentExecutionMode.Agent, true)]
+        [InlineData(AgentExecutionMode.Plan, false)]
+        public async Task DirectCurveEditingIsAdvertisedOnlyInWritableModes(AgentExecutionMode mode, bool advertised) {
+            var spec = Assert.Single(AssistantToolRegistry.Specs, spec => spec.Name == "set_expression_curve");
+            var port = new DelegateToolPort(new[] { spec }, (_, _) => throw new InvalidOperationException("No edit requested"));
+            var handler = Sequence(FinalAnswer);
+            using var http = new HttpClient(handler);
+            using var model = new AgentModelClient(TestConfiguration, http);
+            using var gate = new SemaphoreSlim(1, 1);
+            var dir = System.IO.Directory.CreateTempSubdirectory("agent-curve-tool-");
+            try {
+                var engine = new AgentConversationEngine { McpStore = new Extensions.AgentMcpStore(System.IO.Path.Combine(dir.FullName, "mcp.json")) };
+                var result = await engine.RunAsync("如何修改 BREC 曲线？", new AgentContextHistory(), new AgentTaskPlan(), model,
+                    TestConfiguration, port, mode, null, gate, CancellationToken.None);
+                Assert.True(result.Success);
+                using var request = JsonDocument.Parse(Assert.Single(handler.Bodies));
+                string body = request.RootElement.GetRawText();
+                Assert.Equal(advertised, body.Contains("set_expression_curve", StringComparison.Ordinal));
+                if (advertised) {
+                    using var schema = JsonDocument.Parse(spec.ParametersSchemaJson);
+                    var props = schema.RootElement.GetProperty("properties");
+                    foreach (string name in new[] { "part", "track", "all", "note_indices", "start_tick", "end_tick", "abbr", "value" })
+                        Assert.True(props.TryGetProperty(name, out _), name);
+                }
+            } finally { dir.Delete(true); }
+        }
+
         [Fact]
         public async Task AgentCanReadBuiltInSkillThenUseItsTool() {
             const string read = """

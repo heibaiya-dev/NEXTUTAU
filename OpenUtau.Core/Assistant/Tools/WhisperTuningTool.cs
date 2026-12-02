@@ -43,7 +43,7 @@ namespace OpenUtau.Core.Assistant.Tools {
                     float baseline = ExpressionDefaultResolver.GetEffectiveDefault(project, track, desc.abbr);
                     return baseline + (limit - baseline) * amount;
                 }
-                var intervals = NoteRanges(notes, part.Duration);
+                var intervals = ExpressionCurveEdit.NoteRanges(notes, part.Duration);
                 if (intervals.Count == 0) throw new AssistantToolException("选中的音符没有可用的曲线区间。");
                 foreach (string abbr in new[] { Expr.VOIC, Expr.BREC, Expr.TENC }) {
                     if (!TryDescriptor(abbr, UExpressionType.Curve, out var desc)) continue;
@@ -52,9 +52,7 @@ namespace OpenUtau.Core.Assistant.Tools {
                     if (min > max) { skipped.Add(abbr.ToUpperInvariant()); continue; }
                     float limit = abbr == Expr.BREC ? desc.max : desc.min;
                     int value = Math.Clamp((int)MathF.Round(Target(desc, limit, abbr == Expr.VOIC ? .25f : .20f)), min, max);
-                    var before = part.curves.FirstOrDefault(c => c.abbr == abbr);
-                    var after = Overlay(desc, before, intervals, value, ExpressionDefaultResolver.GetEffectiveDefaultInt(project, track, abbr));
-                    changes.Add(new ReplaceWhisperCurveCommand(part, before, after));
+                    changes.Add(ExpressionCurveEdit.Paint(project, track, part, desc, intervals, value));
                     applied.Add($"{abbr.ToUpperInvariant()}={value}");
                 }
                 if (TryDescriptor(Expr.NORM, UExpressionType.Numerical, out var norm)) {
@@ -75,65 +73,6 @@ namespace OpenUtau.Core.Assistant.Tools {
                 if (boost == 0) summary += " VOL 未改；请试听，偏小再补。";
                 return new ToolBuild(summary, changes);
             });
-        }
-
-        internal static List<(int Start, int End)> NoteRanges(IEnumerable<UNote> notes, int duration) {
-            var ranges = new List<(int Start, int End)>();
-            foreach (var note in notes.OrderBy(note => note.position)) {
-                int start = Math.Max(0, note.position), end = Math.Min(note.End, duration);
-                if (end <= start) continue;
-                if (ranges.Count > 0 && ranges[^1].End >= start) ranges[^1] = (ranges[^1].Start, Math.Max(ranges[^1].End, end));
-                else ranges.Add((start, end));
-            }
-            return ranges;
-        }
-
-        // Sample the original curve just outside each painted range. Gaps between separate
-        // selections keep their old control points, and undo restores the original object.
-        internal static UCurve Overlay(UExpressionDescriptor desc, UCurve? before, IReadOnlyList<(int Start, int End)> ranges, int value, int defaultValue) {
-            var points = new SortedDictionary<int, int>();
-            var breaks = new SortedSet<int>(before?.breaks ?? new List<int>());
-            if (before != null) for (int i = 0; i < before.xs.Count; i++) points[before.xs[i]] = before.ys[i];
-            foreach (var (start, end) in ranges) {
-                int left = start - 1;
-                foreach (int x in points.Keys.Where(x => x >= start && x < end).ToArray()) points.Remove(x);
-                breaks.RemoveWhere(x => x >= start && x < end);
-                points[left] = before?.Sample(left, defaultValue) ?? defaultValue;
-                points[start] = points[end - 1] = value;
-                points[end] = before?.Sample(end, defaultValue) ?? defaultValue;
-                if (before != null) {
-                    PreserveDefaultGap(left, left - 1, isLeft: true);
-                    PreserveDefaultGap(end, end + 1, isLeft: false);
-                }
-            }
-            return new UCurve(desc) { xs = points.Keys.ToList(), ys = points.Values.ToList(), breaks = breaks.ToList() };
-
-            void PreserveDefaultGap(int boundary, int marker, bool isLeft) {
-                // If the old curve used an erase-break, don't interpolate its retained side
-                // back into the new boundary when the original marker was inside the edit.
-                int index = before!.xs.BinarySearch(boundary);
-                if (index >= 0) return;
-                index = ~index;
-                if (index == 0 || index == before.xs.Count) return;
-                int previous = before.xs[index - 1], next = before.xs[index];
-                if ((isLeft ? marker > previous : marker < next) && before.HasBreakBetween(previous, next)
-                        && !ranges.Any(range => range.Start <= marker && marker < range.End)) breaks.Add(marker);
-            }
-        }
-
-        sealed class ReplaceWhisperCurveCommand(UVoicePart part, UCurve? before, UCurve after) : ExpCommand(part) {
-            public override Pipeline.ImpactSet Impact => Pipeline.ImpactSet.CurvesOf(Part, after.abbr);
-            public override ValidateOptions ValidateOptions => new() { Part = Part, SkipTiming = true, SkipPhonemizer = true, SkipPhoneme = true };
-            public override string ToString() => "Whisper curve " + after.abbr;
-            public override void Execute() => Replace(after);
-            public override void Unexecute() => Replace(before);
-            void Replace(UCurve? next) {
-                var index = Part.curves.FindIndex(c => c.abbr == after.abbr);
-                if (index >= 0) {
-                    if (next != null) Part.curves[index] = next;
-                    else Part.curves.RemoveAt(index);
-                } else if (next != null) Part.curves.Add(next);
-            }
         }
 
         sealed class WhisperNoteExpressionCommand : ExpCommand {

@@ -553,6 +553,70 @@ namespace OpenUtau.UiTest {
         }
 
         [Fact]
+        public void AgentSetsWhisperCurvesDirectlyWithoutOpeningPianoRoll() {
+            HeadlessUi.Run(() => {
+                MainWindowTest.InitCore();
+                var saved = AssistantToolRegistry.Context;
+                try {
+                    DocManager.Inst.ExecuteCmd(new LoadProjectNotification(OpenUtau.Core.Format.Ustx.Create()));
+                    HeadlessUi.Flush();
+                    var project = DocManager.Inst.Project;
+                    var track = project.tracks[0];
+                    track.Singer = new TestClassicSinger();
+                    track.RendererSettings.renderer = OpenUtau.Core.Render.Renderers.CLASSIC;
+                    track.RendererSettings.Validate(track);
+                    project.RegisterExpression(new UExpressionDescriptor("unsupported curve", "zzzz", 0, 100, 0) { type = UExpressionType.Curve });
+                    var part = new UVoicePart { trackNo = 0, position = 480, name = "气声", Duration = 1920 };
+                    part.notes.Add(project.CreateNote(60, 120, 120));
+                    part.notes.Add(project.CreateNote(62, 360, 120));
+                    var original = new UCurve(project.expressions["brec"]) { xs = new() { 20, 50 }, ys = new() { 25, 25 } };
+                    part.curves.Add(original);
+                    DocManager.Inst.StartUndoGroup();
+                    DocManager.Inst.ExecuteCmd(new AddPartCommand(project, part));
+                    DocManager.Inst.EndUndoGroup();
+                    AssistantToolRegistry.Context = new AssistantContext { Project = project, Part = part };
+
+                    AssistantToolResult Edit(string args) => AssistantToolRegistry.InvokeJson("set_expression_curve", args);
+                    Assert.False(Edit("""{"part":0,"abbr":"BREC","value":12.5}""").Ok);
+                    Assert.False(Edit("""{"part":0,"abbr":"BREC","value":101,"all":true}""").Ok);
+                    Assert.False(Edit("""{"part":0,"abbr":"BREC","value":12.5,"start_tick":100,"end_tick":80}""").Ok);
+                    Assert.False(Edit("""{"part":0,"abbr":"BREC","value":12.5,"start_tick":100,"end_tick":150,"all":true}""").Ok);
+                    Assert.Contains("set_note_expression", Edit("""{"part":0,"abbr":"VOL","value":100,"all":true}""").Summary);
+                    Assert.Contains("不支持 ZZZZ", Edit("""{"part":0,"abbr":"zzzz","value":1,"all":true}""").Summary);
+                    Assert.Same(original, Assert.Single(part.curves));
+                    Assert.Contains("set_expression_curve", AssistantToolRegistry.InvokeJson("set_note_expression",
+                        """{"part":0,"abbr":"BREC","value":12.5}""").Summary);
+
+                    var brec = Edit("""{"part":0,"abbr":"BREC","value":12.5,"note_indices":[0,1]}""");
+                    Assert.True(brec.Ok, brec.Summary);
+                    Assert.Contains("BREC 曲线设为 13（原请求 12.5", brec.Summary);
+                    int Sample(string abbr, int at) => part.curves.Single(c => c.abbr == abbr).Sample(at);
+                    Assert.Equal(25, Sample("brec", 35));
+                    Assert.Equal(0, Sample("brec", 80)); // Must not interpolate beyond the original anchors.
+                    Assert.Equal(13, Sample("brec", 150));
+                    Assert.Equal(0, Sample("brec", 300));
+                    Assert.Equal(13, Sample("brec", 450));
+
+                    var tenc = Edit("""{"part":0,"abbr":"tenc","value":-50,"start_tick":150,"end_tick":280}""");
+                    Assert.True(tenc.Ok, tenc.Summary);
+                    Assert.Equal(0, Sample("tenc", 149));
+                    Assert.Equal(-50, Sample("tenc", 279));
+                    Assert.Equal(0, Sample("tenc", 280));
+                    var voic = Edit("""{"part":0,"abbr":"VOIC","value":75,"all":true}""");
+                    Assert.True(voic.Ok, voic.Summary);
+                    Assert.Equal(75, Sample("voic", 300)); // Includes the gap between notes.
+                    Assert.Equal(13, Sample("brec", 150));
+                    Assert.Empty(part.notes.First().phonemeExpressions); // Stored as curves, not note flags.
+                    DocManager.Inst.Undo();
+                    Assert.DoesNotContain(part.curves, c => c.abbr == "voic");
+                    DocManager.Inst.Undo();
+                    DocManager.Inst.Undo();
+                    Assert.Same(original, Assert.Single(part.curves));
+                } finally { AssistantToolRegistry.Context = saved; }
+            });
+        }
+
+        [Fact]
         public void ExtensionSettingsShowsReadOnlyBuiltInWhisperSkill() {
             HeadlessUi.Run(() => {
                 MainWindowTest.InitCore();

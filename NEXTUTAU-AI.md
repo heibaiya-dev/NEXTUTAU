@@ -65,6 +65,10 @@ Keenable 与 Tavily 可不填 Key，Brave 与 DeepSeek 必须填写。Key 按提
 
 轨道精修支持 EQ、压缩、混响及其预设。`set_track_renderer` 可切换目标音轨的渲染器，要求该渲染器与已分配的音源兼容，不修改全局默认值。思考强度通过分档滑条调整，只影响当前会话。
 
+### 单独调整表情曲线
+
+`set_expression_curve` 可直接设置 BREC、TENC、VOIC 等曲线。可使用选区、`part` + `note_indices`、`part` + `all: true`，或 `part` + `start_tick` / `end_tick`（片段内坐标，含起点不含终点）。工程曲线只存整数，例如 BREC `12.5` 会写成 `13`，工具会报告实际写入值；VOL、NORM 等非曲线参数仍用 `set_note_expression`。
+
 ### 内置技能：耳语调音
 
 用 Agent 模式说「对副歌片段整段做耳语调音」，或沿用已有的音符选区；不必打开钢琴卷帘或按 Ctrl+A。技能 `whisper-tuning` 会使用 `apply_whisper_tuning` 套用柔和气声预设：按轨道默认值适度调整，标准范围下为 VOIC 75、NORM 69、TENC -20、BREC 20，不把有声度拉到底。VOL 默认不变，试听后偏小时可说「耳语调音，VOL 加 5」。整段处理须明确指定。变化可一次撤销，音源或渲染器不支持的参数会列出并跳过。可在「模型服务 → 技能与 MCP → 本机技能」查看内置说明。
