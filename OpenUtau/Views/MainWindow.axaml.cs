@@ -92,6 +92,8 @@ namespace OpenUtau.App.Views {
                 AskIfSaveAndContinue = AskIfSaveAndContinue
             };
             InitializeComponent();
+            if (AppReleaseVersion.IsAuroraBuild) Icon = SplashWindow.LoadAuroraIcon();
+            InitializeIntegratedChrome();
             AssistantPanel.ViewModel.Chat.RefreshContext = RefreshAssistantContext;
             SizeChanged += (_, e) => {
                 // Dock on wide windows; overlay the editor rather than crushing it on narrow ones.

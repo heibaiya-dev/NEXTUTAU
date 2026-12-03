@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "NEXTUTAU version: YY.N[.N...][-AlphaVn|-BetaVn|-CanaryVn|-SnapshotVn]; stable has no suffix"
+        description: "NEXTUTAU version: YY.N[.N...][-[BuildName-]TypeVn], e.g. 26.1-Aurora-AlphaV1; stable has no suffix"
         required: true
-        default: "26.1-AlphaV1"
+        default: "26.1-Aurora-AlphaV1"
         type: string
       release:
         description: "Release"
@@ -67,12 +67,13 @@ jobs:
       - name: Resolve and validate version
         shell: pwsh
         run: |
-          $raw = dotnet msbuild OpenUtau/OpenUtau.csproj -nologo "-p:NextUtauReleaseVersion=$env:RELEASE_VERSION" -getProperty:NextUtauVersionValid,NextUtauPackageVersion,NextUtauPrerelease
+          $raw = dotnet msbuild OpenUtau/OpenUtau.csproj -nologo "-p:NextUtauReleaseVersion=$env:RELEASE_VERSION" -getProperty:NextUtauVersionValid,NextUtauPackageVersion,NextUtauPrerelease,ApplicationIcon
           if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the release version.' }
           $version = ($raw | ConvertFrom-Json).Properties
           if ($version.NextUtauVersionValid -ne 'true') { throw 'Invalid public version. See NextUtau.Version.props.' }
           "PACKAGE_VERSION=$($version.NextUtauPackageVersion)" >> $env:GITHUB_ENV
           "IS_PRERELEASE=$($version.NextUtauPrerelease)" >> $env:GITHUB_ENV
+          "WINDOWS_ICON=$($version.ApplicationIcon)" >> $env:GITHUB_ENV
 
       # Test
       - name: Run Tests
@@ -210,7 +211,7 @@ jobs:
             --packDir "bin/${{ matrix.arch.name }}" `
             --mainExe NEXTUTAU.exe `
             --packTitle NEXTUTAU `
-            --icon "OpenUtau/Assets/open-utau.ico" `
+            --icon (Join-Path 'OpenUtau' $env:WINDOWS_ICON) `
             --channel $channel `
             --runtime $rid `
             --framework $vcredist `

@@ -8,9 +8,9 @@
   </PropertyGroup>
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <Product>NEXTUTAU</Product>
-    <Title>NEXTUTAU</Title>
-    <AssemblyTitle>NEXTUTAU</AssemblyTitle>
+    <Product>$(NextUtauDisplayName)</Product>
+    <Title>$(NextUtauDisplayName)</Title>
+    <AssemblyTitle>$(NextUtauDisplayName)</AssemblyTitle>
     <SatelliteResourceLanguages>none</SatelliteResourceLanguages>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
@@ -18,6 +18,7 @@
     <AssemblyName>NEXTUTAU</AssemblyName>
     <RootNamespace>OpenUtau.App</RootNamespace>
     <ApplicationIcon>Assets\open-utau.ico</ApplicationIcon>
+    <ApplicationIcon Condition="'$(NextUtauBuildName)' == 'Aurora'">Assets\aurora.ico</ApplicationIcon>
     <PublishReadyToRun>true</PublishReadyToRun>
     <DebugType>embedded</DebugType>
     <StartupObject />
@@ -25,7 +26,7 @@
   <PropertyGroup>
     <!-- CFBundleName also becomes the .app folder name (no spaces). -->
     <CFBundleName>OpenUtau-Lunai</CFBundleName>
-    <CFBundleDisplayName>OpenUtau Lunai</CFBundleDisplayName>
+    <CFBundleDisplayName>$(NextUtauDisplayName)</CFBundleDisplayName>
     <CFBundleIdentifier>com.keirokeer.openutau-lunai</CFBundleIdentifier>
     <CFBundleVersion>$(NextUtauNumericVersion)</CFBundleVersion>
     <CFBundleShortVersionString>$(NextUtauNumericVersion)</CFBundleShortVersionString>
@@ -58,6 +59,9 @@
   </PropertyGroup>
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
+    <AssemblyMetadata Include="NextUtauBuildName" Value="$(NextUtauBuildName)" Condition="'$(NextUtauBuildName)' != ''" />
+    <InternalsVisibleTo Include="OpenUtau.UiTest" />
+    <None Update="Assets\FluentCaptionIcons.LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.3" />

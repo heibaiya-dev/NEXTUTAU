@@ -1,4 +1,4 @@
-﻿#Requires -Version 7.0
+﻿#Requires -Version 5.1
 
 [CmdletBinding()]
 param(
@@ -10,12 +10,14 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $project = Join-Path $repo 'OpenUtau/OpenUtau.csproj'
 $yearPattern = '[1-9][0-9]'
 $versionComponent = '(?:0|[1-9][0-9]{0,2})'
 $numberPattern = "${versionComponent}(?:\.${versionComponent}){0,3}"
 $iterationPattern = '[1-9][0-9]{0,8}'
+$buildNamePattern = '[A-Za-z][A-Za-z0-9]{0,31}'
 $types = @('Alpha', 'Beta', 'Canary', 'Snapshot')
 
 if (-not $PSBoundParameters.ContainsKey('Version')) {
@@ -36,15 +38,21 @@ if (-not $PSBoundParameters.ContainsKey('Version')) {
         if (-not $type) { throw '请选择 1–5，或输入 Alpha、Beta、Canary、Snapshot、正式版。' }
         $iteration = (Read-Host 'V 号（例如 1 或 333，不加 V）').Trim()
         if ($iteration -cnotmatch "^${iterationPattern}\z") { throw 'V 号必须是 1–999999999 之间的整数，不加前导零。' }
+        $buildName = (Read-Host '构建名（回车使用 Aurora；输入 - 不加构建名）').Trim()
+        if ($buildName -eq '') { $buildName = 'Aurora' }
+        if ($buildName -ne '-') {
+            if ($buildName -cnotmatch "^${buildNamePattern}\z") { throw '构建名须以英文字母开头，最多 32 位，只能包含英文字母和数字。' }
+            $Version += "-$buildName"
+        }
         $Version += "-${type}V$iteration"
     }
 }
 
 # Reject shell/MSBuild argument delimiters before invoking MSBuild; the props file is the final validator.
-$versionError = '版本格式应为 YY.N[.N...][-TypeVn]；类型为 Alpha、Beta、Canary、Snapshot，正式版无后缀。'
+$versionError = '版本格式应为 YY.N[.N...][-[BuildName-]TypeVn]；构建名可留空，类型为 Alpha、Beta、Canary、Snapshot，正式版无后缀。'
 $typePattern = $types -join '|'
-if ($Version -cnotmatch "^${yearPattern}\.${numberPattern}(?:-(?:${typePattern})V${iterationPattern})?\z") { throw $versionError }
-$parsed = & dotnet msbuild $project -nologo "-p:NextUtauReleaseVersion=$Version" -getProperty:NextUtauReleaseVersion,NextUtauPackageVersion,NextUtauPrerelease,NextUtauVersionValid
+if ($Version -cnotmatch "^${yearPattern}\.${numberPattern}(?:(?:-${buildNamePattern})?-(?:${typePattern})V${iterationPattern})?\z") { throw $versionError }
+$parsed = & dotnet msbuild $project -nologo "-p:NextUtauReleaseVersion=$Version" -getProperty:NextUtauReleaseVersion,NextUtauPackageVersion,NextUtauPrerelease,NextUtauVersionValid,ApplicationIcon
 if ($LASTEXITCODE -ne 0) { throw 'Unable to resolve the version.' }
 $release = ($parsed | ConvertFrom-Json).Properties
 if ($release.NextUtauVersionValid -ne 'true') { throw $versionError }
@@ -54,6 +62,7 @@ if ($VersionOnly) {
     Write-Output $label
     return
 }
+$icon = Join-Path (Split-Path -Parent $project) $release.ApplicationIcon
 
 $preview = $release.NextUtauPrerelease -eq 'true'
 $channel = if ($preview) { 'win-x64-beta' } else { 'win-x64' }
@@ -89,7 +98,7 @@ $nugetRoot = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $
 $direct = Join-Path $nugetRoot "microsoft.ai.directml/$directVersion/bin/x64-win/DirectML.dll"
 if (-not (Test-Path -LiteralPath $direct)) {
     $archive = Join-Path $stage 'directml.zip'
-    Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/$directVersion/microsoft.ai.directml.$directVersion.nupkg" -OutFile $archive
+    Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/$directVersion/microsoft.ai.directml.$directVersion.nupkg" -OutFile $archive -UseBasicParsing
     $extract = Join-Path $stage 'directml'
     Expand-Archive -LiteralPath $archive -DestinationPath $extract
     $direct = Join-Path $extract 'bin/x64-win/DirectML.dll'
@@ -102,11 +111,12 @@ foreach ($plugin in @('OpenUtau.Plugin.Arabic.dll', 'OpenUtau.Plugin.Icelandic.d
         Copy-Item -LiteralPath $source -Destination $file
     }
 }
-@{ Beta = $preview } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $publish 'prefs-default.json') -Encoding utf8NoBOM
+$prefsJson = @{ Beta = $preview } | ConvertTo-Json -Compress
+[System.IO.File]::WriteAllText((Join-Path $publish 'prefs-default.json'), $prefsJson, $utf8NoBom)
 $notes = Join-Path $stage 'release-notes.md'
-"# NEXTUTAU $label" | Set-Content -LiteralPath $notes -Encoding utf8NoBOM
+[System.IO.File]::WriteAllText($notes, "# NEXTUTAU $label$([Environment]::NewLine)", $utf8NoBom)
 & $VpkPath pack --packId NEXTUTAU.Local --packVersion $packVersion --packDir $publish --mainExe NEXTUTAU.exe `
-    --packTitle NEXTUTAU --icon (Join-Path $repo 'OpenUtau/Assets/open-utau.ico') --channel $channel --runtime win-x64 `
+    --packTitle NEXTUTAU --icon $icon --channel $channel --runtime win-x64 `
     --framework vcredist143-x64 --releaseNotes $notes --outputDir $packages
 if ($LASTEXITCODE -ne 0) { throw 'Velopack packing failed.' }
 
@@ -123,5 +133,6 @@ if (-not $SkipPortableOutput) {
 $checksums = foreach ($file in $artifacts) {
     "$((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($file))"
 }
-$checksums | Set-Content -LiteralPath (Join-Path $releaseDir 'SHA256SUMS.txt') -Encoding utf8NoBOM
+$checksumText = ($checksums -join [Environment]::NewLine) + [Environment]::NewLine
+[System.IO.File]::WriteAllText((Join-Path $releaseDir 'SHA256SUMS.txt'), $checksumText, $utf8NoBom)
 Get-Item -LiteralPath $artifacts | Select-Object FullName, Length

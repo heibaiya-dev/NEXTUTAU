@@ -1,8 +1,10 @@
 <Project>
   <PropertyGroup>
-    <!-- Display/tag: YY.version[-TypeVn], with 1–4 numeric version components after YY. -->
-    <NextUtauReleaseVersion Condition="'$(NextUtauReleaseVersion)' == ''">26.1-AlphaV1</NextUtauReleaseVersion>
-    <_NextUtauVersionPattern>^[1-9][0-9]\.(0|[1-9][0-9]{0,2})(?:\.(0|[1-9][0-9]{0,2})){0,3}(?:-(Alpha|Beta|Canary|Snapshot)V[1-9][0-9]{0,8})?\z</_NextUtauVersionPattern>
+    <!-- Display/tag: YY.version[-[BuildName-]TypeVn], with 1-4 version components after YY. -->
+    <NextUtauReleaseVersion Condition="'$(NextUtauReleaseVersion)' == ''">26.1-Aurora-AlphaV1</NextUtauReleaseVersion>
+    <_NextUtauBuildNamePattern>[A-Za-z][A-Za-z0-9]{0,31}</_NextUtauBuildNamePattern>
+    <_NextUtauPreviewPattern>-(Alpha|Beta|Canary|Snapshot)V([1-9][0-9]{0,8})</_NextUtauPreviewPattern>
+    <_NextUtauVersionPattern>^[1-9][0-9]\.(0|[1-9][0-9]{0,2})(?:\.(0|[1-9][0-9]{0,2})){0,3}(?:(?:-$(_NextUtauBuildNamePattern))?$(_NextUtauPreviewPattern))?\z</_NextUtauVersionPattern>
     <NextUtauVersionValid>$([System.Text.RegularExpressions.Regex]::IsMatch('$(NextUtauReleaseVersion)', '$(_NextUtauVersionPattern)'))</NextUtauVersionValid>
     <NextUtauPrerelease Condition="'$(NextUtauVersionValid)' == 'true' and $([System.String]::Copy('$(NextUtauReleaseVersion)').Contains('-'))">true</NextUtauPrerelease>
     <NextUtauPrerelease Condition="'$(NextUtauPrerelease)' == ''">false</NextUtauPrerelease>
@@ -19,9 +21,14 @@
     <_EncodedTail>$([System.String]::Copy('$(_Minor)').PadLeft(3, '0'))$([System.String]::Copy('$(_Patch)').PadLeft(3, '0'))$([System.String]::Copy('$(_Revision)').PadLeft(3, '0'))</_EncodedTail>
     <_PackedPatch>$([System.Text.RegularExpressions.Regex]::Replace('$(_EncodedTail)', '^0+(?!$)', ''))</_PackedPatch>
     <NextUtauNumericVersion>$(_YearAndMajor).$(_PackedPatch)</NextUtauNumericVersion>
-    <_NextUtauVersionType Condition="'$(NextUtauPrerelease)' == 'true'">$([System.Text.RegularExpressions.Regex]::Replace('$(NextUtauReleaseVersion)', '^.*-(Alpha|Beta|Canary|Snapshot)V([0-9]+)$', '$1.$2').ToLowerInvariant())</_NextUtauVersionType>
+    <_NextUtauVersionType Condition="'$(NextUtauPrerelease)' == 'true'">$([System.Text.RegularExpressions.Regex]::Replace('$(NextUtauReleaseVersion)', '^.*$(_NextUtauPreviewPattern)\z', '$1.$2').ToLowerInvariant())</_NextUtauVersionType>
+    <NextUtauBuildName>$([System.Text.RegularExpressions.Regex]::Match('$(NextUtauReleaseVersion)', '(?&lt;=-)$(_NextUtauBuildNamePattern)(?=$(_NextUtauPreviewPattern)\z)').Value)</NextUtauBuildName>
     <NextUtauPackageVersion>$(NextUtauNumericVersion)</NextUtauPackageVersion>
     <NextUtauPackageVersion Condition="'$(NextUtauPrerelease)' == 'true'">$(NextUtauNumericVersion)-$(_NextUtauVersionType)</NextUtauPackageVersion>
+    <!-- Keep the iteration ahead of the optional name when comparing preview versions. -->
+    <NextUtauPackageVersion Condition="'$(NextUtauBuildName)' != ''">$(NextUtauPackageVersion).$([System.String]::Copy('$(NextUtauBuildName)').ToLowerInvariant())</NextUtauPackageVersion>
+    <NextUtauDisplayName>NEXTUTAU</NextUtauDisplayName>
+    <NextUtauDisplayName Condition="'$(NextUtauBuildName)' == 'Aurora'">NEXTUTAU Aurora 冬季构建</NextUtauDisplayName>
     <Version>$(NextUtauPackageVersion)</Version>
     <!-- CLR and PE metadata have four 16-bit fields; do not use the packed SemVer component here. -->
     <AssemblyVersion>$(_YearAndMajor).$(_Minor).$(_Patch)</AssemblyVersion>
@@ -30,6 +37,6 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <Target Name="ValidateNextUtauVersion" BeforeTargets="PrepareForBuild">
-    <Error Condition="'$(NextUtauVersionValid)' != 'true'" Text="Invalid NEXTUTAU version '$(NextUtauReleaseVersion)'. Use YY.N[-TypeVn] (1–4 version components after YY); preview types: Alpha, Beta, Canary, Snapshot. Stable versions have no suffix." />
+    <Error Condition="'$(NextUtauVersionValid)' != 'true'" Text="Invalid NEXTUTAU version '$(NextUtauReleaseVersion)'. Use YY.N[.N...][-[BuildName-]TypeVn]; preview types: Alpha, Beta, Canary, Snapshot. Optional build names use 1-32 ASCII letters/digits and start with a letter. Stable versions have no suffix." />
   </Target>
 </Project>

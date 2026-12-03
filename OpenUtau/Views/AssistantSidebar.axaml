@@ -74,7 +74,10 @@
                   <StackPanel IsVisible="{Binding HasSteps}" Spacing="3">
                     <ToggleButton Classes="agentGhost agentToolSummary" AutomationProperties.Name="{Binding StepCountText}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" IsChecked="{Binding IsExpanded, Mode=TwoWay}">
                       <Grid ColumnDefinitions="14,*,12" ColumnSpacing="7">
-                        <PathIcon Data="{StaticResource AgentIconCommands}" Width="13" Height="13"/>
+                        <Grid Width="14" Height="14" VerticalAlignment="Center">
+                          <PathIcon Data="{StaticResource AgentIconCommands}" Width="13" Height="13" IsVisible="{Binding !IsPending}"/>
+                          <controls:ToolRunIndicator IsVisible="{Binding IsPending}" Foreground="{DynamicResource AgentAccentBrush}"/>
+                        </Grid>
                         <Grid Grid.Column="1" ColumnDefinitions="Auto,*" ColumnSpacing="4" ToolTip.Tip="{Binding StepCountText}">
                           <TextBlock Text="执行" Classes="agentMeta"/>
                           <ItemsControl Grid.Column="1" ItemsSource="{Binding ToolSummary}">
@@ -97,7 +100,11 @@
                         <Border Classes="agentToolDetail" Classes.failed="{Binding IsFailed}">
                           <StackPanel Spacing="4">
                             <Grid ColumnDefinitions="14,*,Auto" ColumnSpacing="7">
-                              <TextBlock Text="{Binding Glyph}" Classes="agentMeta" Foreground="{DynamicResource AgentAccentBrush}"/>
+                              <Grid Width="14" Height="14" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Glyph}" Classes="agentMeta" Foreground="{DynamicResource AgentAccentBrush}"
+                                           IsVisible="{Binding !IsPending}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <controls:ToolRunIndicator IsVisible="{Binding IsPending}" Foreground="{DynamicResource AgentAccentBrush}"/>
+                              </Grid>
                               <TextBlock Grid.Column="1" Text="{Binding DisplayLabel}" FontWeight="SemiBold" TextWrapping="Wrap" ToolTip.Tip="{Binding Label}"/>
                               <TextBlock Grid.Column="2" Text="{Binding StatusLabel}" Classes="agentMeta"/>
                             </Grid>
@@ -113,7 +120,6 @@
                       </DataTemplate></ItemsControl.ItemTemplate>
                     </ItemsControl>
                     </controls:ToolActivityFold>
-                    <ProgressBar IsVisible="{Binding IsPending}" IsIndeterminate="True" Height="2"/>
                   </StackPanel>
                 </StackPanel>
                 <StackPanel IsVisible="{Binding IsThinking}" Spacing="4"><ToggleButton Classes="agentGhost" HorizontalAlignment="Left" Content="思考过程" IsChecked="{Binding IsExpanded, Mode=TwoWay}"/><Border IsVisible="{Binding IsExpanded}" Padding="10" CornerRadius="7" Background="{DynamicResource AgentSubtleBrush}"><TextBlock Text="{Binding Text}" TextWrapping="Wrap" Classes="agentMeta"/></Border></StackPanel>

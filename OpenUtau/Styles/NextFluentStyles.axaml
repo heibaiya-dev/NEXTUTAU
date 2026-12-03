@@ -9,7 +9,7 @@
     <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, sans-serif"/>
   </Style>
 
-  <!-- 标准 Fluent 按钮：4px 圆角、32px 高、明确按压/焦点反馈。 -->
+  <!-- 标准 Fluent 按钮：4px 圆角、随内容调整高度、明确按压/焦点反馈。 -->
   <Style Selector="Button:not(.clear):not(.chip):not(.tool):not(.transportChip), RepeatButton, ToggleButton:not(.transportChip)">
     <Setter Property="CornerRadius" Value="4"/>
     <Setter Property="Padding" Value="12,5"/>

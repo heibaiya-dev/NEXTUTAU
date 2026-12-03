@@ -89,10 +89,10 @@ MCP 集成测试使用仓库内的回显服务，分别走 stdio 与本机 Strea
 
 ## 发布版本与 Windows 安装包
 
-- 对外格式：`YY.N[.N...][-TypeVn]`。年份两位；版本号允许 1–4 段，每段 `0`–`999`。预发布类型可选 `Alpha`、`Beta`、`Canary`、`Snapshot`，后接 `V` 和正整数；正式版没有任何后缀。
-- 例如：输入 `26` → `1` → `Alpha` → `1`，得到 `26.1-AlphaV1`；输入 `26` → `1.1.1.1` → `Canary` → `333`，得到 `26.1.1.1.1-CanaryV333`；正式版则是 `26.1` 或 `26.1.1.1.1`。
-- 默认版本号在 `NextUtau.Version.props`；标题栏、关于页、Git 标签及 Windows 文件名使用对外格式。SDK/Velopack 内部自动转换为 SemVer（`26.1-AlphaV1` → `26.1.0-alpha.1`）。
-- 在安装了 PowerShell 7、.NET 10 SDK 和 Velopack CLI 的 Windows 上运行 `pwsh -File scripts/build-windows-release.ps1`，按提示输入版本信息，即可生成自包含的 x64 / DirectML 安装包、便携 ZIP 和 SHA256 校验文件。也可传入 `-Version 26.1-AlphaV1` 跳过交互，或加 `-VersionOnly` 仅检查版本、不构建。
+- 对外格式：`YY.N[.N...][-[BuildName-]TypeVn]`。年份两位；版本号允许 1–4 段，每段 `0`–`999`。类型可选 `Alpha`、`Beta`、`Canary`、`Snapshot`，后接 `V` 和正整数。类型前可加构建名：以英文字母开头，1–32 位，只用英文字母和数字。正式版没有后缀。
+- 输入 `26` → `1` → `Alpha` → `1`，构建名直接回车使用 `Aurora`，得到 `26.1-Aurora-AlphaV1`。输入 `-` 得到无构建名的 `26.1-AlphaV1`；正式版不询问构建名，仍是 `26.1` 或 `26.1.1.1.1`。
+- 默认版本号在 `NextUtau.Version.props`。标题栏、关于页、Git 标签及 Windows 文件名使用对外格式。Aurora 冬季构建使用专用图标。Windows 安装包内部版本是 `26.1.0-alpha.1.aurora`，仍走原预发布渠道。后续构建请递增 V 号，不依赖构建名排序。
+- 在安装了 Windows PowerShell 5.1 或 PowerShell 7、.NET 10 SDK 和 Velopack CLI 的 Windows 上，运行 `powershell -File scripts/build-windows-release.ps1`（PowerShell 7 用 `pwsh`），可生成自包含的 x64 / DirectML 安装包、便携 ZIP 和 SHA256 校验文件。传入 `-Version 26.1-Aurora-AlphaV1` 可跳过交互；加 `-VersionOnly` 仅检查版本、不构建。
 - 默认输出到 `dist/NEXTUTAU-<版本>-win-x64/`；如果存在同名目录，新包会另存。可用 `-OutputDirectory` 指定一个尚不存在的目录。脚本不会安装程序、提交代码、移动标签或发布到 GitHub。
 
 ### 单轨区间编辑与音符引用

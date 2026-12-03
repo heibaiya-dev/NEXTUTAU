@@ -22,6 +22,8 @@ namespace OpenUtau.App.Views {
             InitializeComponent();
             this.pianoRoll = pianoRoll;
             DataContext = pianoRoll.DataContext;
+            if (AppReleaseVersion.IsAuroraBuild) Icon = SplashWindow.LoadAuroraIcon();
+            IntegratedWindowTitleBar.Attach(this);
 
             PianoRollContainer.Content = pianoRoll;
             Opened += (_, _) => pianoRoll.NotifyDetachedLayoutChanged();

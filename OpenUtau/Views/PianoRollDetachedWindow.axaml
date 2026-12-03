@@ -2,9 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:vm="using:OpenUtau.App.ViewModels"
-        xmlns:api="using:OpenUtau.Api"
-        xmlns:c="clr-namespace:OpenUtau.App.Controls"
+        xmlns:views="clr-namespace:OpenUtau.App.Views"
         mc:Ignorable="d" d:DesignWidth="1200" d:DesignHeight="650"
         x:Class="OpenUtau.App.Views.PianoRollDetachedWindow"
         Icon="/Assets/open-utau.ico"
@@ -12,5 +10,10 @@
         Focusable="True" GotFocus="WindowGotFocus" TransparencyLevelHint="None"
         Background="{DynamicResource WorkspaceCanvasBrush}"
         Closing="WindowClosing" Deactivated="WindowDeactivated">
-    <ContentControl Name="PianoRollContainer"/>
+  <Grid RowDefinitions="Auto,*" Margin="{Binding $parent[Window].WindowDecorationMargin}">
+    <Border Classes="workspaceCard workspaceDockTop appTopBar" IsVisible="{Binding #IntegratedWindowTitleBar.IsVisible}">
+      <views:IntegratedWindowCaption x:Name="IntegratedWindowTitleBar"/>
+    </Border>
+    <ContentControl Name="PianoRollContainer" Grid.Row="1"/>
+  </Grid>
 </Window>

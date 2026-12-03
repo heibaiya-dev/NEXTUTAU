@@ -7,6 +7,7 @@ using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using OpenUtau.App.Views;
 
 namespace OpenUtau.App.Controls {
@@ -17,6 +18,83 @@ namespace OpenUtau.App.Controls {
         // Matches Marcel SSH's toolGroupReveal / toolCallSummary easing.
         public static readonly Easing Ease = new SplineEasing(.22, 1, .36, 1);
         public static bool Enabled => !FluentMotion.ReducedMotion;
+    }
+
+    /// <summary>A fixed-size, in-place activity indicator. Hidden or completed rows do not tick.</summary>
+    public sealed class ToolRunIndicator : Control {
+        public static readonly StyledProperty<IBrush?> ForegroundProperty =
+            AvaloniaProperty.Register<ToolRunIndicator, IBrush?>(nameof(Foreground));
+        public IBrush? Foreground { get => GetValue(ForegroundProperty); set => SetValue(ForegroundProperty, value); }
+
+        private static readonly Geometry Arc = Geometry.Parse("M 7,1.8 A 5.2,5.2 0 0 1 11.5,9.6");
+        private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(33) };
+        private readonly Stopwatch time = new();
+        private Pen? pen;
+        private Visual[]? visibilityChain;
+        private bool watchingAncestors;
+        internal bool IsSpinnerActive => timer.IsEnabled;
+
+        static ToolRunIndicator() => AffectsRender<ToolRunIndicator>(ForegroundProperty);
+
+        public ToolRunIndicator() {
+            IsHitTestVisible = false;
+            timer.Tick += (_, _) => {
+                if (!ToolActivityMotion.Enabled) UpdateAnimation();
+                InvalidateVisual();
+            };
+        }
+
+        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
+            base.OnAttachedToVisualTree(e);
+            visibilityChain = this.GetVisualAncestors().ToArray();
+            WatchAncestors(IsVisible);
+            UpdateAnimation();
+        }
+
+        protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) {
+            WatchAncestors(false);
+            visibilityChain = null;
+            UpdateAnimation();
+            base.OnDetachedFromVisualTree(e);
+        }
+
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
+            base.OnPropertyChanged(change);
+            if (change.Property != IsVisibleProperty || visibilityChain == null) return;
+            WatchAncestors(IsVisible);
+            UpdateAnimation();
+        }
+
+        private void WatchAncestors(bool watch) {
+            if (visibilityChain == null || watch == watchingAncestors) return;
+            watchingAncestors = watch;
+            foreach (var visual in visibilityChain) {
+                if (watch) visual.PropertyChanged += OnVisibilityChanged;
+                else visual.PropertyChanged -= OnVisibilityChanged;
+            }
+        }
+
+        private void OnVisibilityChanged(object? sender, AvaloniaPropertyChangedEventArgs e) {
+            if (e.Property == IsVisibleProperty) UpdateAnimation();
+        }
+
+        private void UpdateAnimation() {
+            if (IsVisible && visibilityChain?.All(visual => visual.IsVisible) == true && ToolActivityMotion.Enabled) {
+                if (!timer.IsEnabled) { time.Restart(); timer.Start(); }
+            } else {
+                timer.Stop();
+                time.Reset();
+            }
+        }
+
+        public override void Render(DrawingContext context) {
+            if (Foreground is not { } foreground) return;
+            if (pen == null || !ReferenceEquals(pen.Brush, foreground)) pen = new Pen(foreground, 1.5, lineCap: PenLineCap.Round);
+            var center = new Point(7, 7);
+            using (context.PushOpacity(0.25)) context.DrawEllipse(null, pen, center, 5.2, 5.2);
+            double angle = time.Elapsed.TotalMilliseconds % 950 / 950 * Math.Tau;
+            using (context.PushTransform(Matrix.CreateRotation(angle, center))) context.DrawGeometry(null, pen, Arc);
+        }
     }
 
     /// <summary>One moving clip boundary for all rows in a tool group. Content is arranged at natural height.</summary>

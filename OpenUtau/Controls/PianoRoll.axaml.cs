@@ -606,7 +606,7 @@ namespace OpenUtau.App.Controls {
 
         void UpdateDetachedLayoutCore() {
             if (!WorkspaceScrollbarHelper.IsInVisualTree(this)) {
-                ScheduleUpdateDetachedLayout();
+                // AttachedToVisualTree schedules a fresh pass when the editor is reparented.
                 return;
             }
             ViewModel.RaisePropertyChanged(nameof(ViewModel.PianoRollDetached));

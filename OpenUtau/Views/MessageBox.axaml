@@ -15,7 +15,7 @@
     <Grid Margin="{Binding #DialogRoot.WindowDecorationMargin}">
       <Grid.RowDefinitions>
         <RowDefinition Height="*"/>
-        <RowDefinition Height="50"/>
+        <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
 
       <!-- Show simple text -->
@@ -62,17 +62,20 @@
         </StackPanel.Styles>
       </StackPanel>
 
-      <StackPanel Grid.Row="1" HorizontalAlignment="Center" Orientation="Horizontal" Name="Buttons">
-        <StackPanel.Styles>
+      <WrapPanel Grid.Row="1" HorizontalAlignment="Center" Orientation="Horizontal" Name="Buttons"
+                 Margin="12,0,12,12" ItemSpacing="10" LineSpacing="8" MaxWidth="560">
+        <WrapPanel.Styles>
           <Style Selector="Button">
-            <Setter Property="Margin" Value="15,0,15,0"/>
             <Setter Property="MinWidth" Value="80"/>
+            <Setter Property="MinHeight" Value="36"/>
+            <Setter Property="ContentTemplate">
+              <DataTemplate>
+                <TextBlock Text="{Binding}" TextAlignment="Center" TextWrapping="Wrap"/>
+              </DataTemplate>
+            </Setter>
           </Style>
-          <Style Selector="Button TextBlock">
-            <Setter Property="TextAlignment" Value="Center"/>
-          </Style>
-        </StackPanel.Styles>
-      </StackPanel>
+        </WrapPanel.Styles>
+      </WrapPanel>
     </Grid>
   </ScrollViewer>
 </Window>

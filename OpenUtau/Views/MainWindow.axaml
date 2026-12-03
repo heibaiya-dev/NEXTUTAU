@@ -5,6 +5,7 @@
         xmlns:vm="using:OpenUtau.App.ViewModels"
         xmlns:c="clr-namespace:OpenUtau.App.Controls"
         xmlns:views="clr-namespace:OpenUtau.App.Views"
+        xmlns:chrome="using:Avalonia.Controls.Chrome"
         mc:Ignorable="d" d:DesignWidth="1200" d:DesignHeight="650"
         x:Class="OpenUtau.App.Views.MainWindow"
         Icon="/Assets/open-utau.ico"
@@ -32,8 +33,12 @@
         <RowDefinition Height="*"/>
       </Grid.RowDefinitions>
       <Border Grid.Row="0" Classes="workspaceCard workspaceDockTop appTopBar">
-        <Grid ColumnDefinitions="Auto,*,Auto">
-          <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
+        <Grid RowDefinitions="Auto,Auto">
+          <views:IntegratedWindowCaption x:Name="IntegratedWindowTitleBar"/>
+          <Grid x:Name="IntegratedToolbar" Grid.Row="1" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" Margin="8,4,8,7">
+          <ScrollViewer x:Name="IntegratedMenuScroll" Grid.Column="0" HorizontalScrollBarVisibility="Auto"
+                        VerticalScrollBarVisibility="Disabled" chrome:WindowDecorationProperties.ElementRole="User">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
           <Menu VerticalAlignment="Center" HorizontalAlignment="Left"
                 Opened="OnMainMenuOpened" Closed="OnMainMenuClosed" PointerExited="OnMainMenuPointerLeave">
           <MenuItem Header="{DynamicResource menu.file}" IsEnabled="{Binding Page}">
@@ -156,9 +161,11 @@
             </Grid>
           </Button>
           </StackPanel>
-          <Border Grid.Column="1" Classes="appTopBarChrome" HorizontalAlignment="Center"
+          </ScrollViewer>
+          <Border x:Name="IntegratedTransport" Grid.Column="1" Classes="appTopBarChrome" HorizontalAlignment="Center"
+                  chrome:WindowDecorationProperties.ElementRole="User"
                   IsVisible="{Binding Page}">
-          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="4" VerticalAlignment="Center">
             <StackPanel Classes="appTopBarTransportStrip" Orientation="Horizontal" Spacing="4">
               <Button Classes="transportChip seekStartChip"
                       Command="{Binding PlaybackViewModel.SeekStart}">
@@ -250,8 +257,9 @@
               <TextBlock Classes="appTopBarLabel" Margin="12,0"
                          Text="{Binding Path=PlaybackViewModel.PlayPosTime, StringFormat={}{0:mm\\:ss\\.fff}}"/>
             </Border>
-          </StackPanel>
+          </WrapPanel>
           </Border>
+          </Grid>
         </Grid>
       </Border>
       <Carousel Grid.Row="1" SelectedIndex="{Binding Page}" >
