@@ -378,6 +378,7 @@
               <MenuItem Header="-" Height="1"/>
               <MenuItem Header="{DynamicResource pianoroll.menu.part.singer}" Click="OnMenuSingers"/>
               <MenuItem Header="{DynamicResource pianoroll.menu.part.generateharmonies}" Click="OnMenuGenerateHarmonies"/>
+              <MenuItem Header="{DynamicResource smartpitch.menu}" Click="OnMenuSmartPitch"/>
               <MenuItem Header="{DynamicResource pianoroll.menu.part.createdoublevocal}"
                         IsVisible="{Binding IsDiffSingerTrack}"
                         Click="OnMenuCreateDoubleVocal"/>

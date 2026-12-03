@@ -71,6 +71,8 @@ namespace OpenUtau.Core.Assistant.Tools {
         }
     }
 
+    internal sealed record ExpressionCurveShape(int Start, int End, IReadOnlyList<(int X, int Y)> Points);
+
     internal static class ExpressionCurveEdit {
         internal static List<(int Start, int End)> NoteRanges(IEnumerable<UNote> notes, int duration) {
             var ranges = new List<(int Start, int End)>();
@@ -87,20 +89,40 @@ namespace OpenUtau.Core.Assistant.Tools {
                 UExpressionDescriptor desc, IReadOnlyList<(int Start, int End)> ranges, int value) {
             var before = part.curves.FirstOrDefault(curve => curve.abbr == desc.abbr);
             var after = Overlay(desc, before, ranges, value, ExpressionDefaultResolver.GetEffectiveDefaultInt(project, track, desc.abbr));
-            return new ReplaceExpressionCurveCommand(part, before, after);
+            return Replace(part, before, after);
         }
+
+        public static UCommand Replace(UVoicePart part, UCurve? before, UCurve after) =>
+            new ReplaceExpressionCurveCommand(part, before, after);
 
         // Keep the original anchors outside each paint interval and sample the two neighboring ticks.
         static UCurve Overlay(UExpressionDescriptor desc, UCurve? before, IReadOnlyList<(int Start, int End)> ranges, int value, int defaultValue) {
+            var shapes = ranges.Select(range => new ExpressionCurveShape(range.Start, range.End,
+                new[] { (range.Start, value), (range.End - 1, value) })).ToArray();
+            return OverlayShapes(desc, before, shapes, defaultValue);
+        }
+
+        /// <summary>Replace independent curve intervals with authored shapes while preserving everything outside.</summary>
+        public static UCurve OverlayShapes(UExpressionDescriptor desc, UCurve? before,
+                IReadOnlyList<ExpressionCurveShape> shapes, int defaultValue) {
             var points = new SortedDictionary<int, int>();
             var breaks = new SortedSet<int>(before?.breaks ?? new List<int>());
+            var authored = new HashSet<int>();
             if (before != null) for (int i = 0; i < before.xs.Count; i++) points[before.xs[i]] = before.ys[i];
-            foreach (var (start, end) in ranges) {
+            foreach (var shape in shapes) {
+                int start = shape.Start, end = shape.End;
+                if (end <= start || shape.Points.Count == 0) continue;
                 int left = start - 1;
                 foreach (int x in points.Keys.Where(x => x >= start && x < end).ToArray()) points.Remove(x);
                 breaks.RemoveWhere(x => x >= start && x < end);
-                points[left] = before?.Sample(left, defaultValue) ?? defaultValue;
-                points[start] = points[end - 1] = value;
+                // Do not let the next adjacent shape's left anchor erase the previous note's release.
+                if (!authored.Contains(left)) points[left] = before?.Sample(left, defaultValue) ?? defaultValue;
+                foreach (var (x, y) in shape.Points) {
+                    if (x >= start && x < end) {
+                        points[x] = y;
+                        authored.Add(x);
+                    }
+                }
                 points[end] = before?.Sample(end, defaultValue) ?? defaultValue;
                 if (before != null) {
                     PreserveDefaultGap(left, left - 1, isLeft: true);
@@ -117,7 +139,7 @@ namespace OpenUtau.Core.Assistant.Tools {
                 index = ~index;
                 int count = before.xs.Count;
                 if ((isLeft ? index == 0 : index == count) || points.ContainsKey(marker)
-                        || ranges.Any(range => range.Start <= marker && marker < range.End)) return;
+                        || shapes.Any(shape => shape.Start <= marker && marker < shape.End)) return;
                 bool wasDefault = index == 0 || index == count || before.HasBreakBetween(before.xs[index - 1], before.xs[index]);
                 if (wasDefault && (isLeft ? marker > before.xs[index - 1] : marker < before.xs[index])) breaks.Add(marker);
             }

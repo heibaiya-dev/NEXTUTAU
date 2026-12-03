@@ -95,7 +95,7 @@ namespace OpenUtau.App.Views {
             if (AppReleaseVersion.IsAuroraBuild) Icon = SplashWindow.LoadAuroraIcon();
             InitializeIntegratedChrome();
             AssistantPanel.ViewModel.Chat.RefreshContext = RefreshAssistantContext;
-            SizeChanged += (_, e) => {
+            WorkspaceGrid.SizeChanged += (_, e) => {
                 // Dock on wide windows; overlay the editor rather than crushing it on narrow ones.
                 bool overlay = e.NewSize.Width < 960;
                 Grid.SetColumn(AssistantPanel, overlay ? 0 : 1);

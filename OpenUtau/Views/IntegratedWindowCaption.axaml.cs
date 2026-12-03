@@ -13,9 +13,10 @@ public partial class IntegratedWindowCaption : UserControl {
 
     public IntegratedWindowCaption() => InitializeComponent();
 
-    internal void Attach(Window window, Func<string>? getTitle = null) {
+    internal void Attach(Window window, Func<string>? getTitle = null, bool closeOnly = false) {
         if (!OperatingSystem.IsWindows()) return;
         host = window;
+        WindowMinimizeButton.IsVisible = WindowMaximizeButton.IsVisible = !closeOnly;
 
         // Keep the native resize frame; the caption assigns Windows hit-test roles.
         window.WindowDecorations = WindowDecorations.BorderOnly;

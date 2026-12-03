@@ -26,12 +26,8 @@
       <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled"/>
     </Style>
   </Window.Styles>
-  <Grid Background="{DynamicResource WorkspaceCanvasBrush}" ColumnDefinitions="*,Auto">
-    <Grid Name="MainGrid" Grid.Column="0" Margin="{Binding $parent[Window].WindowDecorationMargin}">
-      <Grid.RowDefinitions>
-        <RowDefinition Height="Auto"/>
-        <RowDefinition Height="*"/>
-      </Grid.RowDefinitions>
+  <Grid Name="MainGrid" Background="{DynamicResource WorkspaceCanvasBrush}" RowDefinitions="Auto,*"
+        Margin="{Binding $parent[Window].WindowDecorationMargin}">
       <Border Grid.Row="0" Classes="workspaceCard workspaceDockTop appTopBar">
         <Grid RowDefinitions="Auto,Auto">
           <views:IntegratedWindowCaption x:Name="IntegratedWindowTitleBar"/>
@@ -262,7 +258,8 @@
           </Grid>
         </Grid>
       </Border>
-      <Carousel Grid.Row="1" SelectedIndex="{Binding Page}" >
+    <Grid x:Name="WorkspaceGrid" Grid.Row="1" ColumnDefinitions="*,Auto" ClipToBounds="True">
+      <Carousel SelectedIndex="{Binding Page}">
         <!--Welcome page-->
         <Grid Classes="workspaceLayout" Margin="8,0,8,8" ColumnDefinitions="*,8,380" RowDefinitions="*" KeyDown="OnCarouselPageKeyDown">
           <Grid Grid.Column="0" RowDefinitions="Auto,8,*" ColumnDefinitions="*,8,*">
@@ -632,9 +629,9 @@
                                  ProgressText="{Binding ProgressText}"/>
         </Grid>
       </Carousel>
+      <views:AssistantSidebar x:Name="AssistantPanel" Grid.Column="1" Width="460" HorizontalAlignment="Right"
+                              IsVisible="False" Opacity="0" Margin="0,0,12,8"
+                              CloseRequested="OnAssistantCloseRequested" QuestionRequested="OnAssistantQuestionRequested"/>
     </Grid>
-    <views:AssistantSidebar x:Name="AssistantPanel" Grid.Column="1" Width="460" HorizontalAlignment="Right"
-                            IsVisible="False" Opacity="0" Margin="0,8,12,8"
-                            CloseRequested="OnAssistantCloseRequested" QuestionRequested="OnAssistantQuestionRequested"/>
   </Grid>
 </Window>

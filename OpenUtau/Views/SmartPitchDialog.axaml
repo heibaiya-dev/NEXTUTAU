@@ -1,0 +1,75 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:OpenUtau.App.Views"
+        x:Class="OpenUtau.App.Views.SmartPitchDialog" Title="{DynamicResource smartpitch.title}"
+        Width="410" SizeToContent="Height" CanResize="False" CanMaximize="False" CanMinimize="False"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource WorkspaceCanvasBrush}"
+        Icon="/Assets/open-utau.ico">
+  <Window.Styles>
+    <StyleInclude Source="/Styles/AssistantControlSizing.axaml"/>
+    <Style Selector="CheckBox.pitchOption /template/ Grid#RootGrid">
+      <Setter Property="Width" Value="NaN"/>
+      <Setter Property="Height" Value="NaN"/>
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,*,Auto" Margin="{Binding $parent[Window].WindowDecorationMargin}">
+    <Border Classes="appTopBar" Background="{DynamicResource WorkspaceCardBrush}"
+            IsVisible="{Binding #DialogCaption.IsVisible}">
+      <views:IntegratedWindowCaption Name="DialogCaption"/>
+    </Border>
+    <ScrollViewer Name="SettingsScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+     <StackPanel Margin="18,16,18,8" Spacing="10">
+      <TextBlock Name="ScopeLabel" FontWeight="SemiBold" TextWrapping="Wrap"/>
+      <StackPanel Name="PitchSettings" Spacing="6">
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+        <TextBlock Text="{DynamicResource smartpitch.expression}"/>
+        <TextBlock Grid.Column="1" Text="{Binding #Strength.Value, StringFormat={}{0:0}}"/>
+        <Slider Name="Strength" Grid.Row="1" Grid.ColumnSpan="2" Maximum="100" Value="24" TickFrequency="1" IsSnapToTickEnabled="True" AutomationProperties.Name="{DynamicResource smartpitch.expression}"/>
+      </Grid>
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+        <TextBlock Text="{DynamicResource smartpitch.vibrato1}"/>
+        <TextBlock Grid.Column="1" Text="{Binding #Vibrato1.Value, StringFormat={}{0:0}}"/>
+        <Slider Name="Vibrato1" Grid.Row="1" Grid.ColumnSpan="2" Minimum="-100" Maximum="100" Value="36" TickFrequency="1" IsSnapToTickEnabled="True" AutomationProperties.Name="{DynamicResource smartpitch.vibrato1}"/>
+      </Grid>
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+        <TextBlock Text="{DynamicResource smartpitch.vibrato2}"/>
+        <TextBlock Grid.Column="1" Text="{Binding #Vibrato2.Value, StringFormat={}{0:0}}"/>
+        <Slider Name="Vibrato2" Grid.Row="1" Grid.ColumnSpan="2" Minimum="-100" Maximum="100" Value="48" TickFrequency="1" IsSnapToTickEnabled="True" AutomationProperties.Name="{DynamicResource smartpitch.vibrato2}"/>
+      </Grid>
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+        <TextBlock Text="{DynamicResource smartpitch.transition}"/>
+        <TextBlock Grid.Column="1" Text="{Binding #TransitionStrength.Value, StringFormat={}{0:0}}"/>
+        <Slider Name="TransitionStrength" Grid.Row="1" Grid.ColumnSpan="2" Minimum="-100" Maximum="100" Value="-2" TickFrequency="1" IsSnapToTickEnabled="True" AutomationProperties.Name="{DynamicResource smartpitch.transition}"/>
+      </Grid>
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+        <TextBlock Text="{DynamicResource smartpitch.seed}" VerticalAlignment="Center"/>
+        <TextBox Name="Seed" Grid.Column="1" MaxLength="10" AutomationProperties.Name="{DynamicResource smartpitch.seed}"/>
+      </Grid>
+      <CheckBox Name="Correction" Classes="pitchOption" MinHeight="32"
+                Content="{DynamicResource smartpitch.correction}" IsChecked="True"/>
+      <CheckBox Name="ReplaceExisting" Classes="pitchOption" MinHeight="32"
+                Content="{DynamicResource smartpitch.replace}"/>
+      </StackPanel>
+      <TextBlock Name="Status" IsVisible="False" TextWrapping="Wrap"/>
+     </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="2" Padding="18,12,18,16" BorderThickness="0,1,0,0"
+            BorderBrush="{DynamicResource FluentControlStrokeBrush}">
+      <StackPanel Spacing="10">
+        <StackPanel Name="GenerationProgress" IsVisible="False" Spacing="6">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock Text="{DynamicResource smartpitch.generating}" TextWrapping="Wrap"/>
+            <TextBlock Grid.Column="1" Text="{Binding #PitchProgress.Value, StringFormat={}{0:0}%}"/>
+          </Grid>
+          <ProgressBar Name="PitchProgress" Height="8" Padding="0" CornerRadius="4" Maximum="100"
+                       Background="{DynamicResource FluentControlHoverBrush}"
+                       AutomationProperties.Name="{DynamicResource smartpitch.generating}"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+          <Button Name="CancelButton" MinWidth="80" Content="{DynamicResource button.cancel}" IsCancel="True" Click="OnCancel"/>
+          <Button Name="GenerateButton" MinWidth="88" Classes="dialogPrimary" IsDefault="True"
+                  Content="{DynamicResource smartpitch.generate}" Click="OnGenerate"/>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+  </Grid>
+</Window>

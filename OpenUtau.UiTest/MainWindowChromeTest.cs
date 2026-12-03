@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Chrome;
@@ -69,6 +70,54 @@ namespace OpenUtau.UiTest {
                 HeadlessUi.Flush();
                 Assert.True(caption.IsVisible);
                 Assert.False(maximize.Classes.Contains("maximized"));
+            } finally { window.Close(); }
+        });
+
+        [Theory]
+        [InlineData(1200, 1.0, false)]
+        [InlineData(620, 1.5, true)]
+        public void AssistantStaysBelowHeaderAndDoesNotMoveCaptionButtons(int width, double scale, bool overlay) => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var window = new MainWindow { Width = width, Height = 640, WindowState = WindowState.Normal };
+            window.SetRenderScaling(scale);
+            try {
+                window.Show();
+                window.InitProject();
+                HeadlessUi.Flush();
+                var toolbar = Assert.IsType<Grid>(window.FindControl<Grid>("IntegratedToolbar"));
+                var toggle = Assert.IsType<Button>(window.FindControl<Button>("AssistantToggleButton"));
+                var assistant = Assert.IsType<AssistantSidebar>(window.FindControl<AssistantSidebar>("AssistantPanel"));
+                var caption = Assert.IsType<IntegratedWindowCaption>(window.FindControl<IntegratedWindowCaption>("IntegratedWindowTitleBar"));
+                var close = caption.FindControl<Button>("WindowCloseButton")!;
+                var captionBefore = close.TranslatePoint(default, window);
+                var toolbarBefore = toolbar.Bounds;
+
+                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                try {
+                    HeadlessUi.Flush();
+                    Assert.True(assistant.IsVisible);
+                    Assert.Equal(overlay ? 0 : 1, Grid.GetColumn(assistant));
+                    Assert.Equal(overlay ? 2 : 1, Grid.GetColumnSpan(assistant));
+                    Assert.Equal(toolbarBefore, toolbar.Bounds);
+                    Point toolbarBottom = toolbar.TranslatePoint(new Point(0, toolbar.Bounds.Height), window)!.Value;
+                    Point panelTop = assistant.TranslatePoint(default, window)!.Value;
+                    Assert.True(panelTop.Y >= toolbarBottom.Y);
+
+                    if (OperatingSystem.IsWindows()) {
+                        Assert.True(caption.IsVisible);
+                        Assert.NotNull(captionBefore);
+                        Assert.Equal(captionBefore, close.TranslatePoint(default, window));
+                        var headerRight = caption.TranslatePoint(new Point(caption.Bounds.Width, 0), window)!.Value.X;
+                        var windowRight = window.ClientSize.Width - window.WindowDecorationMargin.Right;
+                        Assert.Equal(windowRight, headerRight, 4);
+                        Assert.Equal(headerRight, captionBefore.Value.X + close.Bounds.Width, 4);
+                    }
+                    Assert.True(SpinWait.SpinUntil(() => { HeadlessUi.Flush(); return assistant.Opacity >= 0.999; }, TimeSpan.FromSeconds(3)));
+                    HeadlessUi.SaveScreenshot(window, $"IntegratedWindowChrome-WithAssistant-{width}");
+                } finally {
+                    toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.True(SpinWait.SpinUntil(() => { HeadlessUi.Flush(); return !assistant.IsVisible; }, TimeSpan.FromSeconds(3)));
+                }
             } finally { window.Close(); }
         });
 

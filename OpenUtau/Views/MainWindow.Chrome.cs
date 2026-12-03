@@ -4,7 +4,6 @@ using OpenUtau.Core;
 namespace OpenUtau.App.Views {
     public partial class MainWindow {
         private void InitializeIntegratedChrome() {
-            // Use the toolbar's actual width, not the window width (the assistant may be docked).
             IntegratedToolbar.SizeChanged += (_, e) => UpdateToolbarLayout(e.NewSize.Width);
             IntegratedWindowTitleBar.Attach(this, CaptionText);
         }
