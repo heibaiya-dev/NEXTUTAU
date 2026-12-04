@@ -34,7 +34,7 @@
   <system:String x:Key="dialogs.about.contributors.unavailable">Не вдалося завантажити список. Перевірте з’єднання з інтернетом і спробуйте знову.</system:String>
   <system:String x:Key="dialogs.about.contributors.updated">Список учасників оновлено з GitHub.</system:String>
   <system:String x:Key="dialogs.about.contributors.upstream">OpenUtau ({0})</system:String>
-  <system:String x:Key="dialogs.about.github.lunai">OpenUtau Lunai на GitHub</system:String>
+  <system:String x:Key="dialogs.about.github.nextutau">NEXTUTAU на GitHub</system:String>
   <system:String x:Key="dialogs.about.github.upstream">OpenUtau на GitHub</system:String>
   <system:String x:Key="dialogs.about.license">OpenUtau та OpenUtau Lunai — вільне програмне забезпечення з відкритим кодом за ліцензією MIT.</system:String>
   <system:String x:Key="dialogs.about.lunai.message">Ви використовуєте OpenUtau Lunai — форк, створений, щоб зробити DiffSinger зручнішим і приємнішим у роботі. Класичні банки UTAU та всі інші типи голосових бібліотек, які вже підтримує OpenUtau, працюють як раніше. Також включено багато функцій із pull request’ів upstream, які ще не випущені або не злиті в оригінальний OpenUtau.</system:String>
@@ -279,6 +279,11 @@
   <system:String x:Key="prefs.shortcuts.listening">Натисніть клавіші...</system:String>
 
   <system:String x:Key="progress.diffsinger.preset">Пресет DiffSinger {0} застосовано (акустика {1}, variance {2}, pitch {3})</system:String>
+  <system:String x:Key="progress.splash.starting">Запуск…</system:String>
+  <system:String x:Key="progress.splash.tools">Завантаження ресемплерів і wavtools…</system:String>
+  <system:String x:Key="progress.splash.plugins">Завантаження плагінів…</system:String>
+  <system:String x:Key="progress.splash.audio">Ініціалізація звуку…</system:String>
+  <system:String x:Key="progress.splash.ui">Відкриття редактора…</system:String>
 
   <system:String x:Key="shortcut.ClearSelection">Зняти виділення</system:String>
   <system:String x:Key="shortcut.Copy">Копіювати</system:String>

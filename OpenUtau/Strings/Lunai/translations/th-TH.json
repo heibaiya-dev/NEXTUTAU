@@ -8,7 +8,7 @@
   "dialogs.about.contributors.unavailable": "โหลดรายชื่อผู้ร่วมพัฒนาไม่สำเร็จ โปรดตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองอีกครั้ง",
   "dialogs.about.contributors.updated": "อัปเดตรายชื่อผู้ร่วมพัฒนาจาก GitHub แล้ว",
   "dialogs.about.contributors.upstream": "OpenUtau ({0})",
-  "dialogs.about.github.lunai": "OpenUtau Lunai บน GitHub",
+  "dialogs.about.github.nextutau": "NEXTUTAU บน GitHub",
   "dialogs.about.github.upstream": "OpenUtau บน GitHub",
   "dialogs.about.license": "OpenUtau และ OpenUtau Lunai เป็นซอฟต์แวร์โอเพนซอร์สฟรีภายใต้สัญญาอนุญาต MIT",
   "dialogs.about.lunai.message": "คุณกำลังใช้ OpenUtau Lunai ซึ่งเป็นฟอร์กที่มุ่งให้ DiffSinger ใช้งานง่ายและสนุกยิ่งขึ้น แบงก์ UTAU คลาสสิกและประเภทไลบรารีเสียงอื่นทั้งหมดที่ OpenUtau รองรับอยู่แล้วยังใช้งานได้ตามปกติ นอกจากนี้ยังรวมฟีเจอร์จำนวนมากจากพูลรีเควสต์ต้นทางที่ยังไม่ได้เผยแพร่หรือรวมเข้า OpenUtau ต้นฉบับ",

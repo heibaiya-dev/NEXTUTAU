@@ -79,6 +79,7 @@ namespace OpenUtau.App.Controls {
         private ReactiveCommand<RxVoid, RxVoid>? noteDefaultsCommand;
         private ReactiveCommand<BatchEdit, RxVoid>? noteBatchEditCommand;
         private MenuItemViewModel? lengthenCrossfadeMenuItem;
+        private MenuItemViewModel? vibratoToVpitMenuItem;
 
         /// <summary>
         /// Note-batch command shortcuts that should work even when keyboard focus is on
@@ -876,9 +877,18 @@ namespace OpenUtau.App.Controls {
                     LengthenCrossfade();
                 })
             };
+            var vibratoToVpit = new ToggleVibratoToVpit();
+            vibratoToVpitMenuItem = new MenuItemViewModel() {
+                Header = ThemeManager.GetString(vibratoToVpit.Name),
+                Command = noteBatchEditCommand,
+                CommandParameter = vibratoToVpit,
+            };
             ViewModel.WhenAnyValue(x => x.IsDiffSingerTrack)
                 .ObserveOn(AvaloniaUiScheduler.Instance)
-                .Subscribe(UpdateLengthenCrossfadeMenuVisibility);
+                .Subscribe(isDiffSinger => {
+                    UpdateLengthenCrossfadeMenuVisibility(isDiffSinger);
+                    UpdateVibratoToVpitMenuVisibility(isDiffSinger);
+                });
             ViewModel.LyricBatchEdits.Add(new MenuItemViewModel() {
                 Header = ThemeManager.GetString("lyricsreplace.replace"),
                 InputGesture = KeyTranslator.GetGesture("lyricsreplace.replace"),
@@ -1248,6 +1258,20 @@ namespace OpenUtau.App.Controls {
             }
         }
 
+        void UpdateVibratoToVpitMenuVisibility(bool isDiffSingerTrack) {
+            if (vibratoToVpitMenuItem == null) {
+                return;
+            }
+            bool inMenu = ViewModel.NoteBatchEdits.Contains(vibratoToVpitMenuItem);
+            if (isDiffSingerTrack) {
+                if (!inMenu) {
+                    ViewModel.NoteBatchEdits.Add(vibratoToVpitMenuItem);
+                }
+            } else if (inMenu) {
+                ViewModel.NoteBatchEdits.Remove(vibratoToVpitMenuItem);
+            }
+        }
+
         void LengthenCrossfade() {
             var notesVM = ViewModel.NotesViewModel;
             if (notesVM.Part == null || ViewModel.IsDiffSingerTrack) {
@@ -1516,7 +1540,7 @@ namespace OpenUtau.App.Controls {
                     if (tool == EditTools.DrawPitchTool) {
                         editState = new DrawPitchState(control, ViewModel, this, overwrite);
                     } else if (tool == EditTools.DrawVocoderPitchTool) {
-                        editState = new DrawVocoderPitchState(control, ViewModel, this);
+                        editState = new DrawVocoderPitchState(control, ViewModel, this, PitchPreviewLine);
                     } else if (tool == EditTools.PitchLineTool) {
                         editState = new PitchCurveState(control, ViewModel, this, PitchPreviewLine, PitchCurveState.CurveMode.Line, overwrite);
                     } else if (tool == EditTools.PitchSCurveTool) {
@@ -2126,6 +2150,14 @@ namespace OpenUtau.App.Controls {
                         var singer = ViewModel.NotesViewModel.Project.tracks[ViewModel.NotesViewModel.Part.trackNo].Singer;
                         if (Preferences.Default.OtoEditor == 1 && !string.IsNullOrEmpty(Preferences.Default.VLabelerPath)) {
                             Integrations.VLabelerClient.Inst.GotoOto(singer, hitAliasInfo.phoneme.oto);
+                        } else if (Preferences.Default.OtoEditor == 2 && Integrations.SetParamClient.IsAvailable
+                            && hitAliasInfo.phoneme.oto != null) {
+                            try {
+                                await Integrations.SetParamClient.OpenAsync(
+                                    ViewModel.NotesViewModel.Project, singer, hitAliasInfo.phoneme.oto);
+                            } catch (Exception e) {
+                                _ = MessageBox.ShowError(RootWindow, e);
+                            }
                         } else {
                             if (MainWindow != null) {
                                 await MainWindow.OpenSingersWindowAsync();
@@ -2212,6 +2244,8 @@ namespace OpenUtau.App.Controls {
                 return;
             }
             
+            // Alias first (as designed): keeps close neighboring sticks from stealing
+            // each other. Stick cursor corridor is the left edge reserved by HitTestAlias.
             var aliasHitInfo = ViewModel.NotesViewModel.HitTest.HitTestAlias(point.Position);
             if (aliasHitInfo.hit) {
                 ViewModel.MouseoverPhoneme(aliasHitInfo.phoneme);
@@ -2227,7 +2261,7 @@ namespace OpenUtau.App.Controls {
                 }
                 return;
             }
-            
+
             var hitInfo = ViewModel.NotesViewModel.HitTest.HitTestPhoneme(point.Position);
             if (hitInfo.hitPosition || hitInfo.hitPreutter || hitInfo.hitOverlap || hitInfo.hitAttackTime || hitInfo.hitReleaseTime) {
                 Cursor = ViewConstants.cursorSizeWE;
@@ -2235,7 +2269,7 @@ namespace OpenUtau.App.Controls {
                 ((IValueTip)this).HideValueTip();
                 return;
             }
-            
+
             ViewModel.MouseoverPhoneme(null);
             ((IValueTip)this).HideValueTip();
             Cursor = null;

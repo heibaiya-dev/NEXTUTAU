@@ -8,7 +8,7 @@
   "dialogs.about.contributors.unavailable": "Không thể tải danh sách người đóng góp. Kiểm tra kết nối internet và thử lại.",
   "dialogs.about.contributors.updated": "Danh sách người đóng góp đã được cập nhật từ GitHub.",
   "dialogs.about.contributors.upstream": "OpenUtau ({0})",
-  "dialogs.about.github.lunai": "OpenUtau Lunai trên GitHub",
+  "dialogs.about.github.nextutau": "NEXTUTAU trên GitHub",
   "dialogs.about.github.upstream": "OpenUtau trên GitHub",
   "dialogs.about.license": "OpenUtau và OpenUtau Lunai là phần mềm mã nguồn mở miễn phí theo giấy phép MIT.",
   "dialogs.about.lunai.message": "Bạn đang chạy OpenUtau Lunai, một bản fork nhằm giúp DiffSinger dễ dùng và thú vị hơn. Các bank UTAU cổ điển và mọi loại thư viện giọng mà OpenUtau đã hỗ trợ vẫn hoạt động bình thường. Đồng thời bao gồm nhiều tính năng từ các pull request gốc chưa được phát hành hoặc hợp nhất vào OpenUtau gốc.",

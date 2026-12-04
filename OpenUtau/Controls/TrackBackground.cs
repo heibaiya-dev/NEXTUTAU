@@ -1,7 +1,9 @@
 using System;
+using System.Diagnostics;
 using System.Linq;
 using System.Reactive.Linq;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 using OpenUtau.App;
@@ -96,24 +98,73 @@ namespace OpenUtau.App.Controls {
         private bool _showKeyScale;
         private int _pianoRollHighlightTrackNo = -1;
         const double KeyScaleLineOpacity = 0.5;
+        const double KeyScaleFadeMs = 200;
+        double _keyScaleOpacity;
+        double _keyScaleOpacityFrom;
+        double _keyScaleOpacityTarget;
+        long _keyScaleFadeStart;
+        bool _keyScaleFading;
+        /// <summary>True after visual-tree attach; only then do ShowKeyScale toggles fade.</summary>
+        bool _keyScaleFadeReady;
+        IBrush? cachedWhiteTintBrush;
+        Color cachedWhiteBase;
+        Color cachedWhiteCard;
+        IBrush? cachedBlackTintBrush;
+        Color cachedBlackBase;
+        Color cachedBlackAlt;
+        Color cachedBlackTrack;
 
         public TrackBackground() {
             MessageBus.Current.Listen<ThemeChangedEvent>()
-                .Subscribe(_ => RequestInvalidateVisual());
+                .Subscribe(_ => {
+                    ClearTintBrushCache();
+                    RequestInvalidateVisual();
+                });
             MessageBus.Current.Listen<PianorollRefreshEvent>()
-                .Subscribe(_ => RequestInvalidateVisual());
+                .Subscribe(_ => {
+                    ClearTintBrushCache();
+                    RequestInvalidateVisual();
+                });
+        }
+
+        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
+            base.OnAttachedToVisualTree(e);
+            // Snap to the bound value once; user toggles after this always fade.
+            _keyScaleOpacity = _showKeyScale ? KeyScaleLineOpacity : 0;
+            _keyScaleOpacityTarget = _keyScaleOpacity;
+            _keyScaleFading = false;
+            _keyScaleFadeReady = true;
+        }
+
+        protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) {
+            _keyScaleFadeReady = false;
+            _keyScaleFading = false;
+            base.OnDetachedFromVisualTree(e);
+        }
+
+        void ClearTintBrushCache() {
+            cachedWhiteTintBrush = null;
+            cachedBlackTintBrush = null;
         }
 
         void RequestInvalidateVisual() {
             if (Dispatcher.UIThread.CheckAccess()) {
-                InvalidateVisual();
+                CoalescedInvalidate.Request(this);
             } else {
-                Dispatcher.UIThread.Post(InvalidateVisual);
+                Dispatcher.UIThread.Post(() => CoalescedInvalidate.Request(this));
             }
         }
 
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
             base.OnPropertyChanged(change);
+            if (change.Property == ForegroundProperty ||
+                change.Property == BackgroundProperty ||
+                change.Property == PianoRollHighlightTrackNoProperty) {
+                ClearTintBrushCache();
+            }
+            if (change.Property == ShowKeyScaleProperty) {
+                StartKeyScaleFade(_showKeyScale ? KeyScaleLineOpacity : 0);
+            }
             if (change.Property == TrackHeightProperty ||
                 change.Property == TrackOffsetProperty ||
                 change.Property == ForegroundProperty ||
@@ -122,7 +173,59 @@ namespace OpenUtau.App.Controls {
                 change.Property == KeyIsMajorProperty ||
                 change.Property == ShowKeyScaleProperty ||
                 change.Property == PianoRollHighlightTrackNoProperty) {
-                InvalidateVisual();
+                CoalescedInvalidate.Request(this);
+            }
+        }
+
+        void StartKeyScaleFade(double target) {
+            _keyScaleOpacityTarget = target;
+            // Before attach (initial binding): keep opacity in sync without animating.
+            if (!_keyScaleFadeReady) {
+                _keyScaleOpacity = target;
+                _keyScaleFading = false;
+                return;
+            }
+            if (Preferences.Default.ReduceAnimations || !IsPianoRoll) {
+                _keyScaleOpacity = target;
+                _keyScaleFading = false;
+                CoalescedInvalidate.Request(this);
+                return;
+            }
+            if (Math.Abs(_keyScaleOpacity - target) < 0.001) {
+                _keyScaleOpacity = target;
+                _keyScaleFading = false;
+                return;
+            }
+            _keyScaleOpacityFrom = _keyScaleOpacity;
+            _keyScaleFadeStart = Stopwatch.GetTimestamp();
+            if (!_keyScaleFading) {
+                _keyScaleFading = true;
+                var topLevel = TopLevel.GetTopLevel(this);
+                if (topLevel == null) {
+                    _keyScaleOpacity = target;
+                    _keyScaleFading = false;
+                    CoalescedInvalidate.Request(this);
+                    return;
+                }
+                topLevel.RequestAnimationFrame(OnKeyScaleFadeFrame);
+            }
+        }
+
+        void OnKeyScaleFadeFrame(TimeSpan _) {
+            if (!_keyScaleFading) {
+                return;
+            }
+            double elapsedMs = (Stopwatch.GetTimestamp() - _keyScaleFadeStart) * 1000.0 / Stopwatch.Frequency;
+            double t = Math.Clamp(elapsedMs / KeyScaleFadeMs, 0, 1);
+            // Smoothstep ease
+            t = t * t * (3 - 2 * t);
+            _keyScaleOpacity = _keyScaleOpacityFrom + (_keyScaleOpacityTarget - _keyScaleOpacityFrom) * t;
+            CoalescedInvalidate.Request(this);
+            if (t < 1) {
+                TopLevel.GetTopLevel(this)?.RequestAnimationFrame(OnKeyScaleFadeFrame);
+            } else {
+                _keyScaleOpacity = _keyScaleOpacityTarget;
+                _keyScaleFading = false;
             }
         }
 
@@ -153,7 +256,7 @@ namespace OpenUtau.App.Controls {
                 bool isCenterKey = IsKeyboard && IsCenterKey(track);
                 int tone = ViewConstants.MaxTone - 1 - track;
                 var musicalKey = new MusicalKey(Key, KeyIsMajor);
-                bool isScaleTone = IsPianoRoll && !IsKeyboard && ShowKeyScale && tone >= 0
+                bool isScaleTone = IsPianoRoll && !IsKeyboard && _keyScaleOpacity > 0.01 && tone >= 0
                     && KeySignatureHelper.IsInScale(tone, musicalKey);
                 var pianoRollBase = Background ?? ThemeManager.BackgroundBrush;
                 IBrush brush;
@@ -180,7 +283,7 @@ namespace OpenUtau.App.Controls {
                     double centerY = top + TrackHeight / 2;
                     var lineStart = new Point(0, centerY);
                     var lineEnd = new Point(Bounds.Width, centerY);
-                    using (context.PushOpacity(KeyScaleLineOpacity)) {
+                    using (context.PushOpacity(_keyScaleOpacity)) {
                         context.DrawLine(ThemeManager.NoteBorderPenPressed, lineStart, lineEnd);
                     }
                 }
@@ -218,7 +321,16 @@ namespace OpenUtau.App.Controls {
                 || ThemeManager.WorkspaceCardBrush is not SolidColorBrush cardBrush) {
                 return backgroundBrush;
             }
-            return new SolidColorBrush(BlendColors(backgroundColorBrush.Color, cardBrush.Color, 0.08));
+            if (cachedWhiteTintBrush != null
+                && cachedWhiteBase == backgroundColorBrush.Color
+                && cachedWhiteCard == cardBrush.Color) {
+                return cachedWhiteTintBrush;
+            }
+            cachedWhiteBase = backgroundColorBrush.Color;
+            cachedWhiteCard = cardBrush.Color;
+            cachedWhiteTintBrush = new SolidColorBrush(
+                BlendColors(backgroundColorBrush.Color, cardBrush.Color, 0.08));
+            return cachedWhiteTintBrush;
         }
 
         IBrush GetPianoRollBlackKeyTintedBrush(IBrush backgroundBrush, IBrush altBrush) {
@@ -232,9 +344,19 @@ namespace OpenUtau.App.Controls {
                 || ThemeManager.NoteBrush is not SolidColorBrush trackBrush) {
                 return altBrush;
             }
-            return new SolidColorBrush(BlendColors(
+            if (cachedBlackTintBrush != null
+                && cachedBlackBase == backgroundColorBrush.Color
+                && cachedBlackAlt == altColorBrush.Color
+                && cachedBlackTrack == trackBrush.Color) {
+                return cachedBlackTintBrush;
+            }
+            cachedBlackBase = backgroundColorBrush.Color;
+            cachedBlackAlt = altColorBrush.Color;
+            cachedBlackTrack = trackBrush.Color;
+            cachedBlackTintBrush = new SolidColorBrush(BlendColors(
                 backgroundColorBrush.Color, altColorBrush.Color, trackBrush.Color,
                 0.75, 0.18, 0.07));
+            return cachedBlackTintBrush;
         }
 
         static Color BlendColors(Color baseColor, Color trackColor, double trackWeight) {

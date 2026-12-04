@@ -15,6 +15,11 @@ namespace OpenUtau.Core.Render {
         public readonly int tuning;
         public readonly float adjustedTone;
 
+        /// <summary>Index of the note in the part's note list.</summary>
+        public readonly int noteIndex;
+        /// <summary>Part note index of the note this one extends with "+", or -1.</summary>
+        public readonly int extends;
+
         public readonly int position;
         public readonly int duration;
         public readonly int end;
@@ -28,6 +33,8 @@ namespace OpenUtau.Core.Render {
             tone = note.Tone;
             tuning = note.Tuning;
             adjustedTone = note.AdjustedTone;
+            noteIndex = note.Index;
+            extends = note.Extends;
 
             position = partPosition + note.Position - phrasePosition;
             duration = note.Duration;
@@ -58,6 +65,7 @@ namespace OpenUtau.Core.Render {
         /// <summary>0–100 blend toward <see cref="blendPhoneme"/>; 0 = off.</summary>
         public readonly int blendWeight;
         public readonly int tone;
+        /// <summary>Index of the owning note in the part's note list, or -1.</summary>
         public readonly int noteIndex;
         public readonly double tempo;
         public readonly UTempo[] tempos;
@@ -115,6 +123,7 @@ namespace OpenUtau.Core.Render {
             blendPhoneme = phoneme.BlendPhoneme;
             blendWeight = phoneme.BlendWeight;
             tone = phoneme.Tone;
+            noteIndex = phoneme.NoteIndex;
             tempos = phoneme.Tempos;
             tempo = phoneme.Tempo;
             adjustedTempo = phoneme.AdjustedTempo;
@@ -290,10 +299,10 @@ namespace OpenUtau.Core.Render {
             // The note pitch as steps, before vibrato and bends: for expression graphs to tell vibrato from pitch
             // bends, and where rendered pitch falls back to.
             float[]? pitchesBeforeVibrato = source.ExpressionGraph != null ? pitches.ToArray() : null;
-            // Vibrato
+            // Vibrato (skip notes bound to VPIT — those modulate vocoderPitch later)
             foreach (int noteIdx in uNotes) {
                 var note = notesOf[noteIdx];
-                if (note.Vibrato.Length <= 0) {
+                if (note.Vibrato.Length <= 0 || note.VibratoToVpit) {
                     continue;
                 }
                 int startIndex = Math.Max(0, (int)Math.Ceiling((float)(note.Position - pitchStart) / pitchInterval));
@@ -531,6 +540,24 @@ namespace OpenUtau.Core.Render {
                     default:
                         curves.Add(Tuple.Create(curve.Abbr,curveSampled));
                         break;
+                }
+            }
+            // Vibrato bound to VPIT: add cents onto vocoder pitch (acoustic stays flat).
+            foreach (int noteIdx in uNotes) {
+                var note = notesOf[noteIdx];
+                if (!note.VibratoToVpit || note.Vibrato.Length <= 0 || note.DurationMs <= 0) {
+                    continue;
+                }
+                if (vocoderPitch == null) {
+                    vocoderPitch = new float[pitches.Length];
+                }
+                int startIndex = Math.Max(0, (int)Math.Ceiling((float)(note.Position - pitchStart) / pitchInterval));
+                int endIndex = Math.Min(pitches.Length, (note.End - pitchStart) / pitchInterval);
+                float nPeriod = (float)(note.Vibrato.Period / note.DurationMs);
+                for (int i = startIndex; i < endIndex; ++i) {
+                    float nPos = (float)(pitchStart + i * pitchInterval - note.Position) / note.Duration;
+                    var point = note.Vibrato.Evaluate(nPos, nPeriod, note);
+                    vocoderPitch[i] += point.Y * 100 - note.AdjustedTone * 100;
                 }
             }
             // Linking vibrato and volume

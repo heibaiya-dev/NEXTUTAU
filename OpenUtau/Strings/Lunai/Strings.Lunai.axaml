@@ -27,6 +27,7 @@
   <system:String x:Key="dialogs.doublevocal.step.timings">Randomizing phoneme timings and warping pitch...</system:String>
   <system:String x:Key="context.note.acousticretake">Acoustic Retake</system:String>
   <system:String x:Key="shortcut.context.note.acousticretake">Acoustic Retake</system:String>
+  <system:String x:Key="pianoroll.menu.notes.vibratotovpit">Bind vibrato to vocoder pitch (VPIT)</system:String>
 
   <system:String x:Key="dialogs.about.close">Close</system:String>
   <system:String x:Key="dialogs.about.contributors.embedded">Showing the embedded contributor list.</system:String>
@@ -36,7 +37,7 @@
   <system:String x:Key="dialogs.about.contributors.unavailable">Could not load contributors. Check your internet connection and try again.</system:String>
   <system:String x:Key="dialogs.about.contributors.updated">Contributor list updated from GitHub.</system:String>
   <system:String x:Key="dialogs.about.contributors.upstream">OpenUtau ({0})</system:String>
-  <system:String x:Key="dialogs.about.github.lunai">OpenUtau Lunai on GitHub</system:String>
+  <system:String x:Key="dialogs.about.github.nextutau">NEXTUTAU on GitHub</system:String>
   <system:String x:Key="dialogs.about.github.upstream">OpenUtau on GitHub</system:String>
   <system:String x:Key="dialogs.about.license">OpenUtau and OpenUtau Lunai are free open-source software under the MIT license.</system:String>
   <system:String x:Key="dialogs.about.lunai.message">You are running OpenUtau Lunai, a fork aimed at making DiffSinger easier and more enjoyable to use. Classic UTAU banks and all other voicebank types OpenUtau already supports still work as usual. It also includes many features from upstream pull requests that are not yet released or merged into the original OpenUtau.</system:String>
@@ -314,6 +315,11 @@ You can still open it. Unknown fields from the newer format may be ignored, and 
   <system:String x:Key="progress.diffsinger.loading.vocoder">loading vocoder…</system:String>
   <system:String x:Key="progress.diffsinger.loading.acoustic">loading acoustic model…</system:String>
   <system:String x:Key="progress.diffsinger.loading.variance">loading variance model…</system:String>
+  <system:String x:Key="progress.splash.starting">Starting…</system:String>
+  <system:String x:Key="progress.splash.tools">Loading resamplers and wavtools…</system:String>
+  <system:String x:Key="progress.splash.plugins">Loading plugins…</system:String>
+  <system:String x:Key="progress.splash.audio">Initializing audio…</system:String>
+  <system:String x:Key="progress.splash.ui">Opening editor…</system:String>
 
   <system:String x:Key="errors.unhandled.message">An unexpected error occurred. The application will try to continue. Save your work if you can.</system:String>
   <system:String x:Key="errors.unhandled.fatal">A fatal error occurred and OpenUtau Lunai must close. Details were written to the log.</system:String>

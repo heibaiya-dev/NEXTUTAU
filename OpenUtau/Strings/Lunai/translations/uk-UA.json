@@ -8,7 +8,7 @@
   "dialogs.about.contributors.unavailable": "Не вдалося завантажити список. Перевірте з’єднання з інтернетом і спробуйте знову.",
   "dialogs.about.contributors.updated": "Список учасників оновлено з GitHub.",
   "dialogs.about.contributors.upstream": "OpenUtau ({0})",
-  "dialogs.about.github.lunai": "OpenUtau Lunai на GitHub",
+  "dialogs.about.github.nextutau": "NEXTUTAU на GitHub",
   "dialogs.about.github.upstream": "OpenUtau на GitHub",
   "dialogs.about.license": "OpenUtau та OpenUtau Lunai — вільне програмне забезпечення з відкритим кодом за ліцензією MIT.",
   "dialogs.about.lunai.message": "Ви використовуєте OpenUtau Lunai — форк, створений, щоб зробити DiffSinger зручнішим і приємнішим у роботі. Класичні банки UTAU та всі інші типи голосових бібліотек, які вже підтримує OpenUtau, працюють як раніше. Також включено багато функцій із pull request’ів upstream, які ще не випущені або не злиті в оригінальний OpenUtau.",
@@ -338,5 +338,10 @@
   "progress.stoprender": "Stop current render",
   "progress.diffsinger.loading.vocoder": "loading vocoder…",
   "progress.diffsinger.loading.acoustic": "loading acoustic model…",
-  "progress.diffsinger.loading.variance": "loading variance model…"
+  "progress.diffsinger.loading.variance": "loading variance model…",
+  "progress.splash.starting": "Запуск…",
+  "progress.splash.tools": "Завантаження ресемплерів і wavtools…",
+  "progress.splash.plugins": "Завантаження плагінів…",
+  "progress.splash.audio": "Ініціалізація звуку…",
+  "progress.splash.ui": "Відкриття редактора…"
 }

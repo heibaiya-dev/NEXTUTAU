@@ -175,6 +175,7 @@ namespace OpenUtau.Core.Util {
         public static void Load() {
             try {
                 PathManager.Inst.TryMigratePortableFromTfmOutputFolders();
+                PathManager.Inst.TryMigrateVelopackPortableFromDocuments();
                 PathManager.Inst.TryMigrateFromLegacyOpenUtau();
                 if (File.Exists(PathManager.Inst.PrefsFilePath)) {
                     var json = File.ReadAllText(PathManager.Inst.PrefsFilePath, Encoding.UTF8);
@@ -762,6 +763,9 @@ errors.txt
 ";
             public string RecoveryPath = string.Empty;
             public bool DetachPianoRoll = false;
+
+            /// <summary>Connect DAW plugin instances as soon as they are advertised.</summary>
+            public bool DawAutoConnect = false;
 
             // ----- Mix FX (post-processing) -----
             // Per-track FX state lives in UTrack.MixFx and the project ustx.

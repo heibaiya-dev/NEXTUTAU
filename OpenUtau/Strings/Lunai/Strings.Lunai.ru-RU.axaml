@@ -27,6 +27,7 @@
   <system:String x:Key="dialogs.doublevocal.step.timings">Рандомизация таймингов и варп питча...</system:String>
   <system:String x:Key="context.note.acousticretake">Ретейк акустики</system:String>
   <system:String x:Key="shortcut.context.note.acousticretake">Ретейк акустики</system:String>
+  <system:String x:Key="pianoroll.menu.notes.vibratotovpit">Привязать вибрато к VPIT</system:String>
 
   <system:String x:Key="dialogs.about.close">Закрыть</system:String>
   <system:String x:Key="dialogs.about.contributors.embedded">Показан встроенный список контрибьюторов.</system:String>
@@ -36,7 +37,7 @@
   <system:String x:Key="dialogs.about.contributors.unavailable">Не удалось загрузить список. Проверьте интернет и попробуйте снова.</system:String>
   <system:String x:Key="dialogs.about.contributors.updated">Список контрибьюторов обновлён с GitHub.</system:String>
   <system:String x:Key="dialogs.about.contributors.upstream">OpenUtau ({0})</system:String>
-  <system:String x:Key="dialogs.about.github.lunai">OpenUtau Lunai на GitHub</system:String>
+  <system:String x:Key="dialogs.about.github.nextutau">NEXTUTAU на GitHub</system:String>
   <system:String x:Key="dialogs.about.github.upstream">OpenUtau на GitHub</system:String>
   <system:String x:Key="dialogs.about.license">OpenUtau и OpenUtau Lunai распространяются как свободное ПО с открытым исходным кодом по лицензии MIT.</system:String>
   <system:String x:Key="dialogs.about.lunai.message">Вы используете OpenUtau Lunai, форк, который делает работу с DiffSinger проще и удобнее. Классические банки UTAU и все остальные типы голосовых библиотек, которые уже поддерживает OpenUtau, работают как обычно. Также включены многие функции из пулл-реквестов оригинального репозитория, которые ещё не выпущены или не влиты в основной OpenUtau.</system:String>
@@ -129,6 +130,14 @@
   <system:String x:Key="lunai.outdated">Устаревшая версия</system:String>
   <system:String x:Key="lunai.refresh">Обновить</system:String>
   <system:String x:Key="lunai.search">Поиск...</system:String>
+  <system:String x:Key="tracks.searchsinger">Поиск певцов</system:String>
+  <system:String x:Key="tracks.nosingermatch">Певцов не найдено</system:String>
+  <system:String x:Key="dawintegration.autoconnect">Подключать автоматически</system:String>
+  <system:String x:Key="dawintegration.autoconnect.tooltip">Подключать каждый экземпляр OpenUtau Bridge сразу, как только он появится в DAW, без открытия этого окна. Проект нужно сначала сохранить. Плагин, отключённый здесь, остаётся отключённым, пока его снова не загрузят.</system:String>
+  <system:String x:Key="dawintegration.connectall">Подключить все</system:String>
+  <system:String x:Key="dawintegration.connectall.failed">Не удалось подключить {0} плагин(ов): {1}</system:String>
+  <system:String x:Key="menu.file.exportmixdownrange">Свести выбранный диапазон в WAV</system:String>
+  <system:String x:Key="menu.file.exportwavrangeto">Экспорт WAV выбранного диапазона в...</system:String>
   <system:String x:Key="lunai.section.installed">Установленные</system:String>
   <system:String x:Key="lunai.section.notinstalled">Не установленные</system:String>
   <system:String x:Key="lunai.section.updatesavailable">Доступны обновления</system:String>
@@ -318,6 +327,11 @@
   <system:String x:Key="progress.diffsinger.loading.vocoder">загрузка vocoder…</system:String>
   <system:String x:Key="progress.diffsinger.loading.acoustic">загрузка acoustic…</system:String>
   <system:String x:Key="progress.diffsinger.loading.variance">загрузка variance…</system:String>
+  <system:String x:Key="progress.splash.starting">Запуск…</system:String>
+  <system:String x:Key="progress.splash.tools">Загрузка ресэмплеров и wavtools…</system:String>
+  <system:String x:Key="progress.splash.plugins">Загрузка плагинов…</system:String>
+  <system:String x:Key="progress.splash.audio">Инициализация звука…</system:String>
+  <system:String x:Key="progress.splash.ui">Открытие редактора…</system:String>
 
   <system:String x:Key="errors.unhandled.message">Произошла непредвиденная ошибка. Программа попытается продолжить работу. По возможности сохраните проект.</system:String>
   <system:String x:Key="errors.unhandled.fatal">Произошла критическая ошибка, OpenUtau Lunai будет закрыт. Подробности записаны в лог.</system:String>

@@ -34,7 +34,7 @@
   <system:String x:Key="dialogs.about.contributors.unavailable">Tidak dapat memuat kontributor. Periksa koneksi internet Anda dan coba lagi.</system:String>
   <system:String x:Key="dialogs.about.contributors.updated">Daftar kontributor diperbarui dari GitHub.</system:String>
   <system:String x:Key="dialogs.about.contributors.upstream">OpenUtau ({0})</system:String>
-  <system:String x:Key="dialogs.about.github.lunai">OpenUtau Lunai di GitHub</system:String>
+  <system:String x:Key="dialogs.about.github.nextutau">NEXTUTAU di GitHub</system:String>
   <system:String x:Key="dialogs.about.github.upstream">OpenUtau di GitHub</system:String>
   <system:String x:Key="dialogs.about.license">OpenUtau dan OpenUtau Lunai adalah perangkat lunak sumber terbuka gratis di bawah lisensi MIT.</system:String>
   <system:String x:Key="dialogs.about.lunai.message">Anda menjalankan OpenUtau Lunai, fork yang bertujuan membuat DiffSinger lebih mudah dan lebih menyenangkan digunakan. Bank UTAU klasik dan semua jenis voicebank lain yang sudah didukung OpenUtau tetap berfungsi seperti biasa. Juga menyertakan banyak fitur dari pull request upstream yang belum dirilis atau digabungkan ke OpenUtau asli.</system:String>

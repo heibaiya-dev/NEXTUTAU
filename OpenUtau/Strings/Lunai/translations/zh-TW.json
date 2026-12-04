@@ -8,7 +8,7 @@
   "dialogs.about.contributors.unavailable": "無法載入貢獻者。請檢查網路連線後再試一次。",
   "dialogs.about.contributors.updated": "已從 GitHub 更新貢獻者清單。",
   "dialogs.about.contributors.upstream": "OpenUtau ({0})",
-  "dialogs.about.github.lunai": "GitHub 上的 OpenUtau Lunai",
+  "dialogs.about.github.nextutau": "NEXTUTAU 開源儲存庫",
   "dialogs.about.github.upstream": "GitHub 上的 OpenUtau",
   "dialogs.about.license": "OpenUtau 與 OpenUtau Lunai 皆為採用 MIT 授權的免費開源軟體。",
   "dialogs.about.lunai.message": "您正在執行 OpenUtau Lunai，這是一個旨在讓 DiffSinger 更易用、更愉快的分支。經典 UTAU 音源以及 OpenUtau 已支援的其他類型音源均可照常使用。此外還包含許多尚未發布或合併到原始 OpenUtau 的上游拉取請求中的功能。",

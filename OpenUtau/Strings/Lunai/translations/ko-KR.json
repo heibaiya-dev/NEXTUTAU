@@ -8,7 +8,7 @@
   "dialogs.about.contributors.unavailable": "기여자를 불러올 수 없습니다. 인터넷 연결을 확인한 후 다시 시도하세요.",
   "dialogs.about.contributors.updated": "GitHub에서 기여자 목록을 업데이트했습니다.",
   "dialogs.about.contributors.upstream": "OpenUtau ({0})",
-  "dialogs.about.github.lunai": "GitHub의 OpenUtau Lunai",
+  "dialogs.about.github.nextutau": "GitHub의 NEXTUTAU",
   "dialogs.about.github.upstream": "GitHub의 OpenUtau",
   "dialogs.about.license": "OpenUtau와 OpenUtau Lunai는 MIT 라이선스의 무료 오픈 소스 소프트웨어입니다.",
   "dialogs.about.lunai.message": "현재 실행 중인 프로그램은 OpenUtau Lunai입니다. DiffSinger를 더 쉽고 즐겁게 쓰도록 만든 포크입니다. 기존 UTAU 음원과 OpenUtau가 이미 지원하는 다른 보이스뱅크 유형도 그대로 사용할 수 있습니다. 또한 원본 OpenUtau에 아직 출시·병합되지 않은 업스트림 풀 리퀘스트의 기능도 많이 포함되어 있습니다.",

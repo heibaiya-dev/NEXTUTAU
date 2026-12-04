@@ -8,7 +8,7 @@
   "dialogs.about.contributors.unavailable": "Tekijöitä ei voitu ladata. Tarkista internetyhteys ja yritä uudelleen.",
   "dialogs.about.contributors.updated": "Tekijäluettelo päivitetty GitHubista.",
   "dialogs.about.contributors.upstream": "OpenUtau ({0})",
-  "dialogs.about.github.lunai": "OpenUtau Lunai GitHubissa",
+  "dialogs.about.github.nextutau": "NEXTUTAU GitHubissa",
   "dialogs.about.github.upstream": "OpenUtau GitHubissa",
   "dialogs.about.license": "OpenUtau ja OpenUtau Lunai ovat ilmaisia avoimen lähdekoodin ohjelmistoja MIT-lisenssillä.",
   "dialogs.about.lunai.message": "Käytät OpenUtau Lunaita, haarautumaa, jonka tavoitteena on tehdä DiffSingeristä helpompi ja miellyttävämpi käyttää. Klassiset UTAU-pankit ja kaikki muut OpenUtaun jo tukemat äänipankkityypit toimivat edelleen normaalisti. Mukana on myös monia ominaisuuksia upstream-pull requesteista, joita ei ole vielä julkaistu tai yhdistetty alkuperäiseen OpenUtauhun.",

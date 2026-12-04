@@ -9,10 +9,6 @@ using ReactiveUI.SourceGenerators;
 
 namespace OpenUtau.App.ViewModels {
     public partial class AboutViewModel : ViewModelBase {
-        public const string LunaiRepository = "keirokeer/OpenUtau-lunai";
-
-        public string AppVersion => $"v{AppReleaseVersion.Label}";
-        public bool IsDarkMode => ThemeManager.IsDarkMode;
         [Reactive] public partial string SectionTitle { get; private set; } = string.Empty;
         [Reactive] public partial string StatusText { get; private set; } = string.Empty;
         public ObservableCollectionExtended<ContributorEntry> Contributors { get; } = new();
@@ -54,8 +50,8 @@ namespace OpenUtau.App.ViewModels {
             OS.OpenWeb($"https://github.com/{ContributorsCatalog.Repository}");
         }
 
-        public void OpenLunaiRepository() {
-            OS.OpenWeb($"https://github.com/{LunaiRepository}");
+        public void OpenNextUtauRepository() {
+            OS.OpenWeb(UpdaterViewModel.NextUtauRepoUrl);
         }
     }
 }

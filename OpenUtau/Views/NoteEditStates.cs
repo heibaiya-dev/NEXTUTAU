@@ -147,6 +147,8 @@ namespace OpenUtau.App.Views {
         private int startPosition;
         private PinPhonemesCommand? pinPhonemes;
         private bool duplicated = true;
+        private bool playTone;
+        private int activeTone;
         protected override bool ShowValueTip => false;
         protected override string? commandNameKey => commandNameKeyLocal;
         private string commandNameKeyLocal = "command.note.move";
@@ -158,6 +160,7 @@ namespace OpenUtau.App.Views {
             UNote note,
             bool duplicate = false) : base(control, vm, valueTip) {
             this.note = note;
+            this.playTone = vm.NotesViewModel.PlayTone;
             if (duplicate) {
                 this.duplicated = false;
                 commandNameKeyLocal = "command.note.duplicate";
@@ -172,6 +175,13 @@ namespace OpenUtau.App.Views {
             var notesVm = vm.NotesViewModel;
             xOffset = point.X - notesVm.TickToneToPoint(note.position, 0).X;
             startPosition = note.position;
+            if (playTone) {
+                if (PlaybackManager.Inst.PlayingMaster) {
+                    PlaybackManager.Inst.StopPlayback();
+                }
+                activeTone = note.tone;
+                PlaybackManager.Inst.PlayTone(MusicMath.ToneToFreq(note.tone));
+            }
         }
         public override void Update(IPointer pointer, Point point) {
             var delta = point - startPoint;
@@ -215,6 +225,15 @@ namespace OpenUtau.App.Views {
             }
             deltaTick = Math.Clamp(deltaTick, minDeltaTick, maxDeltaTick);
 
+            if (playTone) {
+                int tone = notesVm.PointToTone(point);
+                if (activeTone != tone) {
+                    PlaybackManager.Inst.EndTone(MusicMath.ToneToFreq(activeTone));
+                    PlaybackManager.Inst.PlayTone(MusicMath.ToneToFreq(tone));
+                    activeTone = tone;
+                }
+            }
+
             if (deltaTone == 0 && deltaTick == 0) {
                 return;
             }
@@ -241,6 +260,9 @@ namespace OpenUtau.App.Views {
         public override void End(IPointer pointer, Point point) {
             base.End(pointer, point);
             pinPhonemes?.Release();
+            if (playTone) {
+                PlaybackManager.Inst.EndTone(MusicMath.ToneToFreq(activeTone));
+            }
         }
     }
 
@@ -774,7 +796,14 @@ namespace OpenUtau.App.Views {
             this.descriptor = descriptor;
         }
         public override void Begin(IPointer pointer, Point point) {
-            base.Begin(pointer, point);
+            pointer.Capture(control);
+            startPoint = point;
+            // Defer Validate/PhraseSource/NotesRefresh until mouse-up — live curve strokes
+            // otherwise fire hundreds of full refresh cycles per drag.
+            DocManager.Inst.StartUndoGroup(commandNameKey, deferValidate: true);
+            if (ShowValueTip) {
+                valueTip.ShowValueTip();
+            }
             firstPoint = point;
             lastPoint = point;
             startValue = 0;
@@ -940,7 +969,12 @@ namespace OpenUtau.App.Views {
             this.mouseButton = mouseButton;
         }
         public override void Begin(IPointer pointer, Point point) {
-            base.Begin(pointer, point);
+            pointer.Capture(control);
+            startPoint = point;
+            DocManager.Inst.StartUndoGroup(commandNameKey, deferValidate: true);
+            if (ShowValueTip) {
+                valueTip.ShowValueTip();
+            }
             lastPoint = point;
         }
         public override void Update(IPointer pointer, Point point) {
@@ -1848,7 +1882,12 @@ namespace OpenUtau.App.Views {
             drawsOverride = PitchTarget.DrawsOverride(vm.NotesViewModel);
         }
         public override void Begin(IPointer pointer, Point point) {
-            base.Begin(pointer, point);
+            pointer.Capture(control);
+            startPoint = point;
+            // Same as expression curve drag: defer Validate so each stroke sample
+            // does not cancel/restart prerender (which surfaced as random
+            // "operation was canceled" dialogs).
+            DocManager.Inst.StartUndoGroup(commandNameKey, deferValidate: true);
             lastPoint = point;
         }
         public override void Update(IPointer pointer, Point point) {
@@ -1891,51 +1930,130 @@ namespace OpenUtau.App.Views {
     }
 
     /// <summary>
-    /// Draw absolute heard pitch via VPIT: mouse Y is the target pitch,
-    /// independent of the existing pitch curve shape (unlike PITD draw).
+    /// Draw absolute heard pitch via VPIT: mouse Y is the target pitch.
+    /// Stroke is previewed live as a single-valued curve (one pitch per tick);
+    /// VPIT is computed from base final pitch on mouse-up.
     /// </summary>
     class DrawVocoderPitchState : NoteEditState {
         protected override bool ShowValueTip => false;
         protected override string? commandNameKey => "command.pitch.draw";
-        double? lastBasePitch;
-        Point lastPoint;
+        private readonly Polyline previewLine;
+        /// <summary>tick → target pitch cents; always a function of tick (no self-crossing).</summary>
+        private readonly SortedDictionary<int, double> curve = new();
+        private int? lastTick;
+        const int step = 5;
 
         public DrawVocoderPitchState(
             Control control,
             PianoRollViewModel vm,
-            IValueTip valueTip) : base(control, vm, valueTip) { }
+            IValueTip valueTip,
+            Polyline previewLine) : base(control, vm, valueTip) {
+            this.previewLine = previewLine;
+        }
 
         public override void Begin(IPointer pointer, Point point) {
-            base.Begin(pointer, point);
-            lastPoint = point;
+            pointer.Capture(control);
+            startPoint = point;
+            curve.Clear();
+            lastTick = null;
+            AppendStroke(point);
+            previewLine.Stroke = ThemeManager.VocoderPitchBrush;
+            previewLine.StrokeDashArray = null; // solid (shared PitchPreviewLine is dashed for other tools)
+            previewLine.IsVisible = true;
+            RefreshPreview();
         }
 
         public override void Update(IPointer pointer, Point point) {
             if (vm.NotesViewModel.Part == null) {
                 return;
             }
-            int tick = vm.NotesViewModel.PointToTick(point);
-            var samplePoint = vm.NotesViewModel.TickToneToPoint(
-                (int)Math.Round(tick / 5.0) * 5,
-                vm.NotesViewModel.PointToToneDouble(point));
-            double? basePitch = vm.NotesViewModel.HitTest.SampleFinalPitch(samplePoint);
-            if (basePitch == null) {
+            AppendStroke(point);
+            RefreshPreview();
+        }
+
+        public override void End(IPointer pointer, Point point) {
+            AppendStroke(point);
+            ApplyStroke();
+            HidePreview();
+            pointer.Capture(null);
+        }
+
+        static int SnapTick(int tick) => (int)Math.Round(tick / (double)step) * step;
+
+        void AppendStroke(Point point) {
+            var notesVm = vm.NotesViewModel;
+            int tick = SnapTick(notesVm.PointToTick(point));
+            double pitchCents = notesVm.PointToToneDouble(point) * 100;
+            if (lastTick != null && lastTick.Value != tick) {
+                int t0 = lastTick.Value;
+                if (!curve.TryGetValue(t0, out double p0)) {
+                    p0 = pitchCents;
+                }
+                int dt = tick - t0;
+                int dir = Math.Sign(dt);
+                // Fill/overwrite the span (left or right) so the curve stays a
+                // single-valued function of tick — no truncate, or leftward
+                // drawing would delete the points just written.
+                for (int t = t0 + dir * step; dir > 0 ? t < tick : t > tick; t += dir * step) {
+                    double u = (t - t0) / (double)dt;
+                    curve[t] = p0 + (pitchCents - p0) * u;
+                }
+            }
+            curve[tick] = pitchCents;
+            lastTick = tick;
+        }
+
+        void RefreshPreview() {
+            var notesVm = vm.NotesViewModel;
+            var pts = new Points();
+            foreach (var (tick, pitchCents) in curve) {
+                pts.Add(notesVm.TickToneToPoint(tick, pitchCents / 100.0 - 0.5));
+            }
+            previewLine.Points = pts;
+        }
+
+        void HidePreview() {
+            previewLine.IsVisible = false;
+            previewLine.Points.Clear();
+            // Restore shared PitchPreviewLine defaults for line / S-curve / sine tools.
+            // ClearValue would wipe the XAML Stroke and leave later previews invisible.
+            PitchCurveState.ResetPreviewLineStyle(previewLine);
+        }
+
+        void ApplyStroke() {
+            var notesVm = vm.NotesViewModel;
+            if (notesVm.Part == null || curve.Count == 0) {
                 return;
             }
-            double tone = vm.NotesViewModel.PointToToneDouble(point);
-            // Absolute target: VPIT cents so that pitches + VPIT == mouse tone.
-            int y = (int)Math.Round(tone * 100 - basePitch.Value);
-            int lastY = (int)Math.Round(tone * 100 - (lastBasePitch ?? basePitch.Value));
-            DocManager.Inst.ExecuteCmd(new SetCurveCommand(
-                vm.NotesViewModel.Project,
-                vm.NotesViewModel.Part,
-                Core.DiffSinger.DiffSingerUtils.VPIT,
-                tick,
-                y,
-                vm.NotesViewModel.PointToTick(lastBasePitch == null ? point : lastPoint),
-                lastY, withinPart: true));
-            lastBasePitch = basePitch;
-            lastPoint = point;
+            DocManager.Inst.StartUndoGroup(commandNameKey, deferValidate: true);
+            try {
+                int? prevTick = null;
+                int prevY = 0;
+                foreach (var (tick, pitchCents) in curve) {
+                    var samplePoint = notesVm.TickToneToPoint(tick, pitchCents / 100.0);
+                    double? basePitch = notesVm.HitTest.SampleFinalPitch(samplePoint)
+                        ?? notesVm.HitTest.SamplePitch(samplePoint);
+                    if (basePitch == null) {
+                        continue;
+                    }
+                    int y = (int)Math.Round(pitchCents - basePitch.Value);
+                    if (prevTick == null) {
+                        DocManager.Inst.ExecuteCmd(new SetCurveCommand(
+                            notesVm.Project, notesVm.Part,
+                            Core.DiffSinger.DiffSingerUtils.VPIT,
+                            tick, y, tick, y, withinPart: true));
+                    } else {
+                        DocManager.Inst.ExecuteCmd(new SetCurveCommand(
+                            notesVm.Project, notesVm.Part,
+                            Core.DiffSinger.DiffSingerUtils.VPIT,
+                            tick, y, prevTick.Value, prevY, withinPart: true));
+                    }
+                    prevTick = tick;
+                    prevY = y;
+                }
+            } finally {
+                DocManager.Inst.EndUndoGroup();
+            }
         }
     }
 
@@ -2056,6 +2174,7 @@ namespace OpenUtau.App.Views {
         public void HidePreview() {
             previewLine.IsVisible = false;
             previewLine.Points.Clear();
+            ResetPreviewLineStyle(previewLine);
         }
 
         /// <summary>Called by PianoRoll to cancel the edit (e.g. right-click during adjusting).</summary>
@@ -2067,7 +2186,17 @@ namespace OpenUtau.App.Views {
         }
 
         private void ShowPreview() {
+            ResetPreviewLineStyle(previewLine);
             previewLine.IsVisible = true;
+        }
+
+        /// <summary>
+        /// Shared PitchPreviewLine defaults (dashed AccentBrush1). VPIT uses a solid
+        /// vocoder brush and must restore these so curve tools stay visible.
+        /// </summary>
+        public static void ResetPreviewLineStyle(Polyline previewLine) {
+            previewLine.Stroke = ThemeManager.AccentBrush1;
+            previewLine.StrokeDashArray = new Avalonia.Collections.AvaloniaList<double> { 4, 2 };
         }
 
         private void InitDefaultParams() {

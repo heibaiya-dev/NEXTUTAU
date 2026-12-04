@@ -34,7 +34,7 @@
   <system:String x:Key="dialogs.about.contributors.unavailable">Não foi possível carregar os colaboradores. Verifique sua conexão com a Internet e tente novamente.</system:String>
   <system:String x:Key="dialogs.about.contributors.updated">Lista de colaboradores atualizada do GitHub.</system:String>
   <system:String x:Key="dialogs.about.contributors.upstream">OpenUtau ({0})</system:String>
-  <system:String x:Key="dialogs.about.github.lunai">OpenUtau Lunai no GitHub</system:String>
+  <system:String x:Key="dialogs.about.github.nextutau">NEXTUTAU no GitHub</system:String>
   <system:String x:Key="dialogs.about.github.upstream">OpenUtau no GitHub</system:String>
   <system:String x:Key="dialogs.about.license">OpenUtau e OpenUtau Lunai são softwares livres e de código aberto sob a licença MIT.</system:String>
   <system:String x:Key="dialogs.about.lunai.message">Você está executando o OpenUtau Lunai, um fork voltado a tornar o DiffSinger mais fácil e agradável de usar. Bancos de voz UTAU clássicos e todos os outros tipos de voicebank já compatíveis com o OpenUtau continuam funcionando normalmente. Ele também inclui muitos recursos de pull requests upstream que ainda não foram lançados ou integrados ao OpenUtau original.</system:String>

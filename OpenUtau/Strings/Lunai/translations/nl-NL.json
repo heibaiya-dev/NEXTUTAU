@@ -8,7 +8,7 @@
   "dialogs.about.contributors.unavailable": "De bijdragers konden niet worden geladen. Controleer uw internetverbinding en probeer het opnieuw.",
   "dialogs.about.contributors.updated": "Lijst met bijdragers bijgewerkt vanaf GitHub.",
   "dialogs.about.contributors.upstream": "OpenUtau ({0})",
-  "dialogs.about.github.lunai": "OpenUtau Lunai op GitHub",
+  "dialogs.about.github.nextutau": "NEXTUTAU op GitHub",
   "dialogs.about.github.upstream": "OpenUtau op GitHub",
   "dialogs.about.license": "OpenUtau en OpenUtau Lunai zijn vrije opensourcesoftware onder de MIT-licentie.",
   "dialogs.about.lunai.message": "U gebruikt OpenUtau Lunai, een fork die DiffSinger eenvoudiger en prettiger in gebruik maakt. Klassieke UTAU-banken en alle andere voicebanktypen die OpenUtau al ondersteunt, werken gewoon zoals altijd. Ook bevat het veel functies uit upstream-pullrequests die nog niet zijn uitgebracht of samengevoegd met het oorspronkelijke OpenUtau.",

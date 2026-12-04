@@ -22,6 +22,7 @@ using OpenUtau.App.ViewModels;
 using OpenUtau.Classic;
 using OpenUtau.Core;
 using OpenUtau.Core.Analysis;
+using OpenUtau.Core.DawIntegration;
 using OpenUtau.Core.DiffSinger;
 using OpenUtau.Core.Editing;
 using OpenUtau.Core.Format;
@@ -67,6 +68,7 @@ namespace OpenUtau.App.Views {
 
         // Time range selection state
         private bool isSelectingRange;
+        private bool rangeSelectDragged;
         private Point rangeSelectStartPoint = default;
         private const double RangeSelectThreshold = 5; // pixels
 
@@ -104,6 +106,8 @@ namespace OpenUtau.App.Views {
             };
             Log.Information("Initialized main window component.");
 
+            DawAutoConnector.Inst.Enabled = Preferences.Default.DawAutoConnect;
+
             var smoothViewport = new SmoothViewport(this);
             hScroll = smoothViewport.Scroll(TracksHScrollBar);
             vScroll = smoothViewport.Scroll(VScrollBar);
@@ -129,11 +133,22 @@ namespace OpenUtau.App.Views {
                         PlaybackManager.Inst.UpdatePlayPos();
                     }
                     var pvm = viewModel.PlaybackViewModel;
+                    bool wasPlaying = pvm.IsPlaying;
+                    bool wasHighlight = pvm.ShowPlayPosHighlight;
                     pvm.PollPlaybackActiveChanged();
-                    pvm.RaisePropertyChanged(nameof(pvm.IsPlaying));
-                    pvm.RaisePropertyChanged(nameof(pvm.ShowPlayPosHighlight));
-                    notesVm?.RefreshPlaybackHighlightVisibility();
-                    viewModel.TracksViewModel.RefreshPlaybackHighlightVisibility();
+                    bool playing = PlaybackManager.Inst.PlayingMaster
+                        || PlaybackManager.Inst.StartingToPlay;
+                    if (pvm.IsPlaying != wasPlaying) {
+                        pvm.RaisePropertyChanged(nameof(pvm.IsPlaying));
+                    }
+                    if (pvm.ShowPlayPosHighlight != wasHighlight) {
+                        pvm.RaisePropertyChanged(nameof(pvm.ShowPlayPosHighlight));
+                    }
+                    if (playing) {
+                        notesVm?.RefreshPlaybackHighlightVisibility();
+                        viewModel.TracksViewModel.RefreshPlaybackHighlightVisibility();
+                    }
+                    // Always poll meters: while paused/stopped UpdatePlaybackLevel decays toward 0.
                     trackHeaderCanvas?.UpdatePlaybackLevels();
                     notesVm?.SmoothScrollStepFallback();
                     notesVm?.PitchFollowAnimationStepFallback();
@@ -662,6 +677,34 @@ namespace OpenUtau.App.Views {
                 this, "menu.file.exportmixdown", FilePicker.WAV);
             if (!string.IsNullOrEmpty(file)) {
                 await PlaybackManager.Inst.RenderMixdown(project, file);
+            }
+        }
+
+        async void OnMenuExportMixdownRange(object sender, RoutedEventArgs args) {
+            var project = DocManager.Inst.Project;
+            int startTick = DocManager.Inst.rangeStartTick;
+            int endTick = DocManager.Inst.rangeEndTick;
+            if (endTick <= startTick) {
+                return;
+            }
+            var file = await FilePicker.SaveFileAboutProject(
+                this, "menu.file.exportmixdownrange", FilePicker.WAV);
+            if (!string.IsNullOrEmpty(file)) {
+                await PlaybackManager.Inst.RenderMixdown(project, file, startTick, endTick);
+            }
+        }
+
+        async void OnMenuExportWavRangeTo(object sender, RoutedEventArgs args) {
+            var project = DocManager.Inst.Project;
+            int startTick = DocManager.Inst.rangeStartTick;
+            int endTick = DocManager.Inst.rangeEndTick;
+            if (endTick <= startTick) {
+                return;
+            }
+            var file = await FilePicker.SaveFileAboutProject(
+                this, "menu.file.exportwavrangeto", FilePicker.WAV);
+            if (!string.IsNullOrEmpty(file)) {
+                await PlaybackManager.Inst.RenderToFiles(project, file, startTick, endTick);
             }
         }
 
@@ -1377,6 +1420,7 @@ namespace OpenUtau.App.Views {
                 viewModel.PlaybackViewModel.MovePlayPos(left);
             } else if (point.Properties.IsRightButtonPressed) {
                 isSelectingRange = true;
+                rangeSelectDragged = false;
                 rangeSelectStartPoint = point.Position;
                 viewModel.RefreshTimelineContextMenu(viewModel.TracksViewModel.PointToTick(point.Position));
             }
@@ -1391,6 +1435,7 @@ namespace OpenUtau.App.Views {
             } else if (point.Properties.IsRightButtonPressed && isSelectingRange) {
                 double dx = Math.Abs(point.Position.X - rangeSelectStartPoint.X);
                 if (dx >= RangeSelectThreshold) {
+                    rangeSelectDragged = true;
                     UpdateRangeSelection(point.Position);
                 }
             }
@@ -1404,10 +1449,18 @@ namespace OpenUtau.App.Views {
                 var point = args.GetCurrentPoint(control);
                 double dx = Math.Abs(point.Position.X - rangeSelectStartPoint.X);
                 if (dx >= RangeSelectThreshold) {
+                    rangeSelectDragged = true;
                     UpdateRangeSelection(point.Position);
                 }
             }
             args.Pointer.Capture(null);
+        }
+
+        public void TimelineContextMenuOpening(object sender, CancelEventArgs args) {
+            if (rangeSelectDragged) {
+                rangeSelectDragged = false;
+                args.Cancel = true;
+            }
         }
 
         public void TimelineDoubleTapped(object sender, TappedEventArgs args) {

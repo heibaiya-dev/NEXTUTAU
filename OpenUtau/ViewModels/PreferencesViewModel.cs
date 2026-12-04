@@ -926,6 +926,7 @@ namespace OpenUtau.App.ViewModels {
                 });
             this.WhenAnyValue(vm => vm.ThemeColorTemperature)
                 .Skip(1)
+                .Throttle(TimeSpan.FromMilliseconds(25))
                 .ObserveOn(AvaloniaUiScheduler.Instance)
                 .Subscribe(temp => {
                     var clamped = ThemeTemperature.Clamp(temp);
@@ -942,6 +943,7 @@ namespace OpenUtau.App.ViewModels {
                 });
             this.WhenAnyValue(vm => vm.ThemeTintAmount)
                 .Skip(1)
+                .Throttle(TimeSpan.FromMilliseconds(25))
                 .ObserveOn(AvaloniaUiScheduler.Instance)
                 .Subscribe(amount => {
                     var clamped = ThemeTint.ClampAmount(amount);
@@ -958,6 +960,7 @@ namespace OpenUtau.App.ViewModels {
                 });
             this.WhenAnyValue(vm => vm.ThemeTintColor)
                 .Skip(1)
+                .Throttle(TimeSpan.FromMilliseconds(25))
                 .ObserveOn(AvaloniaUiScheduler.Instance)
                 .Subscribe(color => {
                     Preferences.Default.ThemeTintColor = ThemeColorStorage.ToStorageString(

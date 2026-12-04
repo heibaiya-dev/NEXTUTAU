@@ -34,7 +34,7 @@
   <system:String x:Key="dialogs.about.contributors.unavailable">Contribuitorii nu au putut fi încărcați. Verifică conexiunea la internet și încearcă din nou.</system:String>
   <system:String x:Key="dialogs.about.contributors.updated">Lista contribuitorilor a fost actualizată de pe GitHub.</system:String>
   <system:String x:Key="dialogs.about.contributors.upstream">OpenUtau ({0})</system:String>
-  <system:String x:Key="dialogs.about.github.lunai">OpenUtau Lunai pe GitHub</system:String>
+  <system:String x:Key="dialogs.about.github.nextutau">NEXTUTAU pe GitHub</system:String>
   <system:String x:Key="dialogs.about.github.upstream">OpenUtau pe GitHub</system:String>
   <system:String x:Key="dialogs.about.license">OpenUtau și OpenUtau Lunai sunt programe gratuite cu sursă deschisă, sub licența MIT.</system:String>
   <system:String x:Key="dialogs.about.lunai.message">Rulați OpenUtau Lunai, un fork creat pentru a face DiffSinger mai simplu și mai plăcut de utilizat. Băncile UTAU clasice și toate celelalte tipuri de bănci vocale deja acceptate de OpenUtau funcționează în continuare ca de obicei. Include și multe funcții din pull request-uri upstream care încă nu sunt lansate sau integrate în OpenUtau original.</system:String>

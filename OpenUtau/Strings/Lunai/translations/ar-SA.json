@@ -8,7 +8,7 @@
   "dialogs.about.contributors.unavailable": "تعذّر تحميل المساهمين. تحقق من اتصال الإنترنت ثم حاول مجددًا.",
   "dialogs.about.contributors.updated": "تم تحديث قائمة المساهمين من GitHub.",
   "dialogs.about.contributors.upstream": "OpenUtau ({0})",
-  "dialogs.about.github.lunai": "OpenUtau Lunai على GitHub",
+  "dialogs.about.github.nextutau": "NEXTUTAU على GitHub",
   "dialogs.about.github.upstream": "OpenUtau على GitHub",
   "dialogs.about.license": "OpenUtau وOpenUtau Lunai برمجيات حرة مفتوحة المصدر بموجب رخصة MIT.",
   "dialogs.about.lunai.message": "أنت تستخدم OpenUtau Lunai، وهو فرع يهدف إلى جعل DiffSinger أسهل وأكثر متعة في الاستخدام. بنوك UTAU الكلاسيكية وجميع أنواع مكتبات الصوت الأخرى التي يدعمها OpenUtau بالفعل ما زالت تعمل كالمعتاد. ويتضمن أيضًا العديد من الميزات من طلبات السحب في المشروع الأصلي التي لم تُصدَر أو تُدمَج بعد في OpenUtau الأصلي.",

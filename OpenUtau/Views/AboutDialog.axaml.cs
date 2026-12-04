@@ -42,7 +42,7 @@ namespace OpenUtau.App.Views {
 
         void OnOpenRepository(object? sender, RoutedEventArgs e) => ViewModel.OpenRepository();
 
-        void OnOpenLunaiRepository(object? sender, RoutedEventArgs e) => ViewModel.OpenLunaiRepository();
+        void OnOpenNextUtauRepository(object? sender, RoutedEventArgs e) => ViewModel.OpenNextUtauRepository();
 
         void OnClose(object? sender, RoutedEventArgs e) => Close();
     }

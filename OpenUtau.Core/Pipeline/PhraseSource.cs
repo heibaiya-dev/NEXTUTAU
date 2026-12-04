@@ -28,6 +28,8 @@ namespace OpenUtau.Core.Pipeline {
         public readonly int Next;
         public readonly int Extends;
         public readonly VibratoSource Vibrato;
+        /// <summary>When true, vibrato modulates VPIT instead of the main pitch array.</summary>
+        public readonly bool VibratoToVpit;
         public readonly List<PitchPoint> PitchPoints;
 
         internal NoteSource(
@@ -48,6 +50,7 @@ namespace OpenUtau.Core.Pipeline {
             Next = next;
             Extends = extends;
             Vibrato = new VibratoSource(note.vibrato);
+            VibratoToVpit = note.vibratoToVpit;
             PitchPoints = note.pitch.data
                 .Select(p => new PitchPoint(p.X, p.Y, p.shape, p.autoCompleted))
                 .ToList();
@@ -549,7 +552,7 @@ namespace OpenUtau.Core.Pipeline {
                 int groupStart = 0;
                 foreach (var note in Notes.Where(n => !n.OverlapError)) {
                     // Each note (except slur extensions) is its own tone (#2581).
-                    if (note.Extends == -1 && sinePhonemes.Count > groupStart) {
+                    if (!(note.Extends != -1 && IsSlur(note.Lyric)) && sinePhonemes.Count > groupStart) {
                         phraseGroups.Add((groupStart, sinePhonemes.Count));
                         groupStart = sinePhonemes.Count;
                     }
@@ -579,6 +582,11 @@ namespace OpenUtau.Core.Pipeline {
                     Phonemes.Select(p => p.Position).ToArray(),
                     numerical.ToDictionary(abbr => abbr, abbr => Phonemes.Select(p => p.Values![abbr]).ToArray()));
             }
+        }
+
+        // The musical notes of a phrase, including extension notes but not pitch-context neighbors.
+        static bool IsSlur(string? lyric) {
+            return lyric != null && (lyric.StartsWith("+~") || lyric.StartsWith("+*"));
         }
 
         /// <summary>

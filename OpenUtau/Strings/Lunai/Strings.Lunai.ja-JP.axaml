@@ -34,7 +34,7 @@
   <system:String x:Key="dialogs.about.contributors.unavailable">貢献者を読み込めませんでした。インターネット接続を確認して、もう一度お試しください。</system:String>
   <system:String x:Key="dialogs.about.contributors.updated">貢献者リストをGitHubから更新しました。</system:String>
   <system:String x:Key="dialogs.about.contributors.upstream">OpenUtau ({0})</system:String>
-  <system:String x:Key="dialogs.about.github.lunai">GitHub上の OpenUtau Lunai</system:String>
+  <system:String x:Key="dialogs.about.github.nextutau">GitHub上の NEXTUTAU</system:String>
   <system:String x:Key="dialogs.about.github.upstream">GitHub上の OpenUtau</system:String>
   <system:String x:Key="dialogs.about.license">OpenUtau および OpenUtau Lunai は、MITライセンスの無料オープンソースソフトウェアです。</system:String>
   <system:String x:Key="dialogs.about.lunai.message">お使いの環境は OpenUtau Lunai です。DiffSinger をより簡単に、快適に使えることを目指したフォークです。従来のUTAU音源や、OpenUtauがすでに対応している他のボイスバンク種別もこれまでどおり利用できます。また、オリジナルの OpenUtau にまだ未リリース・未マージの上流プルリクエスト由来の機能も多数含まれています。</system:String>

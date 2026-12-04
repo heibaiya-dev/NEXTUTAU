@@ -34,7 +34,7 @@
   <system:String x:Key="dialogs.about.contributors.unavailable">Přispěvatele se nepodařilo načíst. Zkontrolujte připojení k internetu a zkuste to znovu.</system:String>
   <system:String x:Key="dialogs.about.contributors.updated">Seznam přispěvatelů byl aktualizován z GitHubu.</system:String>
   <system:String x:Key="dialogs.about.contributors.upstream">OpenUtau ({0})</system:String>
-  <system:String x:Key="dialogs.about.github.lunai">OpenUtau Lunai na GitHubu</system:String>
+  <system:String x:Key="dialogs.about.github.nextutau">NEXTUTAU na GitHubu</system:String>
   <system:String x:Key="dialogs.about.github.upstream">OpenUtau na GitHubu</system:String>
   <system:String x:Key="dialogs.about.license">OpenUtau a OpenUtau Lunai jsou svobodný software s otevřeným zdrojovým kódem pod licencí MIT.</system:String>
   <system:String x:Key="dialogs.about.lunai.message">Používáte OpenUtau Lunai, fork zaměřený na jednodušší a příjemnější práci s DiffSinger. Klasické banky UTAU a všechny ostatní typy hlasových bank, které OpenUtau již podporuje, nadále fungují jako obvykle. Obsahuje také mnoho funkcí z upstream pull requestů, které zatím nebyly vydány ani sloučeny do původního OpenUtau.</system:String>
