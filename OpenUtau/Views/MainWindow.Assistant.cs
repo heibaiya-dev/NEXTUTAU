@@ -33,7 +33,7 @@ namespace OpenUtau.App.Views {
 
         public async void AddPianoRollNotesToAssistant(UVoicePart part, IReadOnlyList<UNote> notes) {
             var project = DocManager.Inst.Project;
-            if (project == null || !project.parts.Contains(part)) return;
+            if (viewModel.Page != 1 || project == null || !project.parts.Contains(part)) return;
             var selected = notes.Where(part.notes.Contains).Distinct().OrderBy(note => note.position).ToArray();
             if (selected.Length == 0) return;
             AssistantPanel.ViewModel.SelectedTab = ViewModels.Assistant.AssistantSidebarTab.Operate;
@@ -46,7 +46,7 @@ namespace OpenUtau.App.Views {
         }
 
         async System.Threading.Tasks.Task SetAssistantSidebarVisibleAsync(bool show) {
-            if (assistantOpen == show) {
+            if ((show && viewModel.Page != 1) || assistantOpen == show) {
                 return;
             }
             assistantOpen = show;
@@ -83,6 +83,21 @@ namespace OpenUtau.App.Views {
             }
         }
 
+        void CloseAssistantOnWelcomePage() {
+            HideAssistantImmediately();
+            AssistantPanel.UpdateContext(AssistantContext.Empty);
+        }
+
+        void HideAssistantImmediately() {
+            assistantMotionCancellation?.Cancel();
+            assistantContextPump?.Stop();
+            assistantOpen = false;
+            AssistantToggleButton.Classes.Set("active", false);
+            AssistantPanel.IsVisible = false;
+            AssistantPanel.Opacity = 0;
+            AssistantPanel.ViewModel.Transcribe.Cancel();
+        }
+
         /// <summary>
         /// 侧边栏可见期间每 400ms 同步一次上下文。比订阅每条命令通知便宜，
         /// 也不会漏掉键盘操作或外部改动导致的选择变化。
@@ -98,7 +113,7 @@ namespace OpenUtau.App.Views {
                 Interval = TimeSpan.FromMilliseconds(400),
             };
             assistantContextPump.Tick += (_, _) => {
-                if (!AssistantPanel.IsVisible) {
+                if (!AssistantPanel.IsEffectivelyVisible) {
                     assistantContextPump?.Stop();
                     return;
                 }
@@ -109,7 +124,7 @@ namespace OpenUtau.App.Views {
 
         void RefreshAssistantContext() {
             var project = DocManager.Inst.Project;
-            if (project == null) {
+            if (viewModel.Page != 1 || project == null) {
                 // Clear the prior project selection in the view model and tool registry.
                 AssistantPanel.UpdateContext(AssistantContext.Empty);
                 return;

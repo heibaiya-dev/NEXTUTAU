@@ -33,6 +33,7 @@ namespace OpenUtau.UiTest {
                 try {
                     window.Show();
                     window.InitProject();
+                    ((OpenUtau.App.ViewModels.MainWindowViewModel)window.DataContext!).Page = 1;
                     HeadlessUi.Flush();
                     Click(window, window.FindControl<Button>("AssistantToggleButton")!);
                     var panel = Assert.IsType<AssistantSidebar>(window.FindControl<AssistantSidebar>("AssistantPanel"));

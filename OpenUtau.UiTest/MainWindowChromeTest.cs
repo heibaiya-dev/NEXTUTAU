@@ -85,6 +85,7 @@ namespace OpenUtau.UiTest {
             try {
                 window.Show();
                 window.InitProject();
+                ((MainWindowViewModel)window.DataContext!).Page = 1;
                 HeadlessUi.Flush();
                 var toolbar = Assert.IsType<Grid>(window.FindControl<Grid>("IntegratedToolbar"));
                 var toggle = Assert.IsType<Button>(window.FindControl<Button>("AssistantToggleButton"));

@@ -154,6 +154,7 @@
             </Button.Flyout>
           </Button>
           <Button Name="AssistantToggleButton" Classes="clear assistantLauncher" Width="32" Height="30" Margin="6,0,0,0" Padding="0"
+                  IsVisible="{Binding Page}"
                   ToolTip.Tip="智能助手" AutomationProperties.Name="切换智能助手侧栏" Click="OnToggleAssistantSidebar">
             <Grid Width="16" Height="16">
               <Path Stretch="Uniform" Fill="{DynamicResource SystemControlForegroundBaseMediumBrush}"

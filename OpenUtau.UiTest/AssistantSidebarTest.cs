@@ -6,8 +6,10 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using OpenUtau.App.Views;
+using OpenUtau.App.ViewModels;
 using OpenUtau.App.ViewModels.Assistant;
 using OpenUtau.Core;
 using OpenUtau.Core.Assistant;
@@ -55,6 +57,7 @@ namespace OpenUtau.UiTest {
                 try {
                     window.Show();
                     window.InitProject();
+                    ((MainWindowViewModel)window.DataContext!).Page = 1;
                     HeadlessUi.Flush();
 
                     var toggle = window.FindControl<Button>("AssistantToggleButton");
@@ -84,6 +87,51 @@ namespace OpenUtau.UiTest {
         }
 
         [Fact]
+        public void WelcomePageHidesAndGuardsTheAssistantButKeepsItsDraft() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var window = new MainWindow { Width = 1280, Height = 800 };
+            try {
+                window.Show();
+                window.InitProject();
+                var model = (MainWindowViewModel)window.DataContext!;
+                var toggle = window.FindControl<Button>("AssistantToggleButton")!;
+                var sidebar = window.FindControl<AssistantSidebar>("AssistantPanel")!;
+                var chat = sidebar.ViewModel.Chat;
+                void RequestOpen() => toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+                model.Page = 0;
+                HeadlessUi.Flush();
+                Assert.False(toggle.IsEffectivelyVisible);
+                RequestOpen();
+                Assert.False(sidebar.IsVisible);
+
+                model.Page = 1;
+                HeadlessUi.Flush();
+                Assert.True(toggle.IsEffectivelyVisible);
+                RequestOpen();
+                Assert.True(sidebar.IsVisible);
+                chat.Input = "Keep this draft";
+
+                // Leave during the open animation: it must not reclaim focus or reopen.
+                model.Page = 0;
+                HeadlessUi.Flush();
+                Assert.False(toggle.IsEffectivelyVisible);
+                Assert.False(sidebar.IsVisible);
+                Assert.False(toggle.Classes.Contains("active"));
+                Assert.Null(AssistantToolRegistry.Context?.Project);
+                RequestOpen();
+                Assert.False(sidebar.IsVisible);
+
+                model.Page = 1;
+                HeadlessUi.Flush();
+                Assert.False(sidebar.IsVisible);
+                RequestOpen();
+                Assert.True(sidebar.IsVisible);
+                Assert.Equal("Keep this draft", chat.Input);
+            } finally { window.Close(); }
+        });
+
+        [Fact]
         public void SidebarTabsAndComposerStayUsable() {
             HeadlessUi.Run(() => {
                 MainWindowTest.InitCore();
@@ -92,6 +140,7 @@ namespace OpenUtau.UiTest {
                 try {
                     window.Show();
                     window.InitProject();
+                    ((MainWindowViewModel)window.DataContext!).Page = 1;
                     HeadlessUi.Flush();
                     Click(window, Assert.IsType<Button>(window.FindControl<Button>("AssistantToggleButton")));
                     var panel = Assert.IsType<AssistantSidebar>(window.FindControl<AssistantSidebar>("AssistantPanel"));
@@ -234,6 +283,7 @@ namespace OpenUtau.UiTest {
                     OpenUtau.App.App.SetTheme();
                     window.Show();
                     window.InitProject();
+                    ((MainWindowViewModel)window.DataContext!).Page = 1;
                     HeadlessUi.Flush();
                     Click(window, Assert.IsType<Button>(window.FindControl<Button>("AssistantToggleButton")));
                     Assert.Equal(Avalonia.Styling.ThemeVariant.Light, window.ActualThemeVariant);
@@ -410,6 +460,7 @@ namespace OpenUtau.UiTest {
                 var window = new MainWindow { Width = 1100, Height = 750 };
                 try {
                     window.Show(); doc.ExecuteCmd(new LoadProjectNotification(project)); HeadlessUi.Flush();
+                    ((MainWindowViewModel)window.DataContext!).Page = 1;
                     var part = new UVoicePart { name = "参考唱段", Duration = 480, trackNo = 0 };
                     var note = project.CreateNote(60, 0, 120);
                     part.notes.Add(note);
@@ -423,7 +474,6 @@ namespace OpenUtau.UiTest {
                     Assert.True(input.Focus());
                     HeadlessUi.Flush();
                     // The window's routed handler must leave Space unhandled; text input is a separate event.
-                    ((OpenUtau.App.ViewModels.MainWindowViewModel)window.DataContext!).Page = 1;
                     var space = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Space, Source = input };
                     typeof(MainWindow).GetMethod("OnKeyDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly)!
                         .Invoke(window, new object[] { window, space });

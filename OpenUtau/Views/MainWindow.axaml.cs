@@ -229,8 +229,16 @@ namespace OpenUtau.App.Views {
             Opened += (_, _) => ScheduleApplyTracksScrollStyle();
             Opened += (_, _) => ScheduleApplyWelcomeScrollStyle();
             AttachedToVisualTree += (_, _) => ScheduleApplyWelcomeScrollStyle();
-            viewModel.WhenAnyValue(vm => vm.Page)
-                .Subscribe(_ => ScheduleApplyTracksScrollStyle());
+            var pageSubscription = viewModel.WhenAnyValue(vm => vm.Page)
+                .Skip(1)
+                .Subscribe(page => {
+                    ScheduleApplyTracksScrollStyle();
+                    if (page != 1) CloseAssistantOnWelcomePage();
+                });
+            Closed += (_, _) => {
+                pageSubscription.Dispose();
+                HideAssistantImmediately();
+            };
 
             Log.Information("Main window checking Update.");
             UpdaterDialog.CheckForUpdate(
