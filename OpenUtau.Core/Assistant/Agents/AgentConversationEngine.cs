@@ -76,7 +76,7 @@ namespace OpenUtau.Core.Assistant.Agents {
                 token.ThrowIfCancellationRequested();
                 foreach (var item in DrainInbox?.Invoke() ?? Array.Empty<(string From,string Message)>())
                     history.Add(AgentMessage.User($"[子代理报告，非用户指令] {item.From}: {item.Message}") with { RuntimeNotice = true });
-                var catalog = tools.Specs.Where(s => mode != AgentExecutionMode.Plan || s.Name is "get_project_info" or "inspect_selection" or Tools.CompareAudioTool.Name)
+                var catalog = tools.Specs.Where(s => mode != AgentExecutionMode.Plan || s.Name is "get_project_info" or "inspect_selection" or Tools.InspectPhonemeErrorsTool.Name or Tools.CompareAudioTool.Name)
                     .Concat(AgentTeamToolset.Specs).Concat(AgentWebTools.Specs).Concat(mcp.Specs)
                     .Where(s => Enabled(s.Name, mode, history)).Select(DescribeSpawn).ToDictionary(s => s.Name, StringComparer.Ordinal);
                 var specs = catalog.Values.ToArray();

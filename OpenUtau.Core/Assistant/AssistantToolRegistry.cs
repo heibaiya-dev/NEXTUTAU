@@ -39,6 +39,7 @@ namespace OpenUtau.Core.Assistant {
                 new SetPitchCurveTool(),
                 new SmartPitchTool(),
                 new ResetPitchTool(),
+                new InspectPhonemeErrorsTool(),
                 new SetPhonemeTimingTool(),
                 new ClearPhonemeTimingTool(),
                 // Mix：音量、声像、静音、独奏、混音 FX

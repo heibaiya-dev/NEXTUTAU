@@ -71,6 +71,10 @@ Keenable 与 Tavily 可不填 Key，Brave 与 DeepSeek 必须填写。Key 按提
 
 `ask_user` 在确实缺少关键信息时显示提问卡，支持多题、单选、多选、自定义回答和跳过。回答会返回给当前模型轮次，不当作新聊天消息，也不替代删除等操作的独立确认。
 
+### 检查错误音素
+
+对助手说「检查工程里有哪些错误音素」，它会读取编辑器标为红色的音素，不需要打开钢琴卷帘。`inspect_phoneme_errors` 默认检查全工程，可指定轨道或声乐片段，报告错误别名、所属歌词和音符、工程小节拍点及原始报错。尚在更新或没有生成音素的片段单独统计；检查不会修改工程。
+
 ### 单独调整表情曲线
 
 `set_expression_curve` 可直接设置 BREC、TENC、VOIC 等曲线。可使用选区、`part` + `note_indices`、`part` + `all: true`，或 `part` + `start_tick` / `end_tick`（片段内坐标，含起点不含终点）。工程曲线只存整数，例如 BREC `12.5` 会写成 `13`，工具会报告实际写入值；VOL、NORM 等非曲线参数仍用 `set_note_expression`。

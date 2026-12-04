@@ -239,6 +239,31 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
         }
 
         [Fact]
+        public async Task PlanCanReadPhonemeDiagnostics() {
+            const string inspect = """
+                {"choices":[{"message":{"role":"assistant","tool_calls":[
+                  {"id":"phonemes","type":"function","function":{"name":"inspect_phoneme_errors","arguments":"{}"}}
+                ]}}]}
+                """;
+            var handler = Sequence(inspect, FinalAnswer);
+            using var http = new HttpClient(handler);
+            using var model = new AgentModelClient(TestConfiguration, http);
+            using var gate = new SemaphoreSlim(1, 1);
+            var spec = Assert.Single(AssistantToolRegistry.Specs, tool => tool.Name == "inspect_phoneme_errors");
+            var port = new DelegateToolPort(new[] { spec }, (name, _) => {
+                Assert.Equal(spec.Name, name);
+                return AssistantToolResult.Success("1 error", """{"errors":[{"message":"OTO missing for alias A"}]}""");
+            });
+            var result = await new AgentConversationEngine().RunAsync("检查错误音素", new AgentContextHistory(), new AgentTaskPlan(),
+                model, TestConfiguration, port, AgentExecutionMode.Plan, null, gate, CancellationToken.None);
+            Assert.True(result.Success);
+            using var request = JsonDocument.Parse(handler.Bodies[0]);
+            Assert.Contains(request.RootElement.GetProperty("tools").EnumerateArray(),
+                tool => tool.GetProperty("function").GetProperty("name").GetString() == spec.Name);
+            Assert.Contains("OTO missing for alias A", Messages(handler.Bodies[1]).ToString());
+        }
+
+        [Fact]
         public async Task PlanCanRunAudioAnalysisOutsideTheEditorGate() {
             const string compare = """
                 {"choices":[{"message":{"role":"assistant","tool_calls":[
