@@ -39,15 +39,21 @@ namespace OpenUtau.Core.Assistant.Tools {
     internal sealed class MoveVoicePartTool : AssistantToolBase {
         public override AssistantToolSpec Spec { get; } = new("move_voice_part", AssistantToolCategory.Track, "移动声乐片段",
             "移动指定声乐片段到工程 tick 或小节/拍，可用 to_track 指定目标轨。保持片段内音符和曲线相对位置。",
-            """{"type":"object","properties":{"position":{"type":"integer","minimum":0},"bar":{"type":"integer","minimum":1},"beat":{"type":"integer","minimum":1},"to_track":{"type":"integer","minimum":0}},"additionalProperties":false}""");
+            """{"type":"object","properties":{"position":{"type":"integer","minimum":0},"bar":{"type":"integer","minimum":1},"beat":{"type":"integer","minimum":1},"to_track":{"type":"integer","minimum":0},"expected_position":{"type":"integer","minimum":0,"description":"对齐分析返回的原始片段位置；位置已变或会和同轨片段重叠时拒绝移动"}},"additionalProperties":false}""");
         protected override AssistantToolResult InvokeCore(JsonElement arguments) {
             var scope = ToolContext.Resolve(arguments, true);
             var part = scope.Part!;
+            int? expected = ToolContext.ReadIndex(arguments, "expected_position");
+            if (expected is int oldPosition && oldPosition != part.position)
+                throw new AssistantToolException("分析后片段位置已改变；请重新对齐分析。");
             int position = ToolArgs.Has(arguments, "position") || ToolArgs.Has(arguments, "bar") || ToolArgs.Has(arguments, "beat")
                 ? PartPosition.Read(scope.Project, arguments) : part.position;
             int track = ToolContext.ReadIndex(arguments, "to_track") ?? part.trackNo;
             if ((uint)track >= (uint)scope.Project.tracks.Count) throw new AssistantToolException("目标轨道索引超出范围。");
             if (position == part.position && track == part.trackNo) return AssistantToolResult.Success("片段已在指定位置，未修改。");
+            if (expected.HasValue && scope.Project.parts.Exists(other => other != part && other.trackNo == track
+                    && other.position < (long)position + part.Duration && other.End > position))
+                throw new AssistantToolException("对齐后会与同轨的其他片段重叠，未修改。");
             return ToolContext.Run(() => new ToolBuild($"已将「{part.name}」移动到第 {track + 1} 轨、工程 tick {position}。",
                 new MovePartCommand(scope.Project, part, position, track)));
         }

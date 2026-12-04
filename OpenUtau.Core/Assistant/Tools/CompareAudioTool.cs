@@ -10,16 +10,26 @@ using OpenUtau.Core.Ustx;
 namespace OpenUtau.Core.Assistant.Tools {
     /// <summary>Read project geometry on the editor thread; analyze bounded PCM snapshots on a worker.</summary>
     internal static class CompareAudioTool {
-        const int SampleRate = 44100;
+        internal const int SampleRate = 44100;
         const int HopMs = 100;
         const int OnsetBlockMs = 10;
         const double GateDb = -45;
         public const string Name = "compare_audio_timing";
         public static readonly AssistantToolSpec Spec = new(Name, AssistantToolCategory.Project, "对比伴奏与渲染人声",
-            "在本地对比指定伴奏片段与已渲染的人声片段：可听起点、波形峰值、RMS、分频能量。"
-            + "用 get_project_info 获取两种片段的索引。只读；没有实际渲染采样时，不用音符时间冒充音频数据。"
-            + "测得的两路起点时间差不是对齐建议，不能据此自动移动音符或片段。",
-            """{"type":"object","properties":{"accompaniment_part":{"type":"integer","minimum":0,"description":"工程片段索引（0 起算，type=audio）"},"vocal_part":{"type":"integer","minimum":0,"description":"工程片段索引（0 起算，type=voice）"},"start_ms":{"type":"number","minimum":0,"description":"从工程零点算起的起始毫秒数；默认从与伴奏重叠的首个人声短句之前开始"},"duration_ms":{"type":"integer","minimum":500,"maximum":12000,"description":"窗口长度，默认 4000 毫秒"}},"required":["accompaniment_part","vocal_part"],"additionalProperties":false}""");
+            "在本地读取伴奏与合成人声的真实音频，缺少人声缓存时按需渲染，不用先播放。默认对比起点和频段；"
+            + "对齐任务传 align=true，在 ±500ms 内寻找多处对应的带音高起音；也可传用户提供的同一入点在两轨的时间。只读，不直接移动。"
+            + "用 get_project_info 找索引；只有 alignment.move_args 非空且用户要求修改时，才可调用 move_voice_part。",
+            """
+            {"type":"object","properties":{
+              "accompaniment_part":{"type":"integer","minimum":0,"description":"伴奏或参考音频的工程片段索引（0 起算，type=audio）"},
+              "vocal_part":{"type":"integer","minimum":0,"description":"人声的工程片段索引（0 起算，type=voice）"},
+              "start_ms":{"type":"number","minimum":0,"description":"分析窗口起点（工程毫秒）"},
+              "duration_ms":{"type":"integer","minimum":500,"maximum":12000,"description":"窗口长度；普通分析默认 4000ms，对齐默认 8000ms"},
+              "align":{"type":"boolean","description":"true 时估计人声对齐量"},
+              "accompaniment_anchor_ms":{"type":"number","minimum":0,"description":"用户明确给定的伴奏参考入点（工程毫秒）；与 vocal_anchor_ms 同时传，不可把两路首次出声当作对应点"},
+              "vocal_anchor_ms":{"type":"number","minimum":0,"description":"同一事件在人声上的入点（工程毫秒）"}
+            },"required":["accompaniment_part","vocal_part"],"additionalProperties":false}
+            """);
 
         // These buffers are published by the wave loader and MixPlanner, then never modified.
         internal readonly record struct Source(float[] Samples, int Length, int Channels, double PositionMs,
@@ -30,6 +40,10 @@ namespace OpenUtau.Core.Assistant.Tools {
         public static Func<CancellationToken, AssistantToolResult> Prepare(AssistantContext context, JsonElement args) {
             var project = DocManager.Inst.Project;
             if (project == null || !ReferenceEquals(project, context.Project)) throw new AssistantToolException("工程已切换，无法分析旧工程。");
+            return Prepare(project, args);
+        }
+
+        internal static Func<CancellationToken, AssistantToolResult> Prepare(UProject project, JsonElement args) {
             T Read<T>(string key, string type) where T : UPart {
                 if (!args.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var index)
                     || (uint)index >= (uint)project.parts.Count || project.parts[index] is not T part)
@@ -38,16 +52,40 @@ namespace OpenUtau.Core.Assistant.Tools {
             }
             var accompaniment = Read<UWavePart>("accompaniment_part", "伴奏音频");
             var vocal = Read<UVoicePart>("vocal_part", "人声");
-            RenderPhrase[] allPhrases;
-            lock (vocal) {
-                if (vocal.phraseAppliedGeneration < vocal.phraseGeneration)
-                    throw new AssistantToolException("当前人声短句仍在计算，请等它完成后播放并重试。");
-                allPhrases = vocal.GetRenderRequest().phrases;
-            }
-            double backingStart = project.timeAxis.TickPosToMsPos(accompaniment.position);
+            var axis = project.timeAxis.Clone();
+            double backingStart = axis.TickPosToMsPos(accompaniment.position);
             var wave = CaptureWave(accompaniment, project, backingStart);
             double backingEnd = BackingEnd(wave);
-            int duration = ToolArgs.RequireIntRange(ToolArgs.GetIntOrNull(args, "duration_ms") ?? 4000, 500, 12000, "分析时长 duration_ms");
+            int vocalPosition = vocal.position, vocalEnd = vocal.End, vocalTrack = vocal.trackNo;
+            var neighbors = project.parts.Where(p => p.trackNo == vocalTrack && p != vocal)
+                .Select(p => (p.position, p.End)).ToArray();
+            int[] tempoChanges = project.tempos.Skip(1).Select(tempo => tempo.position).ToArray();
+            int partIndex = project.parts.IndexOf(vocal);
+            double? backingCue = ToolArgs.GetDoubleOrNull(args, "accompaniment_anchor_ms");
+            double? vocalCue = ToolArgs.GetDoubleOrNull(args, "vocal_anchor_ms");
+            if (backingCue.HasValue != vocalCue.HasValue)
+                throw new AssistantToolException("两个入点须同时提供，且对应同一个音乐事件。");
+            if (backingCue is double bCue && vocalCue is double vCue) {
+                if (!double.IsFinite(bCue) || !double.IsFinite(vCue) || bCue < Math.Max(0, backingStart) || bCue >= backingEnd
+                    || vCue < Math.Max(0, axis.TickPosToMsPos(vocalPosition)) || vCue >= axis.TickPosToMsPos(vocalEnd))
+                    throw new AssistantToolException("入点须是所在片段内的非负工程时间（毫秒）。");
+                var manual = VocalAlignment.Propose(axis, partIndex, vocalPosition, vocalEnd, neighbors, tempoChanges,
+                    Round(bCue - vCue), vCue, "user_anchors");
+                return token => {
+                    token.ThrowIfCancellationRequested();
+                    return AssistantToolResult.Success("已按用户指定的两个入点计算对齐位置；未修改工程。", JsonSerializer.Serialize(new {
+                        alignment = manual, accompaniment_anchor_ms = bCue, vocal_anchor_ms = vCue,
+                    }, ProjectToolSupport.JsonOptions));
+                };
+            }
+            bool align = ToolArgs.GetBool(args, "align", false);
+            RenderPhrase[] allPhrases;
+            lock (vocal) {
+                if (!vocal.PhonemesUpToDate || vocal.phraseAppliedGeneration < vocal.phraseGeneration)
+                    throw new AssistantToolException("当前人声音素或短句仍在计算，请稍等后重试，不需要播放。");
+                allPhrases = vocal.GetRenderRequest().phrases;
+            }
+            int duration = ToolArgs.RequireIntRange(ToolArgs.GetIntOrNull(args, "duration_ms") ?? (align ? 8000 : 4000), 500, 12000, "分析时长 duration_ms");
             double? firstOverlap = allPhrases.Where(p => p.Layout.StartMs < backingEnd && p.Layout.EndMs > backingStart)
                 .Select(p => (double?)p.Layout.StartMs).Min();
             double start = ToolArgs.GetDoubleOrNull(args, "start_ms") ?? Math.Max(0, Math.Max(backingStart,
@@ -60,34 +98,66 @@ namespace OpenUtau.Core.Assistant.Tools {
             var phrases = allPhrases.Where(p => p.Layout.StartMs < end && p.Layout.EndMs > start).ToArray();
             if (phrases.Length == 0) throw new AssistantToolException("窗口内没有可分析的人声短句。请选择含有人声的时间段，检查音源与音素是否就绪。");
             var copies = new List<Source>();
-            int missing = 0;
+            var missing = new List<RenderPhrase>();
             foreach (var phrase in phrases) {
-                if (phrase.renderer is SineRenderer) throw new AssistantToolException("该片段使用的是无音源的正弦预览，不是渲染人声。请分配音源后播放渲染。");
-                if (!PlaybackManager.Inst.MixPlanner.TryGetPhrasePcm(vocal, phrase.hash, out var pcm) || pcm.channels <= 0 || pcm.pcm.Length == 0) {
-                    missing++;
-                    continue;
-                }
-                int frames = pcm.pcm.Length / pcm.channels;
-                copies.Add(new(pcm.pcm.Buffer, pcm.pcm.Length, pcm.channels, phrase.Layout.StartMs, 0, frames));
+                if (phrase.renderer is SineRenderer) throw new AssistantToolException("该片段使用正弦预览，不是渲染人声。请先为人声轨分配可用音源。");
+                if (ReadCached(vocal, phrase) is Source cached) copies.Add(cached);
+                else missing.Add(phrase);
             }
-            if (missing > 0) throw new AssistantToolException($"窗口内有 {missing}/{phrases.Length} 个当前人声短句没有渲染缓存。请播放该段，等待渲染完成后再比较；不会用旧缓存或音符位置代替。");
+            if (missing.Count > 24) throw new AssistantToolException("本次窗口需要渲染的短句过多，请缩短分析时长。");
             return token => {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+                using var renderCancellation = CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token);
+                var progress = new Render.Progress(missing.Sum(phrase => phrase.phones.Length), reportToEditor: false);
+                var sources = new List<Source>(copies);
+                int rendered = 0;
+                foreach (var phrase in missing) {
+                    token.ThrowIfCancellationRequested();
+                    if (ReadCached(vocal, phrase) is Source cached) {
+                        sources.Add(cached);
+                        continue;
+                    }
+                    try {
+                        var result = RenderEngine.RenderPhraseAudio(phrase, axis, progress, vocalTrack, renderCancellation).GetAwaiter().GetResult();
+                        if (result.samples is not { Length: > 0 } samples)
+                            return AssistantToolResult.Failure("当前渲染器没有返回人声音频，请检查音源和渲染设置。");
+                        sources.Add(new(samples, samples.Length, 1, phrase.Layout.StartMs, 0, samples.Length));
+                        rendered++;
+                    } catch (OperationCanceledException) when (!token.IsCancellationRequested && timeout.IsCancellationRequested) {
+                        return AssistantToolResult.Failure("两分钟内未渲染完所选窗口，请缩短分析时长。");
+                    } catch (Exception ex) when (ex is not OperationCanceledException) {
+                        return AssistantToolResult.Failure("人声渲染失败：" + ex.Message, ex.ToString());
+                    }
+                }
                 var backingSignal = Analyze(new[] { wave }, start, duration, token);
-                var voiceSignal = Analyze(copies, start, duration, token);
+                var voiceSignal = Analyze(sources, start, duration, token);
                 double? entryDifference = backingSignal.first_active_ms is double b && voiceSignal.first_active_ms is double v
                     && b > Round(start) && v > Round(start) ? Round(v - b) : null;
-                return AssistantToolResult.Success("已对比真实伴奏采样与当前已渲染人声。起点差仅表示能量进入时间的差，不等于歌声应移动的时差。",
+                var match = align ? VocalAlignment.Find(wave, sources, start, duration, token) : null;
+                var alignment = match is { } m ? VocalAlignment.Propose(axis, partIndex, vocalPosition, vocalEnd, neighbors, tempoChanges,
+                    m.ShiftMs, m.VocalAnchorMs, "matched_pitched_attacks", m.Matches) : null;
+                string summary = !align ? "已对比伴奏与合成人声。两路首次出声的时间差不是对齐量。"
+                    : match == null ? "未找到可靠的对应起音；不会猜测对齐量。"
+                    : $"已匹配 {match.Matches} 处起音，建议人声相对移动 {match.ShiftMs:+0;-0;0} 毫秒。未修改工程。";
+                return AssistantToolResult.Success(summary,
                     JsonSerializer.Serialize(new {
                         start_ms = start, duration_ms = duration, envelope_step_ms = HopMs, onset_resolution_ms = OnsetBlockMs,
                         threshold_dbfs = GateDb, sustained_ms = 30,
                         freq_bands_hz = new[] { "0–250", "250–1000", "1000–4000", "4000–22050" },
-                        measured_entry_difference_ms = entryDifference,
+                        measured_entry_difference_ms = entryDifference, rendered_on_demand = rendered,
+                        alignment, alignment_status = !align ? "not_requested" : match == null ? "no_reliable_match" : alignment!.status,
                         frame_columns = new[] { "rms_dbfs", "peak_dbfs", "band_energy_percent" },
                         accompaniment = Encode(backingSignal), vocal = Encode(voiceSignal),
-                        limitations = "波形为峰值/RMS 包络，频谱为四段相对能量（占比），仅窗口内，均在最终轨道混音 FX 前。first_active_ms 等于窗口起点时，不能判定声音何时真正开始。不同素材的起音不一定是同一节拍事件；如需估计歌声偏移，应核对可对应的拍点或地标。",
+                        limitations = "波形与频段数据均在轨道混音 FX 前。首次出声的时间差不能用于对齐。对齐证据不足时，请使用含同一旋律的参考音频，或提供两个对应入点。",
                     }, ProjectToolSupport.JsonOptions));
             };
         }
+
+        static Source? ReadCached(UVoicePart vocal, RenderPhrase phrase) =>
+            PlaybackManager.Inst.MixPlanner.TryGetPhrasePcm(vocal, phrase.hash, out var pcm)
+                && pcm.channels is 1 or 2 && pcm.pcm.Length > 0
+                ? new(pcm.pcm.Buffer, pcm.pcm.Length, pcm.channels, phrase.Layout.StartMs, 0, pcm.pcm.Length / pcm.channels)
+                : null;
 
         static object Encode(SignalSummary summary) => new {
             summary.first_active_ms,
@@ -110,7 +180,7 @@ namespace OpenUtau.Core.Assistant.Tools {
         static double Round(double value) => Math.Round(value, 1);
         static double Db(double meanSquare) => Round(10 * Math.Log10(Math.Max(meanSquare, 1e-12)));
 
-        internal static SignalSummary Analyze(IReadOnlyList<Source> sources, double start, int duration, CancellationToken token) {
+        internal static (float[] Left, float[] Right) ReadTimeline(IReadOnlyList<Source> sources, double start, int duration, CancellationToken token) {
             // Keep stereo channels separate so an out-of-phase backing is not mistaken for silence.
             int samples = ToSamples(duration);
             float[] left = new float[samples], right = new float[samples];
@@ -130,6 +200,12 @@ namespace OpenUtau.Core.Assistant.Tools {
                     if (float.IsFinite(r)) right[offset + i] += gain * r;
                 }
             }
+            return (left, right);
+        }
+
+        internal static SignalSummary Analyze(IReadOnlyList<Source> sources, double start, int duration, CancellationToken token) {
+            var (left, right) = ReadTimeline(sources, start, duration, token);
+            int samples = left.Length;
             int gateSize = ToSamples(OnsetBlockMs), hopSize = ToSamples(HopMs);
             double? onset = null;
             int run = 0, fftSize = 2048;

@@ -12,6 +12,7 @@ using Serilog;
 namespace OpenUtau.Core.Render {
     public class Progress {
         readonly int total;
+        readonly bool reportToEditor;
         int completed = 0;
 
         // Coalesced dispatch: at most one UI post is in flight; pings that
@@ -22,8 +23,9 @@ namespace OpenUtau.Core.Render {
 
         internal bool DispatchInFlight => pending != null && !pending.IsCompleted;
 
-        public Progress(int total) {
+        public Progress(int total, bool reportToEditor = true) {
             this.total = total;
+            this.reportToEditor = reportToEditor;
         }
 
         public void Complete(int n, string info) {
@@ -41,6 +43,7 @@ namespace OpenUtau.Core.Render {
         }
 
         private void Notify(double progress, string info) {
+            if (!reportToEditor) return;
             lock (this) {
                 pendingProgress = progress;
                 pendingInfo = info;
@@ -418,7 +421,6 @@ namespace OpenUtau.Core.Render {
                         realCurvesPublished = PublishRealCurveUpdates(request.part, phrase, realCurves);
                     })
                     : null;
-                bool useXsy = phrase.xsy != null && phrase.xsy.Any(x => x > 0);
                 RenderResult result;
                 var layoutBefore = phrase.renderer.Layout(phrase);
                 double renderStartMs = layoutBefore.positionMs - layoutBefore.leadingMs;
@@ -426,64 +428,9 @@ namespace OpenUtau.Core.Render {
                 PhraseWaveformCache.MarkRendering(
                     request.trackNo, phrase.hash, new[] { (renderStartMs, renderEndMs) });
                 try {
-                if (!useXsy) {
-                    var task = phrase.renderer.Render(phrase, progress, request.trackNo, cancellation, true, renderEvents);
-                    task.Wait();
-                    if (cancellation.IsCancellationRequested) {
-                        PhraseWaveformCache.ClearRendering(phrase.hash);
-                        return;
-                    }
-                    result = task.Result;
-                    planner.RegisterPcm(request.part, phrase.hash, tuple.offsetMs, tuple.estimatedLengthMs, 1, result.samples);
-                } else {
-                    string xsyKey = $"{phrase.hash:x16}|" +
-                        string.Join(",", phrase.phones.Select(p => $"{p.oto2?.Set}:{p.oto2?.Alias}"));
-                    if (!XsyBlendCache.TryGetValue(xsyKey, out var blended)) {
-                        var taskA = phrase.renderer.Render(phrase, progress, request.trackNo, cancellation, true, renderEvents);
-                        taskA.Wait();
-                        if (cancellation.IsCancellationRequested) {
-                            PhraseWaveformCache.ClearRendering(phrase.hash);
-                            return;
-                        }
-                        float[] samplesA = taskA.Result.samples;
-
-                        // The secondary render runs on a separate phrase with oto2
-                        // substituted, so the live phrase is never mutated.
-                        var variant = RenderPhrase.BuildXsyVariant(phrase);
-                        var taskB = phrase.renderer.Render(variant, progress, request.trackNo, cancellation, true);
-                        taskB.Wait();
-                        if (cancellation.IsCancellationRequested) {
-                            PhraseWaveformCache.ClearRendering(phrase.hash);
-                            return;
-                        }
-                        float[] samplesB = taskB.Result.samples;
-
-                        const int fftSize = 2048;
-                        const int hopSize = 512;
-                        int totalSamples = Math.Max(samplesA.Length, samplesB.Length);
-                        int frameCount = Math.Max(1, (totalSamples - fftSize) / hopSize + 1);
-                        float[] frameRatios = new float[frameCount];
-                        int pitchStart = phrase.position - phrase.leading;
-                        for (int f = 0; f < frameCount; f++) {
-                            double timeMs = phrase.positionMs - phrase.leadingMs
-                                + (double)(f * hopSize) / 44100.0 * 1000.0;
-                            double tick = project.timeAxis.MsPosToTickPos(timeMs);
-                            int curveIndex = (int)Math.Max(0, (tick - pitchStart) / 5);
-                            if (phrase.xsy.Length > 0) {
-                                frameRatios[f] = curveIndex < phrase.xsy.Length
-                                    ? Math.Clamp(phrase.xsy[curveIndex] / 100f, 0f, 1f)
-                                    : Math.Clamp(phrase.xsy.Last() / 100f, 0f, 1f);
-                            }
-                        }
-                        blended = CrossSynthDSP.StftBlend(samplesA, samplesB, frameRatios);
-                        if (XsyBlendCache.Count > 1024) {
-                            XsyBlendCache.Clear();
-                        }
-                        XsyBlendCache[xsyKey] = blended;
-                    }
-                    planner.RegisterPcm(request.part, phrase.hash, tuple.offsetMs, tuple.estimatedLengthMs, 1, blended);
-                    result = new RenderResult { samples = blended };
-                }
+                result = RenderPhraseAudio(phrase, project.timeAxis, progress, request.trackNo, cancellation, renderEvents)
+                    .GetAwaiter().GetResult();
+                planner.RegisterPcm(request.part, phrase.hash, tuple.offsetMs, tuple.estimatedLengthMs, 1, result.samples);
                 if (result.samples != null) {
                     var layout = phrase.renderer.Layout(phrase);
                     PhraseWaveformCache.Put(
@@ -515,6 +462,38 @@ namespace OpenUtau.Core.Render {
             progress.Clear();
             // Immediate final refresh once the pass is done.
             DocManager.Inst.ExecuteCmd(new WaveformReadyNotification());
+        }
+
+        // Shared by playback and read-only audio analysis; no live mix slots are touched here.
+        internal static async Task<RenderResult> RenderPhraseAudio(RenderPhrase phrase, TimeAxis axis, Progress progress,
+                int trackNo, CancellationTokenSource cancellation, RenderPhraseEvents? events = null) {
+            bool useXsy = phrase.xsy != null && phrase.xsy.Any(x => x > 0);
+            string? key = useXsy ? $"{phrase.hash:x16}|" + string.Join(",", phrase.phones.Select(p => $"{p.oto2?.Set}:{p.oto2?.Alias}")) : null;
+            cancellation.Token.ThrowIfCancellationRequested();
+            if (key != null && XsyBlendCache.TryGetValue(key, out var cached)) return new RenderResult { samples = cached };
+            var primary = await phrase.renderer.Render(phrase, progress, trackNo, cancellation, true, events).ConfigureAwait(false);
+            cancellation.Token.ThrowIfCancellationRequested();
+            if (key == null || primary.samples == null) return primary;
+
+            var variant = RenderPhrase.BuildXsyVariant(phrase);
+            var secondary = await phrase.renderer.Render(variant, progress, trackNo, cancellation, true).ConfigureAwait(false);
+            cancellation.Token.ThrowIfCancellationRequested();
+            if (secondary.samples == null) return secondary;
+
+            const int fftSize = 2048, hopSize = 512;
+            int totalSamples = Math.Max(primary.samples.Length, secondary.samples.Length);
+            var ratios = new float[Math.Max(1, (totalSamples - fftSize) / hopSize + 1)];
+            int pitchStart = phrase.position - phrase.leading;
+            for (int f = 0; f < ratios.Length; f++) {
+                double timeMs = phrase.positionMs - phrase.leadingMs + (double)(f * hopSize) / 44100 * 1000;
+                int curveIndex = Math.Max(0, (axis.MsPosToTickPos(timeMs) - pitchStart) / 5);
+                ratios[f] = Math.Clamp(phrase.xsy[Math.Min(curveIndex, phrase.xsy.Length - 1)] / 100f, 0f, 1f);
+            }
+            var blended = CrossSynthDSP.StftBlend(primary.samples, secondary.samples, ratios);
+            cancellation.Token.ThrowIfCancellationRequested();
+            if (XsyBlendCache.Count > 1024) XsyBlendCache.Clear();
+            XsyBlendCache[key] = blended;
+            return new RenderResult { samples = blended };
         }
 
         private bool PublishRealCurveUpdates(UVoicePart part, RenderPhrase phrase) {
