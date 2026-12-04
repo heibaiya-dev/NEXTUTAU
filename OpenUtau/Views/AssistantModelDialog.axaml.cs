@@ -21,6 +21,7 @@ namespace OpenUtau.App.Views {
         public AssistantModelDialog() {
             InitializeComponent();
             AgentModelCatalog.MigrateChannelsIfPossible();
+            AgentModelCatalog.ImportShippedProviderPreset();
             CandidatesList.ItemsSource = candidates;
             Refresh();
         }

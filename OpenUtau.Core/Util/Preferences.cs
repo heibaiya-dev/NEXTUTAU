@@ -432,6 +432,7 @@ namespace OpenUtau.Core.Util {
             // Model/provider registry. Legacy flat fields above remain as migration source.
             public string AssistantModelRegistry = string.Empty;
             public string AssistantModelChannels = string.Empty;
+            public string AssistantImportedProviderPresets = string.Empty;
             public string AssistantSummaryModelId = string.Empty;
             public string AssistantSubAgentModels = string.Empty;
             public string AssistantSelectedModelId = string.Empty;

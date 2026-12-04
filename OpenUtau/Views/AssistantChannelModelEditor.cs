@@ -33,11 +33,12 @@ namespace OpenUtau.App.Views {
         bool closed;
 
         public AssistantChannelModelEditor(AgentModelConfiguration? source, IEnumerable<(string Id,string Model)> existing,
-                Func<AgentModelConfiguration,AgentModelConfiguration> resolve) {
+                Func<AgentModelConfiguration,AgentModelConfiguration> resolve, AgentModelConfiguration? defaults = null) {
             AssistantFormSizing.Apply(this);
             id = source?.Id ?? AgentModelCatalog.NewModelId();
             used = existing.Where(m => m.Id != id).Select(m => m.Model).ToHashSet(StringComparer.Ordinal);
             Title = source == null ? "添加模型" : "编辑模型";
+            source ??= defaults;
             Width = 502; Height = 580; MinWidth = 390; MinHeight = 345; WindowStartupLocation = WindowStartupLocation.CenterOwner;
             model.Text = source?.Model; name.Text = source?.DisplayName;
             context.Text = source?.ContextWindow > 0 ? source.ContextWindow.ToString(CultureInfo.InvariantCulture) : "";

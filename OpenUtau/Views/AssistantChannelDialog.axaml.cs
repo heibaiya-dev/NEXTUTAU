@@ -93,7 +93,8 @@ namespace OpenUtau.App.Views {
             if (sender is Button { Tag: string id } && models.FirstOrDefault(model => model.Id == id) is { } model) await EditModel(model);
         }
         async Task EditModel(AgentModelConfiguration? model) {
-            var draft = new AssistantChannelModelEditor(model, models.Select(m => (m.Id, m.Model)), ResolveForTest);
+            var draft = new AssistantChannelModelEditor(model, models.Select(m => (m.Id, m.Model)), ResolveForTest,
+                defaults: model == null ? original.CreateModelDraft() : null);
             if (await draft.ShowDialog<AgentModelConfiguration?>(this) is not { } item) return;
             int index = models.FindIndex(m => m.Id == item.Id);
             if (index < 0) models.Add(item); else models[index] = item;
@@ -152,7 +153,7 @@ namespace OpenUtau.App.Views {
                 if (await new AssistantModelDiscoveryDialog(ids, added).ShowDialog<string[]?>(this) is not { Length: > 0 } selection) {
                     ChannelStatus.Text = added.Count >= ids.Length ? "供应商返回的模型都已添加。" : "未添加任何模型。"; return;
                 }
-                foreach (string id in selection.Where(id => !added.Contains(id))) models.Add(new("", id, "", true) { Id = AgentModelCatalog.NewModelId() });
+                foreach (string id in selection.Where(id => !added.Contains(id))) models.Add(channel.CreateModelDraft(id));
                 RefreshModels();
                 ChannelStatus.Text = $"已加入 {selection.Length} 个模型，保存渠道后生效。";
             } catch (ArgumentException ex) { if (!closed) ChannelStatus.Text = ex.Message; }

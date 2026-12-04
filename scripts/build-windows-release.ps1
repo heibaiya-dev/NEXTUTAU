@@ -5,6 +5,7 @@ param(
     [string]$Version,
     [string]$VpkPath,
     [string]$OutputDirectory,
+    [switch]$IncludeYegouProvider,
     [switch]$SkipPortableOutput,
     [switch]$VersionOnly
 )
@@ -69,7 +70,8 @@ $channel = if ($preview) { 'win-x64-beta' } else { 'win-x64' }
 if ($OutputDirectory) {
     $releaseDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 } else {
-    $releaseDir = Join-Path $repo "dist/NEXTUTAU-$label-win-x64"
+    $variant = if ($IncludeYegouProvider) { '-yegou' } else { '' }
+    $releaseDir = Join-Path $repo "dist/NEXTUTAU-$label-win-x64$variant"
     if (Test-Path -LiteralPath $releaseDir) {
         $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')
         $runId = [Guid]::NewGuid().ToString('N').Substring(0, 6)
@@ -113,6 +115,17 @@ foreach ($plugin in @('OpenUtau.Plugin.Arabic.dll', 'OpenUtau.Plugin.Icelandic.d
 }
 $prefsJson = @{ Beta = $preview } | ConvertTo-Json -Compress
 [System.IO.File]::WriteAllText((Join-Path $publish 'prefs-default.json'), $prefsJson, $utf8NoBom)
+if ($IncludeYegouProvider) {
+    $preset = [ordered]@{
+        Id = 'preset-yegou'
+        Name = 'Yegou'
+        Endpoint = 'https://yegou.work/v1'
+        ContextWindow = 1000000
+        MaxOutputTokens = 128000
+        ReasoningEfforts = @('low', 'high', 'max')
+    } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $publish 'assistant-provider-preset.json'), $preset, $utf8NoBom)
+}
 $notes = Join-Path $stage 'release-notes.md'
 [System.IO.File]::WriteAllText($notes, "# NEXTUTAU $label$([Environment]::NewLine)", $utf8NoBom)
 & $VpkPath pack --packId NEXTUTAU.Local --packVersion $packVersion --packDir $publish --mainExe NEXTUTAU.exe `

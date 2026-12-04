@@ -9,6 +9,20 @@ using OpenUtau.Core.Util;
 namespace OpenUtau.Core.Assistant.Agents {
     public sealed record AgentModelChannel(string Id, string Name, string Endpoint, bool Enabled = true,
         bool AllowAnonymous = false, string ProtectedKey = "", string KeyEnvironment = "") {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int DefaultModelContextWindow { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int DefaultModelMaxOutputTokens { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string[]? DefaultModelReasoningEfforts { get; init; }
+
+        public AgentModelConfiguration CreateModelDraft(string model = "") => new("", model, "", true) {
+            Id = AgentModelCatalog.NewModelId(),
+            ContextWindow = DefaultModelContextWindow,
+            ReasoningEfforts = DefaultModelReasoningEfforts ?? Array.Empty<string>(),
+            ExtraBodyJson = DefaultModelMaxOutputTokens > 0 ? JsonSerializer.Serialize(new { max_tokens = DefaultModelMaxOutputTokens }) : null,
+        };
+
         [JsonIgnore] public bool HasKey => ProtectedKey.Length > 0 || KeyEnvironment.Length > 0;
         public string ResolveKey() {
             if (AllowAnonymous) return "";
