@@ -11,6 +11,8 @@
   </UserControl.Resources>
   <UserControl.Styles>
     <Style Selector="Button.windowCaptionButton">
+      <!-- Like native caption buttons, these must leave keyboard focus in the editor. -->
+      <Setter Property="Focusable" Value="False"/>
       <Setter Property="Width" Value="46"/>
       <Setter Property="Height" Value="34"/>
       <Setter Property="Margin" Value="0"/>
@@ -52,21 +54,21 @@
       </Grid>
     </Border>
     <StackPanel Grid.Column="1" Orientation="Horizontal" chrome:WindowDecorationProperties.ElementRole="User">
-      <Button x:Name="WindowMinimizeButton" Classes="clear windowCaptionButton" Click="OnCaptionMinimize" Focusable="True"
+      <Button x:Name="WindowMinimizeButton" Classes="clear windowCaptionButton" Click="OnCaptionMinimize"
               AutomationProperties.Name="{DynamicResource window.caption.minimize}" ToolTip.Tip="{DynamicResource window.caption.minimize}"
               chrome:WindowDecorationProperties.ElementRole="MinimizeButton">
         <Canvas Width="16" Height="16" IsHitTestVisible="False">
           <Path Classes="windowCaptionGlyph" Data="{StaticResource CaptionMinimize}"/>
         </Canvas>
       </Button>
-      <Button x:Name="WindowMaximizeButton" Classes="clear windowCaptionButton windowCaptionMaximize" Click="OnCaptionMaximize" Focusable="True"
+      <Button x:Name="WindowMaximizeButton" Classes="clear windowCaptionButton windowCaptionMaximize" Click="OnCaptionMaximize"
               chrome:WindowDecorationProperties.ElementRole="MaximizeButton">
         <Canvas Width="16" Height="16" IsHitTestVisible="False">
           <Path x:Name="WindowMaximizeGlyph" Classes="windowCaptionGlyph" Data="{StaticResource CaptionMaximize}"/>
           <Path x:Name="WindowRestoreGlyph" Classes="windowCaptionGlyph" IsVisible="False" Data="{StaticResource CaptionRestore}"/>
         </Canvas>
       </Button>
-      <Button x:Name="WindowCloseButton" Classes="clear windowCaptionButton windowCaptionClose" Click="OnCaptionClose" Focusable="True"
+      <Button x:Name="WindowCloseButton" Classes="clear windowCaptionButton windowCaptionClose" Click="OnCaptionClose"
               AutomationProperties.Name="{DynamicResource window.caption.close}" ToolTip.Tip="{DynamicResource window.caption.close}"
               chrome:WindowDecorationProperties.ElementRole="CloseButton">
         <Canvas Width="16" Height="16" IsHitTestVisible="False">

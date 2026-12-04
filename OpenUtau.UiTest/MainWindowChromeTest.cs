@@ -11,6 +11,8 @@ using Avalonia.Media;
 using OpenUtau.App.Controls;
 using OpenUtau.App.ViewModels;
 using OpenUtau.App.Views;
+using OpenUtau.Core;
+using OpenUtau.Core.Ustx;
 using Xunit;
 
 namespace OpenUtau.UiTest {
@@ -154,6 +156,66 @@ namespace OpenUtau.UiTest {
                 Assert.False(window.IsVisible);
                 Assert.Same(roll, container.Content);
             } finally { window.ForceClose(); }
+        });
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SpacePlaysAndPausesInsteadOfActivatingCaptionButtons(bool detached) => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var doc = DocManager.Inst;
+            var previous = doc.Project;
+            var project = Core.Format.Ustx.Create();
+            var part = new UVoicePart { trackNo = 0, position = 0, Duration = 1920 };
+            part.notes.Add(project.CreateNote(60, 0, 480));
+            doc.ExecuteCmd(new LoadProjectNotification(project));
+            var playback = PlaybackManager.Inst;
+            playback.StopPlayback();
+            PianoRoll? roll = detached ? new PianoRoll(new PianoRollViewModel { PlaybackViewModel = new PlaybackViewModel() }) : null;
+            Window window = roll == null ? new MainWindow() : new PianoRollDetachedWindow(roll);
+            try {
+                window.WindowState = WindowState.Normal;
+                window.Show();
+                if (window is MainWindow main) {
+                    main.InitProject();
+                    ((MainWindowViewModel)main.DataContext!).Page = 1;
+                } else {
+                    roll!.InitializePianoRollWindowAsync();
+                }
+                doc.StartUndoGroup();
+                doc.ExecuteCmd(new AddPartCommand(project, part));
+                doc.EndUndoGroup();
+                if (roll != null) doc.ExecuteCmd(new LoadPartNotification(part, project, 0));
+                HeadlessUi.Flush();
+                Assert.True(roll?.Focus() ?? window.Focus());
+
+                if (OperatingSystem.IsWindows()) {
+                    var caption = window.FindControl<IntegratedWindowCaption>("IntegratedWindowTitleBar")!;
+                    foreach (var name in new[] { "WindowMinimizeButton", "WindowMaximizeButton", "WindowCloseButton" }) {
+                        var button = caption.FindControl<Button>(name)!;
+                        Assert.True(button.IsEffectivelyVisible);
+                        Assert.False(button.Focus());
+                    }
+                }
+
+                void PressSpace() {
+                    window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+                    window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+                }
+                Assert.False(playback.PlayingMaster);
+                PressSpace();
+                Assert.True(playback.PlayingMaster);
+                PressSpace();
+                Assert.False(playback.PlayingMaster);
+                HeadlessUi.Flush();
+                Assert.Equal(WindowState.Normal, window.WindowState);
+                Assert.True(window.IsVisible);
+            } finally {
+                playback.CancelActiveRender();
+                if (window is PianoRollDetachedWindow editor) editor.ForceClose();
+                else window.Close();
+                doc.ExecuteCmd(new LoadProjectNotification(previous ?? Core.Format.Ustx.Create()));
+            }
         });
 
         private static void AssertOpaque(IBrush? background) {
