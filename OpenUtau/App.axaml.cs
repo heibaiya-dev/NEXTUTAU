@@ -11,6 +11,7 @@ using Avalonia.Styling;
 using OpenUtau.App.Controls;
 using OpenUtau.App.Views;
 using OpenUtau.Colors;
+using OpenUtau.Core.Assistant.Agents;
 using OpenUtau.App.Theme;
 using Serilog;
 
@@ -34,6 +35,7 @@ namespace OpenUtau.App {
             SmoothScrollViewer.RegisterClassHandlers();
             WorkspaceScrollbarHelper.RegisterClassHandlers();
             if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) {
+                AgentModelCatalog.ImportShippedProviderPreset();
                 desktop.MainWindow = new SplashWindow();
             }
 

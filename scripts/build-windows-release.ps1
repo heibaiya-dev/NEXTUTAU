@@ -6,6 +6,7 @@ param(
     [string]$VpkPath,
     [string]$OutputDirectory,
     [switch]$IncludeYegouProvider,
+    [string]$YegouRelayEndpoint,
     [switch]$SkipPortableOutput,
     [switch]$VersionOnly
 )
@@ -20,6 +21,15 @@ $numberPattern = "${versionComponent}(?:\.${versionComponent}){0,3}"
 $iterationPattern = '[1-9][0-9]{0,8}'
 $buildNamePattern = '[A-Za-z][A-Za-z0-9]{0,31}'
 $types = @('Alpha', 'Beta', 'Canary', 'Snapshot')
+
+$relay = $null
+if ($PSBoundParameters.ContainsKey('YegouRelayEndpoint')) {
+    if (-not $IncludeYegouProvider -or -not [Uri]::TryCreate($YegouRelayEndpoint, [UriKind]::Absolute, [ref]$relay) `
+            -or $relay.Scheme -cne 'https' -or $relay.IsLoopback -or $relay.IdnHost.TrimEnd('.') -match '(^|\.)yegou\.work$' `
+            -or $relay.UserInfo -or $relay.Query -or $relay.Fragment) {
+        throw 'A Yegou distribution build requires -IncludeYegouProvider and a separate HTTPS relay URL without credentials, query, or fragment.'
+    }
+}
 
 if (-not $PSBoundParameters.ContainsKey('Version')) {
     $year = (Read-Host '年份（两位，例如 26）').Trim()
@@ -70,7 +80,7 @@ $channel = if ($preview) { 'win-x64-beta' } else { 'win-x64' }
 if ($OutputDirectory) {
     $releaseDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 } else {
-    $variant = if ($IncludeYegouProvider) { '-yegou' } else { '' }
+    $variant = if ($relay) { '-yegou-relay' } elseif ($IncludeYegouProvider) { '-yegou' } else { '' }
     $releaseDir = Join-Path $repo "dist/NEXTUTAU-$label-win-x64$variant"
     if (Test-Path -LiteralPath $releaseDir) {
         $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')
@@ -117,9 +127,11 @@ $prefsJson = @{ Beta = $preview } | ConvertTo-Json -Compress
 [System.IO.File]::WriteAllText((Join-Path $publish 'prefs-default.json'), $prefsJson, $utf8NoBom)
 if ($IncludeYegouProvider) {
     $preset = [ordered]@{
-        Id = 'preset-yegou'
+        Id = if ($relay) { 'preset-yegou-relay' } else { 'preset-yegou' }
         Name = 'Yegou'
-        Endpoint = 'https://yegou.work/v1'
+        Endpoint = if ($relay) { $relay.AbsoluteUri.TrimEnd('/') } else { 'https://yegou.work/v1' }
+        Model = 'deepseek-v4.1-flash'
+        AllowAnonymous = [bool]$relay
         ContextWindow = 1000000
         MaxOutputTokens = 128000
         ReasoningEfforts = @('low', 'high', 'max')
