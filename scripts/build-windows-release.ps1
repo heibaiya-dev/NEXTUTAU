@@ -7,6 +7,7 @@ param(
     [string]$OutputDirectory,
     [switch]$IncludeYegouProvider,
     [string]$YegouRelayEndpoint,
+    [switch]$BundleYegouApiKey,
     [switch]$SkipPortableOutput,
     [switch]$VersionOnly
 )
@@ -23,6 +24,9 @@ $buildNamePattern = '[A-Za-z][A-Za-z0-9]{0,31}'
 $types = @('Alpha', 'Beta', 'Canary', 'Snapshot')
 
 $relay = $null
+if ($BundleYegouApiKey -and (-not $IncludeYegouProvider -or $PSBoundParameters.ContainsKey('YegouRelayEndpoint'))) {
+    throw '-BundleYegouApiKey requires -IncludeYegouProvider and cannot be combined with a relay.'
+}
 if ($PSBoundParameters.ContainsKey('YegouRelayEndpoint')) {
     if (-not $IncludeYegouProvider -or -not [Uri]::TryCreate($YegouRelayEndpoint, [UriKind]::Absolute, [ref]$relay) `
             -or $relay.Scheme -cne 'https' -or $relay.IsLoopback -or $relay.IdnHost.TrimEnd('.') -match '(^|\.)yegou\.work$' `
@@ -80,7 +84,7 @@ $channel = if ($preview) { 'win-x64-beta' } else { 'win-x64' }
 if ($OutputDirectory) {
     $releaseDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 } else {
-    $variant = if ($relay) { '-yegou-relay' } elseif ($IncludeYegouProvider) { '-yegou' } else { '' }
+    $variant = if ($BundleYegouApiKey) { '-yegou-bundled' } elseif ($relay) { '-yegou-relay' } elseif ($IncludeYegouProvider) { '-yegou' } else { '' }
     $releaseDir = Join-Path $repo "dist/NEXTUTAU-$label-win-x64$variant"
     if (Test-Path -LiteralPath $releaseDir) {
         $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')
@@ -125,9 +129,11 @@ foreach ($plugin in @('OpenUtau.Plugin.Arabic.dll', 'OpenUtau.Plugin.Icelandic.d
 }
 $prefsJson = @{ Beta = $preview } | ConvertTo-Json -Compress
 [System.IO.File]::WriteAllText((Join-Path $publish 'prefs-default.json'), $prefsJson, $utf8NoBom)
+$presetPath = Join-Path $publish 'assistant-provider-preset.json'
+try {
 if ($IncludeYegouProvider) {
     $preset = [ordered]@{
-        Id = if ($relay) { 'preset-yegou-relay' } else { 'preset-yegou' }
+        Id = if ($BundleYegouApiKey) { 'preset-yegou-bundled' } elseif ($relay) { 'preset-yegou-relay' } else { 'preset-yegou' }
         Name = 'Yegou'
         Endpoint = if ($relay) { $relay.AbsoluteUri.TrimEnd('/') } else { 'https://yegou.work/v1' }
         Model = 'deepseek-v4.1-flash'
@@ -135,8 +141,20 @@ if ($IncludeYegouProvider) {
         ContextWindow = 1000000
         MaxOutputTokens = 128000
         ReasoningEfforts = @('low', 'high', 'max')
-    } | ConvertTo-Json -Compress
-    [System.IO.File]::WriteAllText((Join-Path $publish 'assistant-provider-preset.json'), $preset, $utf8NoBom)
+    }
+    if ($BundleYegouApiKey) {
+        $secureKey = Read-Host 'Yegou API Key (hidden input; recipients of this installer can extract the key)' -AsSecureString
+        try {
+            $preset['BundledApiKey'] = [Net.NetworkCredential]::new('', $secureKey).Password
+            if ($preset['BundledApiKey'] -cnotmatch '^sk-[A-Za-z0-9_-]{10,509}\z') { throw 'Invalid Yegou API Key format.' }
+            [IO.File]::WriteAllText($presetPath, ($preset | ConvertTo-Json -Compress), $utf8NoBom)
+        } finally {
+            $preset.Remove('BundledApiKey')
+            $secureKey.Dispose()
+        }
+    } else {
+        [IO.File]::WriteAllText($presetPath, ($preset | ConvertTo-Json -Compress), $utf8NoBom)
+    }
 }
 $notes = Join-Path $stage 'release-notes.md'
 [System.IO.File]::WriteAllText($notes, "# NEXTUTAU $label$([Environment]::NewLine)", $utf8NoBom)
@@ -144,6 +162,11 @@ $notes = Join-Path $stage 'release-notes.md'
     --packTitle NEXTUTAU --icon $icon --channel $channel --runtime win-x64 `
     --framework vcredist143-x64 --releaseNotes $notes --outputDir $packages
 if ($LASTEXITCODE -ne 0) { throw 'Velopack packing failed.' }
+} finally {
+    if ($BundleYegouApiKey -and (Test-Path -LiteralPath $presetPath -PathType Leaf)) {
+        Remove-Item -LiteralPath $presetPath
+    }
+}
 
 $setup = @(Get-ChildItem -LiteralPath $packages -Filter '*-Setup.exe' -File)
 $portable = @(Get-ChildItem -LiteralPath $packages -Filter '*-Portable.zip' -File)

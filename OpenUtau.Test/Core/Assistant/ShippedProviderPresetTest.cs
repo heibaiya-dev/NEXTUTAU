@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Text.Json;
 using OpenUtau.Core.Util;
@@ -79,6 +80,34 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
                 .Replace("\"Name\":", "\"Model\":\"deepseek-v4.1-flash\",\"AllowAnonymous\":true,\"Name\":");
             Assert.False(AgentModelCatalog.ApplyShippedProviderPreset(prefs, json));
             Assert.Empty(prefs.AssistantModelChannels);
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void BundledKeyIsProtectedAndDoesNotReplaceExistingCredentials(bool existing, bool hasKey) {
+            if (!OperatingSystem.IsWindows()) return;
+            var prefs = new Preferences.SerializablePreferences { AssistantSelectedModelId = "keep-default" };
+            const string bundled = "dummy-bundled-secret", custom = "dummy-custom-secret";
+            if (existing) {
+                var previous = new AgentModelChannel("existing", "User's Yegou", "https://yegou.work/v1/");
+                if (hasKey) previous = previous.WithNewKey(custom);
+                prefs.AssistantModelChannels = JsonSerializer.Serialize(new[] { previous });
+            }
+            string json = Preset.Replace("api.example.test", "yegou.work")
+                .Replace("\"Name\":", $"\"Model\":\"deepseek-v4.1-flash\",\"BundledApiKey\":\"{bundled}\",\"Name\":");
+            Assert.False(AgentModelCatalog.ApplyShippedProviderPreset(prefs, json.Replace("yegou.work", "other.example.test")));
+            Assert.True(AgentModelCatalog.ApplyShippedProviderPreset(prefs, json));
+            Assert.Equal("keep-default", prefs.AssistantSelectedModelId);
+            Assert.DoesNotContain(bundled, prefs.AssistantModelChannels);
+            Assert.DoesNotContain(custom, prefs.AssistantModelChannels);
+            var channel = Assert.Single(JsonSerializer.Deserialize<AgentModelChannel[]>(prefs.AssistantModelChannels)!);
+            Assert.Equal(hasKey ? custom : bundled, channel.ResolveKey());
+            var model = Assert.Single(JsonSerializer.Deserialize<AgentModelConfiguration[]>(prefs.AssistantModelRegistry)!);
+            Assert.Empty(model.ApiKey);
+            Assert.True(channel.Resolve(model).IsValid);
+            Assert.False(AgentModelCatalog.ApplyShippedProviderPreset(prefs, json));
         }
     }
 }
