@@ -7,7 +7,6 @@
         x:Class="OpenUtau.App.Views.UpdaterDialog"
         Width="480" MinHeight="420" MaxHeight="680" SizeToContent="Height" CanResize="False"
         WindowStartupLocation="CenterScreen"
-        Icon="/Assets/open-utau.ico"
         Background="{DynamicResource WorkspaceCanvasBrush}"
         Title="{DynamicResource updater.caption}" Closing="OnClosing">
   <Grid>

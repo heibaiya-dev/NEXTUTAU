@@ -5,7 +5,6 @@
         x:Class="OpenUtau.App.Views.GenerateHarmonyDialog"
         Width="420" SizeToContent="Height" CanResize="False"
         WindowStartupLocation="CenterOwner"
-        Icon="/Assets/open-utau.ico"
         Title="{DynamicResource dialogs.harmony.caption}">
   <Border Margin="{Binding $parent.WindowDecorationMargin}">
     <DockPanel Margin="14" LastChildFill="True">

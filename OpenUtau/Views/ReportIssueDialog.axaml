@@ -4,7 +4,6 @@
         Width="460" SizeToContent="Height"
         CanResize="False"
         WindowStartupLocation="CenterOwner"
-        Icon="/Assets/open-utau.ico"
         Title="{DynamicResource menu.help.reportissue}">
   <StackPanel Margin="16" Spacing="12">
     <TextBlock TextWrapping="Wrap"

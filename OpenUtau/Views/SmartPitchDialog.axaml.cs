@@ -20,7 +20,6 @@ namespace OpenUtau.App.Views {
             this.part = part;
             this.notes = notes;
             InitializeComponent();
-            if (AppReleaseVersion.IsAuroraBuild) Icon = SplashWindow.LoadAuroraIcon();
             DialogCaption.Attach(this, closeOnly: true);
             Seed.Text = SmartPitch.NewSeed().ToString(CultureInfo.InvariantCulture);
             ScopeLabel.Text = string.Format(ThemeManager.GetString("smartpitch.scope"), part.name, notes.Count);

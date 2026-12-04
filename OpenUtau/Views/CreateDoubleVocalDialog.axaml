@@ -5,7 +5,6 @@
         x:DataType="vm:CreateDoubleVocalViewModel"
         Width="440" SizeToContent="Height" CanResize="False"
         WindowStartupLocation="CenterOwner"
-        Icon="/Assets/open-utau.ico"
         Title="{DynamicResource dialogs.doublevocal.caption}">
   <Window.Styles>
     <Style Selector="TextBlock.lbl">

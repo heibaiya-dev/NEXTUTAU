@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="OpenUtau.App.Views.AssistantExtensionsDialog"
         Title="技能与 MCP" Width="840" Height="640" MinWidth="680" MinHeight="500"
-        WindowStartupLocation="CenterOwner" Icon="/Assets/open-utau.ico"
+        WindowStartupLocation="CenterOwner"
         Background="{DynamicResource WorkspaceCanvasBrush}">
   <Window.Resources>
     <DataTemplate x:Key="EntryTemplate">

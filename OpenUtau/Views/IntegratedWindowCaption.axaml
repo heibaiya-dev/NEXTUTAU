@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="using:OpenUtau.App"
              xmlns:chrome="using:Avalonia.Controls.Chrome"
              x:Class="OpenUtau.App.Views.IntegratedWindowCaption" IsVisible="False">
   <UserControl.Resources>
@@ -48,7 +49,7 @@
     <Border x:Name="WindowTitleDragArea" Background="Transparent" Padding="12,0"
             chrome:WindowDecorationProperties.ElementRole="TitleBar">
       <Grid ColumnDefinitions="16,*" ColumnSpacing="8" IsHitTestVisible="False">
-        <Image x:Name="IntegratedWindowIcon" Source="/Assets/appicon.png" Width="16" Height="16"/>
+        <Image x:Name="IntegratedWindowIcon" Source="{x:Static app:AppBuildAssets.Artwork}" Width="16" Height="16"/>
         <TextBlock x:Name="IntegratedWindowTitle" Grid.Column="1" VerticalAlignment="Center"
                    FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
       </Grid>

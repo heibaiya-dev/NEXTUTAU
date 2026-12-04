@@ -3,7 +3,7 @@
         x:Class="OpenUtau.App.Views.SmartPitchDialog" Title="{DynamicResource smartpitch.title}"
         Width="410" SizeToContent="Height" CanResize="False" CanMaximize="False" CanMinimize="False"
         WindowStartupLocation="CenterOwner" Background="{DynamicResource WorkspaceCanvasBrush}"
-        Icon="/Assets/open-utau.ico">
+       >
   <Window.Styles>
     <StyleInclude Source="/Styles/AssistantControlSizing.axaml"/>
     <Style Selector="CheckBox.pitchOption /template/ Grid#RootGrid">

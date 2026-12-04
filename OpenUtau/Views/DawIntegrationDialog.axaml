@@ -6,7 +6,6 @@
         x:DataType="vm:DawIntegrationViewModel"
         mc:Ignorable="d" Width="680" Height="480" MinWidth="560" MinHeight="360"
         x:Class="OpenUtau.App.Views.DawIntegrationDialog"
-        Icon="/Assets/open-utau.ico"
         Title="{DynamicResource dawintegration.caption}"
         WindowStartupLocation="CenterOwner">
   <!-- Outer grid hosts the dialog content and, above it, the floating guide overlay. -->

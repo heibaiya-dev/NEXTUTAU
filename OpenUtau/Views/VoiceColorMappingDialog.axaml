@@ -5,7 +5,6 @@
         xmlns:c="using:OpenUtau.App.Controls"
         mc:Ignorable="d" MinWidth="200" MinHeight="200" Width="350" Height="350"
         x:Class="OpenUtau.App.Views.VoiceColorMappingDialog"
-        Icon="/Assets/open-utau.ico"
         Title="{DynamicResource dialogs.voicecolorremapping}"
         WindowStartupLocation="CenterOwner">
   <Grid RowDefinitions="40,1*,30" Margin="10">

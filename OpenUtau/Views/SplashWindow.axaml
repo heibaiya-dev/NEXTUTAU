@@ -6,7 +6,6 @@
         mc:Ignorable="d" Width="400" Height="210"
         x:Class="OpenUtau.App.Views.SplashWindow"
         Title="{x:Static app:AppReleaseVersion.DisplayName}"
-        Icon="/Assets/open-utau.ico"
         Background="{DynamicResource WorkspaceCanvasBrush}"
         CanResize="False"
         ExtendClientAreaTitleBarHeightHint="-1"
@@ -15,7 +14,7 @@
         WindowStartupLocation="CenterScreen">
   <Grid RowDefinitions="*,Auto,Auto">
     <StackPanel Margin="24,8" Spacing="12" VerticalAlignment="Center">
-      <Image x:Name="Artwork" Width="96" Height="96" Source="/Assets/appicon.png"/>
+      <Image x:Name="Artwork" Width="96" Height="96" Source="{x:Static app:AppBuildAssets.Artwork}"/>
       <TextBlock x:Name="BrandName" Text="{x:Static app:AppReleaseVersion.DisplayName}"
                  TextAlignment="Center" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="20"/>
     </StackPanel>

@@ -8,7 +8,6 @@
         mc:Ignorable="d"
         x:Class="OpenUtau.App.Views.ExpressionsDialog"
         x:DataType="vm:ExpressionsViewModel"
-        Icon="/Assets/open-utau.ico"
         Title="{Binding WindowTitle}"
         WindowStartupLocation="CenterScreen"
         MinWidth="640" MinHeight="440" Width="1000" Height="640">

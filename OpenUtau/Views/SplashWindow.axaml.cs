@@ -7,8 +7,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
-using Avalonia.Media.Imaging;
-using Avalonia.Platform;
 using Avalonia.Threading;
 using OpenUtau.Classic;
 using OpenUtau.Core;
@@ -18,11 +16,6 @@ namespace OpenUtau.App.Views {
     public partial class SplashWindow : Window, IDisposable {
         public SplashWindow() {
             InitializeComponent();
-            if (AppReleaseVersion.IsAuroraBuild) {
-                using var artwork = AssetLoader.Open(new Uri("avares://NEXTUTAU/Assets/aurora.png"));
-                Artwork.Source = auroraArtwork = new Bitmap(artwork);
-                Icon = LoadAuroraIcon();
-            }
             SetStatusKey("progress.splash.starting");
             this.Cursor = new Cursor(StandardCursorType.AppStarting);
             Closed += (_, _) => disposable.Dispose();
@@ -35,17 +28,10 @@ namespace OpenUtau.App.Views {
         }
 
         private readonly CompositeDisposable disposable = new();
-        private readonly Bitmap? auroraArtwork;
         private bool started;
-
-        internal static WindowIcon LoadAuroraIcon() {
-            using var icon = AssetLoader.Open(new Uri("avares://NEXTUTAU/Assets/aurora.ico"));
-            return new WindowIcon(icon);
-        }
 
         public void Dispose() {
             disposable.Dispose();
-            auroraArtwork?.Dispose();
         }
 
         private void SplashWindow_Opened() {

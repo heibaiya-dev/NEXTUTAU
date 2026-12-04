@@ -94,7 +94,6 @@ namespace OpenUtau.App.Views {
                 AskIfSaveAndContinue = AskIfSaveAndContinue
             };
             InitializeComponent();
-            if (AppReleaseVersion.IsAuroraBuild) Icon = SplashWindow.LoadAuroraIcon();
             InitializeIntegratedChrome();
             AssistantPanel.ViewModel.Chat.RefreshContext = RefreshAssistantContext;
             WorkspaceGrid.SizeChanged += (_, e) => {

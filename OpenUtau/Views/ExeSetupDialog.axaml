@@ -5,7 +5,6 @@
         xmlns:c="using:OpenUtau.App.Controls"
         mc:Ignorable="d" SizeToContent="WidthAndHeight"
         x:Class="OpenUtau.App.Views.ExeSetupDialog"
-        Icon="/Assets/open-utau.ico"
         Title="{DynamicResource exesetup.title}">
   <Grid Margin="10">
     <Grid.RowDefinitions>

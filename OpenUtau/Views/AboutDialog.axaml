@@ -11,7 +11,6 @@
         x:Name="AboutRoot"
         Width="560" Height="720" MinWidth="480" MinHeight="560"
         CanResize="True" WindowStartupLocation="CenterOwner"
-        Icon="/Assets/open-utau.ico"
         Background="{DynamicResource WorkspaceCanvasBrush}"
         Title="{DynamicResource dialogs.about.caption}"
         Opened="OnOpened">

@@ -2,9 +2,6 @@ using System;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
-using Avalonia.Media.Imaging;
-using Avalonia.Platform;
-using OpenUtau.Core;
 
 namespace OpenUtau.App.Views;
 
@@ -22,11 +19,6 @@ public partial class IntegratedWindowCaption : UserControl {
         window.WindowDecorations = WindowDecorations.BorderOnly;
         window.ExtendClientAreaToDecorationsHint = true;
         window.ExtendClientAreaTitleBarHeightHint = 34;
-        Bitmap? captionIcon = null;
-        if (AppReleaseVersion.IsAuroraBuild) {
-            using var artwork = AssetLoader.Open(new Uri("avares://NEXTUTAU/Assets/aurora.png"));
-            IntegratedWindowIcon.Source = captionIcon = new Bitmap(artwork);
-        }
 
         var stateSubscription = window.GetObservable(Window.WindowStateProperty).Subscribe(state => {
             IsVisible = state != WindowState.FullScreen;
@@ -42,10 +34,6 @@ public partial class IntegratedWindowCaption : UserControl {
         window.Closed += (_, _) => {
             stateSubscription.Dispose();
             titleSubscription.Dispose();
-            if (captionIcon != null) {
-                IntegratedWindowIcon.Source = null;
-                captionIcon.Dispose();
-            }
             host = null;
         };
     }

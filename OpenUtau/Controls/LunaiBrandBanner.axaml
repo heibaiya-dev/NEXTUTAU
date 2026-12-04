@@ -3,11 +3,7 @@
              xmlns:app="using:OpenUtau.App"
              x:Class="OpenUtau.App.Controls.LunaiBrandBanner">
   <StackPanel HorizontalAlignment="Center" Spacing="8" Margin="16,4">
-    <Grid>
-      <Image x:Name="DefaultLogo" Width="72" Height="72" Source="/Assets/appicon.png"/>
-      <Image Width="72" Height="72" Source="/Assets/aurora.png"
-             IsVisible="{x:Static app:AppReleaseVersion.IsAuroraBuild}"/>
-    </Grid>
+    <Image Width="72" Height="72" Source="{x:Static app:AppBuildAssets.Artwork}"/>
     <TextBlock Text="{x:Static app:AppReleaseVersion.DisplayName}"
                TextAlignment="Center" TextWrapping="Wrap" FontSize="20" FontWeight="SemiBold"/>
     <TextBlock Text="{x:Static app:AppReleaseVersion.Label}"

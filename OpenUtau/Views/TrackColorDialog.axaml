@@ -5,7 +5,6 @@
         xmlns:vm="using:OpenUtau.App.ViewModels"
         mc:Ignorable="d" Width="450" Height="130"
         x:Class="OpenUtau.App.Views.TrackColorDialog" WindowStartupLocation="CenterOwner"
-        Icon="/Assets/open-utau.ico"
         Title="{StaticResource tracks.trackcolor}">
   <Grid RowDefinitions="*,50">
     <ListBox Grid.Row="0"
