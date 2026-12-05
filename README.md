@@ -1,6 +1,6 @@
 # NEXTUTAU
 
-NEXTUTAU 是基于 [OpenUtau-鹿乃](https://github.com/keirokeer/OpenUtau-lunai) 的歌声合成编辑器，使用原生 .NET / Avalonia 桌面界面。感谢 OpenUtau、OpenUtau-Lunai 及其贡献者提供的基础awa。
+  NEXTUTAU 是基于 [OpenUtau-鹿乃](https://github.com/keirokeer/OpenUtau-lunai) 的歌声合成编辑器，使用原生 .NET / Avalonia 桌面界面。Agents循环是[雷霆大邦布ssh](https://github.com/q541810/Marcel_ssh) 感谢 OpenUtau、OpenUtau-Lunai Marcel_ssh及其贡献者提供的基础awa。
 
 ## 当前功能
 
