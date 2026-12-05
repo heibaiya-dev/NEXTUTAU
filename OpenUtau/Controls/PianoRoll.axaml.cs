@@ -16,6 +16,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.LogicalTree;
 using OpenUtau.App.Helpers;
 using OpenUtau.App.ViewModels;
 using OpenUtau.App.Views;
@@ -169,6 +170,12 @@ namespace OpenUtau.App.Controls {
         public PianoRoll(PianoRollViewModel model) {
             InitializeComponent();
             DataContext = ViewModel = model;
+            ((NotePropertiesViewModel)NoteProperties.DataContext!).Notes = model.NotesViewModel;
+            foreach (var canvas in this.GetLogicalDescendants()) {
+                if (canvas is NotesCanvas notes) notes.EditorNotes = model.NotesViewModel;
+                if (canvas is PhonemeCanvas phonemes) phonemes.EditorNotes = model.NotesViewModel;
+                if (canvas is ExpressionCanvas expression) expression.EditorNotes = model.NotesViewModel;
+            }
             var smoothViewport = new SmoothViewport(this);
             hScroll = smoothViewport.Scroll(HScrollBar);
             vScroll = smoothViewport.Scroll(VScrollBar);
@@ -610,6 +617,7 @@ namespace OpenUtau.App.Controls {
                 // AttachedToVisualTree schedules a fresh pass when the editor is reparented.
                 return;
             }
+            ViewModel.PianoRollDetached = TopLevel.GetTopLevel(this) is PianoRollDetachedWindow;
             ViewModel.RaisePropertyChanged(nameof(ViewModel.PianoRollDetached));
             ViewModel.RaisePropertyChanged(nameof(ViewModel.HideMenuItemVisible));
             ViewModel.RaisePropertyChanged(nameof(ViewModel.PianoRollFullscreen));
@@ -1019,7 +1027,7 @@ namespace OpenUtau.App.Controls {
         }
 
         void OnMenuDetachPianoRoll(object sender, RoutedEventArgs args) {
-            MainWindow?.SetPianoRollAttachment();
+            MainWindow?.TogglePianoRollAttachment(this);
         }
 
         void OnPianoRollFullscreenToggle(object sender, RoutedEventArgs args) {
@@ -1028,7 +1036,11 @@ namespace OpenUtau.App.Controls {
         }
 
         void OnMenuPianoRollFullscreen(object sender, RoutedEventArgs args) {
-            MainWindow?.TogglePianoRollFullscreen();
+            if (TopLevel.GetTopLevel(this) is PianoRollDetachedWindow window) {
+                window.WindowState = window.WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
+            } else {
+                MainWindow?.TogglePianoRollFullscreen();
+            }
         }
 
         public void NotifyDetachedLayoutChanged() {
@@ -1048,7 +1060,7 @@ namespace OpenUtau.App.Controls {
         }
 
         void OnMenuTikTokMode(object sender, RoutedEventArgs args) {
-            if (MainWindow == null) return;
+            if (MainWindow?.IsPrimaryPianoRoll(this) != true) return;
             bool entering = !ViewModel.IsTikTokMode;
             ViewModel.IsTikTokMode = entering;
             if (entering) {
@@ -1515,7 +1527,7 @@ namespace OpenUtau.App.Controls {
             if ((point.Properties.IsLeftButtonPressed || point.Properties.IsRightButtonPressed) && args.KeyModifiers == KeyModifiers.None
                 && ViewModel.NotesViewModel.HitTest.HitTestOtherPartNote(point.Position, pitchPointTool) is UVoicePart otherPart) {
                 // The click goes on as on the open part's notes, now in the other part.
-                OpenOtherPart(otherPart);
+                if (!OpenOtherPart(otherPart)) { args.Handled = true; return; }
             }
             if (point.Properties.IsLeftButtonPressed) {
                 NotesCanvasLeftPointerPressed(control, point, args);
@@ -2120,12 +2132,16 @@ namespace OpenUtau.App.Controls {
         /// Opens another part of the open part's track, keeping the view where it is, so a click on
         /// that part's notes or phonemes in the piano roll goes on to edit them.
         /// </summary>
-        void OpenOtherPart(UVoicePart part) {
+        bool OpenOtherPart(UVoicePart part) {
             var notesVm = ViewModel.NotesViewModel;
             double viewStart = notesVm.Part!.position + notesVm.TickOffset;
-            DocManager.Inst.ExecuteCmd(new LoadPartNotification(part, notesVm.Project, (int)viewStart));
+            if (MainWindow != null && !ReferenceEquals(MainWindow.OpenPianoRoll(part, (int)viewStart, source: this), this)) return false;
+            if (MainWindow == null) {
+                DocManager.Inst.ExecuteCmd(new LoadPartNotification(part, notesVm.Project, (int)viewStart));
+                AttachExpressions();
+            }
             notesVm.TickOffset = notesVm.ClampTickOffset(viewStart - part.position);
-            AttachExpressions();
+            return true;
         }
 
         public async void PhonemeCanvasPointerPressed(object sender, PointerPressedEventArgs args) {
@@ -2141,7 +2157,7 @@ namespace OpenUtau.App.Controls {
             if ((point.Properties.IsLeftButtonPressed || point.Properties.IsRightButtonPressed) && args.KeyModifiers == KeyModifiers.None
                 && ViewModel.NotesViewModel.HitTest.HitTestOtherPartPhoneme(point.Position) is UVoicePart otherPart) {
                 // The click goes on as on the open part's phonemes, now in the other part.
-                OpenOtherPart(otherPart);
+                if (!OpenOtherPart(otherPart)) { args.Handled = true; return; }
             }
             if (point.Properties.IsLeftButtonPressed) {
                 if (args.KeyModifiers == cmdKey) {
@@ -2379,8 +2395,11 @@ namespace OpenUtau.App.Controls {
             } else if (index < 0) {
                 index = parts.Length - 1;
             }
-            DocManager.Inst.ExecuteCmd(new LoadPartNotification(parts[index], notesVm.Project, tick));
-            AttachExpressions();
+            if (MainWindow != null) MainWindow.OpenPianoRoll(parts[index], tick, source: this);
+            else {
+                DocManager.Inst.ExecuteCmd(new LoadPartNotification(parts[index], notesVm.Project, tick));
+                AttachExpressions();
+            }
             return true;
         }
 
@@ -2711,6 +2730,13 @@ namespace OpenUtau.App.Controls {
             return false;
         }
 
+        internal void ScopeEditorNotifications() {
+            ViewModel.NotesViewModel.Editor = this;
+            foreach (var selector in this.GetLogicalDescendants().OfType<ExpSelector>()) {
+                ((ExpSelectorViewModel)selector.DataContext!).Editor = this;
+            }
+        }
+
         public void AttachExpressions() {
             if (expSelector1 == null) {
                 return;
@@ -2721,9 +2747,10 @@ namespace OpenUtau.App.Controls {
         }
 
         public void OnNext(UCommand cmd, bool isUndo) {
-            if (cmd is LoadingNotification loadingNotif && loadingNotif.window == typeof(PianoRoll)) {
+            if (cmd is LoadingNotification loadingNotif && loadingNotif.window == typeof(PianoRoll)
+                && TopLevel.GetTopLevel(this) is Window window && window.IsActive) {
                 if (loadingNotif.startLoading) {
-                    LoadingWindow.BeginLoadingImmediate(RootWindow);
+                    LoadingWindow.BeginLoadingImmediate(window);
                 } else {
                     LoadingWindow.EndLoading();
                 }

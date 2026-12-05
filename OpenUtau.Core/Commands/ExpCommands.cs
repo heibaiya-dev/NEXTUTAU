@@ -9,6 +9,7 @@ namespace OpenUtau.Core {
         public UVoicePart Part;
         public UNote Note;
         public string Key;
+        public virtual int? EditStartTick => null;
         public override Pipeline.ImpactSet Impact => Pipeline.ImpactSet.CurvesOf(Part, Key);
         public override ValidateOptions ValidateOptions
             => new ValidateOptions {
@@ -321,6 +322,7 @@ namespace OpenUtau.Core {
         int[] oldBreaks;
         // The line lies outside the part, where values would have no effect.
         readonly bool outside;
+        public override int? EditStartTick => Math.Max(0, Math.Min(x, lastX));
         public override bool Silent => true;
         public override ValidateOptions ValidateOptions
             => new ValidateOptions {

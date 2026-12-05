@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:OpenUtau.App.Controls"
         x:Class="OpenUtau.App.Views.AssistantExtensionsDialog"
         Title="技能与 MCP" Width="840" Height="640" MinWidth="680" MinHeight="500"
         WindowStartupLocation="CenterOwner"
@@ -7,8 +8,8 @@
   <Window.Resources>
     <DataTemplate x:Key="EntryTemplate">
       <StackPanel Spacing="3">
-        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-        <TextBlock Classes="note" Text="{Binding Detail}" TextTrimming="CharacterEllipsis"/>
+        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBlock Classes="note" Text="{Binding Detail}"/>
       </StackPanel>
     </DataTemplate>
   </Window.Resources>
@@ -36,6 +37,8 @@
       <Setter Property="Padding" Value="0"/>
     </Style>
     <Style Selector="ListBox.index ListBoxItem">
+      <Setter Property="Height" Value="NaN"/>
+      <Setter Property="MinHeight" Value="48"/>
       <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
       <Setter Property="Padding" Value="9,7"/>
       <Setter Property="Margin" Value="0,0,0,3"/>
@@ -69,8 +72,8 @@
                 <TextBlock x:Name="SkillTitle" Classes="section" TextWrapping="Wrap"/>
                 <TextBlock x:Name="SkillDescriptionText" Classes="note"/>
               </StackPanel>
-              <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <SelectableTextBlock x:Name="SkillBodyText" TextWrapping="Wrap" Margin="0,0,8,0"/>
+              <ScrollViewer Name="SkillBodyScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <controls:MarkdownView x:Name="SkillBodyText" Margin="0,0,8,0"/>
               </ScrollViewer>
               <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto">
                 <Button x:Name="DeleteSkillButton" Content="删除技能…" Click="OnDeleteSkill"/>

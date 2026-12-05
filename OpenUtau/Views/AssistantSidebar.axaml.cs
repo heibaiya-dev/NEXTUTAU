@@ -28,6 +28,7 @@ namespace OpenUtau.App.Views {
                     == MessageBox.MessageBoxResult.Yes;
             DataContext = ViewModel;
             ViewModel.Chat.ContentChanged += OnChatContentChanged;
+            ChatScroller.ScrollChanged += OnChatScrollChanged;
             ViewModel.Chat.DraftPrepared += () => { ChatInputBox.Focus(); ChatInputBox.CaretIndex = ChatInputBox.Text?.Length ?? 0; };
             SizeChanged += (_, e) => {
                 // Keep the transcript, plan and composer usable when the main window is short.
@@ -41,14 +42,15 @@ namespace OpenUtau.App.Views {
             ViewModel.Chat.ConfirmAction = ConfirmToolAsync;
             ViewModel.Chat.PropertyChanged += (_, change) => {
                 if (change.PropertyName == nameof(ViewModel.Chat.SessionId)) {
+                    followChat = true;
+                    QueueChatFollow();
                     ViewModel.IsTaskCenterOpen = false;
                     ViewModel.Agents.Attach(ViewModel.Chat.SessionId);
                 }
                 if (change.PropertyName == nameof(ViewModel.Chat.PendingQuestion)) UpdateQuestionCard();
                 if (change.PropertyName == nameof(ViewModel.Chat.IsRunning) && ViewModel.Chat.IsRunning) ModelPopup.IsOpen = false;
-                if (change.PropertyName == nameof(ViewModel.Chat.IsTranscriptVisible) && ViewModel.Chat.IsTranscriptVisible && needsChatFollow) {
-                    needsChatFollow = false;
-                    Dispatcher.UIThread.Post(() => ChatScroller.ScrollToEnd(), DispatcherPriority.Background);
+                if (change.PropertyName == nameof(ViewModel.Chat.IsTranscriptVisible)) {
+                    QueueChatFollow();
                 }
             };
             AttachedToVisualTree += (_, _) => { ViewModel.Agents.Attach(ViewModel.Chat.SessionId); if (TopLevel.GetTopLevel(this) is Window w) { w.Closed -= OnHostClosed; w.Closed += OnHostClosed; } };
@@ -160,15 +162,29 @@ namespace OpenUtau.App.Views {
             }
         }
 
-        // 只有用户原本贴近底部时才跟随新消息；向上查看历史时不强制抢走滚动位置。
-        bool needsChatFollow;
-        void OnChatContentChanged(object? sender, EventArgs e) {
-            var distanceFromEnd = ChatScroller.Extent.Height - ChatScroller.Viewport.Height
-                - ChatScroller.Offset.Y;
-            if (distanceFromEnd <= 48) {
-                if (ViewModel.Chat.IsTranscriptVisible) Dispatcher.UIThread.Post(() => ChatScroller.ScrollToEnd(), DispatcherPriority.Background);
-                else needsChatFollow = true;
+        bool followChat = true;
+        bool chatFollowQueued;
+        internal bool TrackAssistantEdits => AgentTrackEditsToggle.IsChecked == true;
+
+        void OnChatContentChanged(object? sender, EventArgs e) => QueueChatFollow();
+
+        void OnChatScrollChanged(object? sender, ScrollChangedEventArgs e) {
+            if (!ReferenceEquals(e.Source, ChatScroller) || !ChatScroller.IsEffectivelyVisible) return;
+            // Markdown arrives after the message event, so follow the measured extent as well.
+            if (e.ExtentDelta.Y != 0 || e.ViewportDelta.Y != 0) {
+                QueueChatFollow();
+            } else if (e.OffsetDelta.Y != 0) {
+                followChat = ChatScroller.Extent.Height - ChatScroller.Viewport.Height - ChatScroller.Offset.Y <= 24;
             }
+        }
+
+        void QueueChatFollow() {
+            if (!followChat || chatFollowQueued || !ChatScroller.IsEffectivelyVisible) return;
+            chatFollowQueued = true;
+            Dispatcher.UIThread.Post(() => {
+                chatFollowQueued = false;
+                if (followChat && ChatScroller.IsEffectivelyVisible) ChatScroller.ScrollToEnd();
+            }, DispatcherPriority.Background);
         }
 
         void OnCloseClick(object? sender, RoutedEventArgs e) {

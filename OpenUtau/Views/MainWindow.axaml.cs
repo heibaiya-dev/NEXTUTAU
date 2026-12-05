@@ -22,6 +22,7 @@ using OpenUtau.App.ViewModels;
 using OpenUtau.Classic;
 using OpenUtau.Core;
 using OpenUtau.Core.Analysis;
+using OpenUtau.Core.Assistant;
 using OpenUtau.Core.DawIntegration;
 using OpenUtau.Core.DiffSinger;
 using OpenUtau.Core.Editing;
@@ -210,25 +211,18 @@ namespace OpenUtau.App.Views {
             WindowState = (WindowState)Preferences.Default.MainWindowSize.State;
 
             DocManager.Inst.AddSubscriber(this);
+            AssistantToolRegistry.EditCompleted += OnAssistantEditCompleted;
 
             MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
-                .Subscribe(_ => {
-                    ScheduleApplyTracksScrollStyle();
-                    ScheduleApplyWelcomeScrollStyle();
-                });
+                .Subscribe(_ => ScheduleApplyTracksScrollStyle());
             MessageBus.Current.Listen<PianorollRefreshEvent>()
                 .Subscribe(e => {
                     if (e.refreshItem == "Attachment") {
                         ApplyPianoRollAttachment(Preferences.Default.DetachPianoRoll);
                     }
                 });
-            Loaded += (_, _) => {
-                ScheduleApplyTracksScrollStyle();
-                ScheduleApplyWelcomeScrollStyle();
-            };
+            Loaded += (_, _) => ScheduleApplyTracksScrollStyle();
             Opened += (_, _) => ScheduleApplyTracksScrollStyle();
-            Opened += (_, _) => ScheduleApplyWelcomeScrollStyle();
-            AttachedToVisualTree += (_, _) => ScheduleApplyWelcomeScrollStyle();
             var pageSubscription = viewModel.WhenAnyValue(vm => vm.Page)
                 .Skip(1)
                 .Subscribe(page => {
@@ -238,6 +232,9 @@ namespace OpenUtau.App.Views {
             Closed += (_, _) => {
                 pageSubscription.Dispose();
                 HideAssistantImmediately();
+                AssistantToolRegistry.EditCompleted -= OnAssistantEditCompleted;
+                ClosePianoRollWindows();
+                DocManager.Inst.RemoveSubscriber(this);
             };
 
             Log.Information("Main window checking Update.");
@@ -289,20 +286,6 @@ namespace OpenUtau.App.Views {
 
         void ScheduleApplyTracksScrollStyle() {
             Dispatcher.UIThread.Post(ApplyTracksScrollStyle, DispatcherPriority.Loaded);
-        }
-
-        void ScheduleApplyWelcomeScrollStyle() {
-            Dispatcher.UIThread.Post(ApplyWelcomeScrollStyle, DispatcherPriority.Loaded);
-        }
-
-        void ApplyWelcomeScrollStyle() {
-            if (!WorkspaceScrollbarHelper.IsInVisualTree(WelcomeRecentScroll) ||
-                !WorkspaceScrollbarHelper.IsInVisualTree(WelcomeTemplateScroll)) {
-                return;
-            }
-            bool classic = WorkspaceScrollbarHelper.UseClassicScrollbars;
-            WorkspaceScrollbarHelper.ApplyScrollViewer(WelcomeRecentScroll, classic);
-            WorkspaceScrollbarHelper.ApplyScrollViewer(WelcomeTemplateScroll, classic);
         }
 
         void ApplyTracksScrollStyle() {
@@ -1679,48 +1662,19 @@ namespace OpenUtau.App.Views {
             Cursor = null;
         }
 
-        public async void PartsCanvasDoubleTapped(object sender, TappedEventArgs args) {
+        public void PartsCanvasDoubleTapped(object sender, TappedEventArgs args) {
             if (sender is not Canvas canvas) {
                 return;
             }
             var control = canvas.InputHitTest(args.GetPosition(canvas));
-            if (control is PartControl partControl && partControl.part is UVoicePart) {
-                if (pianoRoll == null) {
-                    LoadingWindow.BeginLoading(this);
-
-                    var model = await Task.Run<PianoRollViewModel>(() => new PianoRollViewModel());
-
-                    // Let's attach when needed to avoid startup slowdowns
-                    pianoRoll = new PianoRoll(model) {
-                        MainWindow = this
-                    };
-
-                    if (Preferences.Default.DetachPianoRoll) {
-                        viewModel.ShowPianoRoll = false;
-                        pianoRollWindow = new(pianoRoll);
-                    } else {
-                        PianoRollContainer.Content = pianoRoll;
-                    }
-
-                    await Task.Run(() =>
-                        pianoRoll.InitializePianoRollWindowAsync()
-                    );
-                    LoadingWindow.EndLoading();
-
-                    pianoRoll.ViewModel.PlaybackViewModel = viewModel.PlaybackViewModel;
-                    pianoRoll.ViewModel.PianoRollFullscreen = viewModel.PianoRollFullscreen;
-                }
-                if (pianoRollWindow != null) {
-                    pianoRollWindow.Show();
-                    pianoRollWindow.Activate();
-                } else {
-                    viewModel.ShowPianoRoll = true;
-                    pianoRoll.Focus();
-                }
+            if (control is PartControl partControl && partControl.part is UVoicePart part) {
                 int tick = viewModel.TracksViewModel.PointToTick(args.GetPosition(canvas));
-                DocManager.Inst.ExecuteCmd(new LoadPartNotification(partControl.part, DocManager.Inst.Project, tick));
-                pianoRoll.AttachExpressions();
+                OpenPianoRoll(part, tick);
             }
+        }
+
+        void OnOpenPartInPianoRollWindow(object? sender, RoutedEventArgs e) {
+            if (sender is MenuItem { CommandParameter: UVoicePart part }) OpenPianoRoll(part, part.position, detached: true);
         }
 
         public void TogglePianoRollFullscreen() {
@@ -1832,7 +1786,7 @@ namespace OpenUtau.App.Views {
         }
 
         public void SetPianoRollFullscreen(bool fullscreen) {
-            if (Preferences.Default.DetachPianoRoll) {
+            if (fullscreen && pianoRollWindow != null) {
                 return;
             }
             if (fullscreen && pianoRoll == null) {
@@ -1877,7 +1831,7 @@ namespace OpenUtau.App.Views {
                 PianoRollContainer.Content = null;
                 viewModel.ShowPianoRoll = false;
                 if (pianoRollWindow == null) {
-                    pianoRollWindow = new(pianoRoll);
+                    pianoRollWindow = CreateFloatingWindow(pianoRoll);
                     pianoRollWindow.Show();
                 }
                 Preferences.Default.DetachPianoRoll = true;
@@ -2616,26 +2570,6 @@ namespace OpenUtau.App.Views {
             DocManager.Inst.ExecuteCmd(new AddPartCommand(DocManager.Inst.Project, secondPart));
             DocManager.Inst.EndUndoGroup();
         }
-        public async void OnWelcomeRecent(object sender, PointerPressedEventArgs args) {
-            if (sender is StackPanel panel &&
-                panel.DataContext is RecentFileInfo fileInfo) {
-                if (!DocManager.Inst.ChangesSaved && !await AskIfSaveAndContinue()) {
-                    return;
-                }
-                viewModel.OpenRecent(fileInfo.PathName);
-            }
-        }
-
-        public async void OnWelcomeTemplate(object sender, PointerPressedEventArgs args) {
-            if (sender is StackPanel panel &&
-                panel.DataContext is RecentFileInfo fileInfo) {
-                if (!DocManager.Inst.ChangesSaved && !await AskIfSaveAndContinue()) {
-                    return;
-                }
-                viewModel.OpenTemplate(fileInfo.PathName);
-            }
-        }
-
         async void ValidateTracksVoiceColor() {
             DocManager.Inst.StartUndoGroup("command.track.remapvc");
             foreach (var track in DocManager.Inst.Project.tracks) {
@@ -2959,6 +2893,9 @@ namespace OpenUtau.App.Views {
         }
 
         public void OnNext(UCommand cmd, bool isUndo) {
+            if (cmd is LoadProjectNotification or RemovePartCommand or RemoveTrackCommand or AddPartCommand) {
+                Dispatcher.UIThread.Post(HideUnloadedPianoRolls, DispatcherPriority.Background);
+            }
             // Errors from missing packages become an offer to install them.
             var missingPackages = MissingPackageException.Collect((cmd as ErrorMessageNotification)?.e ?? (cmd as ToastNotification)?.e);
             if (missingPackages.Count > 0) {
@@ -2991,8 +2928,8 @@ namespace OpenUtau.App.Views {
             } else if (cmd is TrackChangeRenderSettingCommand renderSettingCmd && !isUndo) {
                 _ = PackageInstallPrompt.EnsureInstalledAsync(this, PackageRequirements.For(renderSettingCmd.track.RendererSettings), afterFailure: false);
             } else if (cmd is ToastNotification toast) {
-                if (toast.windowType == "Pianoroll" && pianoRollWindow != null) {
-                    if (pianoRollWindow.Toast(toast)) return;
+                if (toast.windowType == "Pianoroll") {
+                    if (pianoRollWindow?.Toast(toast) == true || floatingEditors.Any(entry => entry.Window.Toast(toast))) return;
                 }
                 notificationManager.Show(ToastControl.GetNotification(toast, this));
             } else if (cmd is VoiceColorRemappingNotification voicecolorNotif) {

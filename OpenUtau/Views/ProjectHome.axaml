@@ -1,0 +1,103 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="using:OpenUtau.App"
+             xmlns:views="using:OpenUtau.App.Views"
+             xmlns:vm="using:OpenUtau.App.ViewModels"
+             x:Class="OpenUtau.App.Views.ProjectHome">
+  <UserControl.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="/Styles/AgentIcons.axaml"/>
+      </ResourceDictionary.MergedDictionaries>
+      <StreamGeometry x:Key="FolderIcon">M2 4H8L10 6H17A1 1 0 0 1 18 7V8H16.5V7.5H9.4L7.4 5.5H3V15L5 9H19L16.5 17H2A1 1 0 0 1 1 16V5A1 1 0 0 1 2 4Z M6 10.5L4.4 15.5H15.4L17 10.5Z</StreamGeometry>
+      <StreamGeometry x:Key="ProjectIcon">F0 M4 2H12L16 6V18H4Z M5.5 3.5V16.5H14.5V7H11V3.5Z M12 8.5V13.2C12 15.5 8 15.9 8 13.7C8 12.4 9.5 11.8 10.6 12.1V8.5Z</StreamGeometry>
+      <DataTemplate x:Key="FileRow" x:DataType="vm:RecentFileInfo">
+        <Button Classes="clear libraryFile" Command="{Binding $parent[ItemsControl].Tag}" CommandParameter="{Binding PathName}"
+                AutomationProperties.Name="{Binding Name}" ToolTip.Tip="{Binding PathName}">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+            <Border Width="36" Height="36" CornerRadius="4" Background="{DynamicResource FluentAccentSoftBrush}">
+              <PathIcon Width="18" Height="18" Data="{StaticResource ProjectIcon}" Foreground="{DynamicResource FluentAccentBrush}"/>
+            </Border>
+            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+              <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Classes="secondary" Text="{Binding Directory}" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+            <TextBlock Grid.Column="2" Classes="secondary fileDate" VerticalAlignment="Center" Text="{Binding LastWriteTimeStr}"/>
+          </Grid>
+        </Button>
+      </DataTemplate>
+    </ResourceDictionary>
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <StyleInclude Source="/Styles/ProjectHomeStyles.axaml"/>
+  </UserControl.Styles>
+
+  <Grid x:Name="LayoutRoot" ColumnDefinitions="Auto,*">
+    <ScrollViewer Classes="homeRail" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <StackPanel>
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="4,4,0,22">
+          <Image Source="{x:Static app:AppBuildAssets.Artwork}" Width="32" Height="32"/>
+          <TextBlock Grid.Column="1" Classes="railLabel" Text="{x:Static app:AppReleaseVersion.DisplayName}"
+                     FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+        </Grid>
+        <Button Classes="homeAction primary" Click="RequestNew" AutomationProperties.Name="{DynamicResource welcome.new.description}" ToolTip.Tip="{DynamicResource welcome.new.description}">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <PathIcon Data="{StaticResource AgentIconNew}"/>
+            <TextBlock Classes="railLabel" Text="{DynamicResource welcome.new}"/>
+          </StackPanel>
+        </Button>
+        <Button Classes="homeAction" Margin="0,6,0,0" Click="RequestOpen" AutomationProperties.Name="{DynamicResource welcome.open.description}" ToolTip.Tip="{DynamicResource welcome.open.description}">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <PathIcon Data="{StaticResource FolderIcon}"/>
+            <TextBlock Classes="railLabel" Text="{DynamicResource welcome.open}"/>
+          </StackPanel>
+        </Button>
+        <Border Height="1" Background="{DynamicResource FluentControlStrokeBrush}" Margin="4,18"/>
+        <ListBox x:Name="LibraryNav" Classes="libraryNav" SelectedIndex="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListBoxItem x:Name="RecentNav" Content="{DynamicResource welcome.recent}" Tag="{StaticResource AgentIconHistory}"/>
+          <ListBoxItem x:Name="TemplateNav" Content="{DynamicResource welcome.template}" Tag="{StaticResource ProjectIcon}"/>
+          <ListBoxItem x:Name="HubNav" Content="{DynamicResource lunai.caption}" Tag="{StaticResource AgentIconWave}"/>
+        </ListBox>
+      </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Column="1" Classes="homeSurface">
+      <Grid RowDefinitions="Auto,Auto,*">
+        <Button Classes="welcomeRecoveryButton" Click="RequestRecovery" Content="{Binding RecoveryString}" IsVisible="{Binding HasRecovery}"
+                Focusable="True" Margin="0,0,0,12" Background="{DynamicResource WarningBrush}"/>
+        <StackPanel Grid.Row="1" Spacing="4" Margin="0,0,0,16">
+          <TextBlock Classes="pageHeading" Text="{DynamicResource welcome.recent.projects}" IsVisible="{Binding #RecentNav.IsSelected}"/>
+          <TextBlock Classes="pageHeading" Text="{DynamicResource welcome.template}" IsVisible="{Binding #TemplateNav.IsSelected}"/>
+          <TextBlock Classes="pageHeading" Text="{DynamicResource lunai.caption}" IsVisible="{Binding #HubNav.IsSelected}"/>
+          <TextBlock Classes="secondary" Text="{DynamicResource welcome.singerhub.description}" IsVisible="{Binding #HubNav.IsSelected}" TextWrapping="Wrap"/>
+        </StackPanel>
+        <Grid Grid.Row="2" IsVisible="{Binding !#HubNav.IsSelected}" RowDefinitions="Auto,*">
+          <Border BorderBrush="{DynamicResource FluentControlStrokeBrush}" BorderThickness="0,0,0,1" Padding="12,0,12,8">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Classes="secondary" Text="{DynamicResource welcome.file.name}"/>
+              <TextBlock Grid.Column="1" Classes="secondary fileDate" Text="{DynamicResource welcome.file.modified}"/>
+            </Grid>
+          </Border>
+          <ScrollViewer Grid.Row="1" Classes="workspaceScroll" IsVisible="{Binding #RecentNav.IsSelected}" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding RecentFiles}" Tag="{Binding OpenRecentCommand}" ItemTemplate="{StaticResource FileRow}"/>
+          </ScrollViewer>
+          <ScrollViewer Grid.Row="1" Classes="workspaceScroll" IsVisible="{Binding #TemplateNav.IsSelected}" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding TemplateFiles}" Tag="{Binding OpenTemplateCommand}" ItemTemplate="{StaticResource FileRow}"/>
+          </ScrollViewer>
+          <StackPanel Grid.Row="1" Spacing="12" VerticalAlignment="Center" IsHitTestVisible="False" IsVisible="{Binding #RecentNav.IsSelected}">
+            <StackPanel Spacing="12" IsVisible="{Binding !RecentFiles.Count}">
+              <PathIcon Classes="emptyGlyph" Data="{StaticResource AgentIconHistory}"/>
+              <TextBlock Classes="emptyText" Text="{DynamicResource welcome.recent.empty}"/>
+            </StackPanel>
+          </StackPanel>
+          <StackPanel Grid.Row="1" VerticalAlignment="Center" IsHitTestVisible="False" IsVisible="{Binding #TemplateNav.IsSelected}">
+            <StackPanel Spacing="12" IsVisible="{Binding !TemplateFiles.Count}">
+              <PathIcon Classes="emptyGlyph" Data="{StaticResource ProjectIcon}"/>
+              <TextBlock Classes="emptyText" Text="{DynamicResource welcome.template.empty}"/>
+            </StackPanel>
+          </StackPanel>
+        </Grid>
+        <views:SingerHubPane Grid.Row="2" IsVisible="{Binding #HubNav.IsSelected}"/>
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

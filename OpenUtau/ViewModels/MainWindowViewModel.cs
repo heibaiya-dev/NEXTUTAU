@@ -46,7 +46,7 @@ namespace OpenUtau.App.ViewModels {
             Name = Path.GetFileName(path);
             Directory = Path.GetDirectoryName(path) ?? string.Empty;
             LastWriteTime = File.GetLastWriteTime(path);
-            LastWriteTimeStr = LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss");
+            LastWriteTimeStr = LastWriteTime.ToFileTime() == 0 ? string.Empty : LastWriteTime.ToString("yyyy-MM-dd HH:mm");
         }
     }
 

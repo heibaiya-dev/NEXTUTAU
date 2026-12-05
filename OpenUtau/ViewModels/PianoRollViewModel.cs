@@ -79,7 +79,7 @@ namespace OpenUtau.App.ViewModels {
         public bool PlaybackAutoScroll0 { get => Preferences.Default.PlaybackAutoScroll == 0 ? true : false; }
         public bool PlaybackAutoScroll1 { get => Preferences.Default.PlaybackAutoScroll == 1 ? true : false; }
         public bool PlaybackAutoScroll2 { get => Preferences.Default.PlaybackAutoScroll == 2 ? true : false; }
-        public bool PianoRollDetached { get => Preferences.Default.DetachPianoRoll; }
+        public bool PianoRollDetached { get; internal set; }
         public bool HideMenuItemVisible => !Preferences.Default.DetachPianoRoll;
         [Reactive] public partial bool PianoRollFullscreen { get; set; }
         public bool UsesExpandedPianoRollLayout => PianoRollDetached || PianoRollFullscreen;
@@ -123,7 +123,7 @@ namespace OpenUtau.App.ViewModels {
         public PreferencesViewModel AppearancePreferences =>
             appearancePreferences ??= sharedAppearancePreferences ??= new PreferencesViewModel();
         public ExpressionDefaultsViewModel ExpressionDefaults =>
-            expressionDefaults ??= new ExpressionDefaultsViewModel();
+            expressionDefaults ??= new ExpressionDefaultsViewModel { Notes = NotesViewModel };
         public GridLength AppearancePanelLeadingGapWidth =>
             UsesExpandedPianoRollLayout || !IsLeftDockPanelVisible ? new GridLength(0) : new GridLength(8);
         public GridLength AppearancePanelColumnWidth =>
@@ -225,7 +225,7 @@ namespace OpenUtau.App.ViewModels {
         public PianoRollViewModel() {
             ReloadShortcuts();
             NotesViewModel = new NotesViewModel();
-            CurveViewModel = new CurveViewModel();
+            CurveViewModel = new CurveViewModel { Notes = NotesViewModel };
             ShowAppearancePanel = Preferences.Default.ShowAppearancePanel;
             ShowDiffSingerPanel = Preferences.Default.ShowDiffSingerPanel;
             ShowExpressionDefaultsPanel = Preferences.Default.ShowExpressionDefaultsPanel;

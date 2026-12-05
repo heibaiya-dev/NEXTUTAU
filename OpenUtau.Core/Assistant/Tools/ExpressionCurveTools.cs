@@ -89,11 +89,11 @@ namespace OpenUtau.Core.Assistant.Tools {
                 UExpressionDescriptor desc, IReadOnlyList<(int Start, int End)> ranges, int value) {
             var before = part.curves.FirstOrDefault(curve => curve.abbr == desc.abbr);
             var after = Overlay(desc, before, ranges, value, ExpressionDefaultResolver.GetEffectiveDefaultInt(project, track, desc.abbr));
-            return Replace(part, before, after);
+            return Replace(part, before, after, ranges.Count == 0 ? null : ranges.Min(range => range.Start));
         }
 
-        public static UCommand Replace(UVoicePart part, UCurve? before, UCurve after) =>
-            new ReplaceExpressionCurveCommand(part, before, after);
+        public static UCommand Replace(UVoicePart part, UCurve? before, UCurve after, int? startTick = null) =>
+            new ReplaceExpressionCurveCommand(part, before, after, startTick);
 
         // Keep the original anchors outside each paint interval and sample the two neighboring ticks.
         static UCurve Overlay(UExpressionDescriptor desc, UCurve? before, IReadOnlyList<(int Start, int End)> ranges, int value, int defaultValue) {
@@ -148,10 +148,12 @@ namespace OpenUtau.Core.Assistant.Tools {
         sealed class ReplaceExpressionCurveCommand : ExpCommand {
             readonly UCurve? before;
             readonly UCurve after;
-            public ReplaceExpressionCurveCommand(UVoicePart part, UCurve? before, UCurve after) : base(part) {
+            public override int? EditStartTick { get; }
+            public ReplaceExpressionCurveCommand(UVoicePart part, UCurve? before, UCurve after, int? startTick) : base(part) {
                 this.before = before;
                 this.after = after;
                 Key = after.abbr;
+                EditStartTick = startTick;
             }
             public override ValidateOptions ValidateOptions => new() { Part = Part, SkipTiming = true, SkipPhonemizer = true, SkipPhoneme = true };
             public override string ToString() => "Set expression curve " + Key;

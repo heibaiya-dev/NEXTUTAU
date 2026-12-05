@@ -192,7 +192,7 @@
         <StackPanel Grid.Column="0" Grid.Row="0">
           <Button Classes="clear trackHeaderTextButton" Classes.muted="{Binding Muted}" Grid.Row="0" Grid.Column="2" Grid.ColumnSpan="2" Margin="1" Padding="2,1,0,0" Height="17"
                   HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Focusable="False"
-                  Content="{Binding TrackName}" Click="TrackNameButtonClicked"/>
+                  FontWeight="SemiBold" FontSize="13" Content="{Binding TrackName}" Click="TrackNameButtonClicked"/>
           <StackPanel x:Name="SingerPhonemizerPanel">
           <Button Name="SingerButton" Classes="clear trackHeaderTextButton" Classes.muted="{Binding Muted}" Margin="1" Padding="2,1,0,0" Height="17" IsVisible="{Binding IsSingerVisible}"
                   HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Focusable="False"

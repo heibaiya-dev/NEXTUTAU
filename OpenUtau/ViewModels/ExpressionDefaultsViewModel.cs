@@ -148,6 +148,8 @@ namespace OpenUtau.App.ViewModels {
         float pendingNewValue;
         float? pendingOldTrackOverride;
 
+        internal NotesViewModel? Notes { get; init; }
+
         public ExpressionDefaultsViewModel() {
             DocManager.Inst.AddSubscriber(this);
             applyingVoiceColorMax = true;
@@ -731,6 +733,7 @@ namespace OpenUtau.App.ViewModels {
 
         public void OnNext(UCommand cmd, bool isUndo) {
             if (cmd is LoadPartNotification loadPart) {
+                if (!ReferenceEquals(loadPart.Editor, Notes?.Editor)) return;
                 AttachPart(loadPart.part as UVoicePart);
                 return;
             }

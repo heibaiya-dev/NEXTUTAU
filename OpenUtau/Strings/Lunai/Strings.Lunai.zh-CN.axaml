@@ -413,4 +413,14 @@
   <system:String x:Key="workspace.panel.render">渲染</system:String>
   <system:String x:Key="workspace.panel.view">视图</system:String>
   <system:String x:Key="workspace.tracks">音轨</system:String>
+  <system:String x:Key="welcome.recent.projects">最近工程</system:String>
+  <system:String x:Key="welcome.file.name">名称</system:String>
+  <system:String x:Key="welcome.file.modified">修改时间</system:String>
+  <system:String x:Key="welcome.recent.empty">暂无最近打开的工程</system:String>
+  <system:String x:Key="welcome.template.empty">暂无已保存的模板</system:String>
+  <system:String x:Key="transport.start">回到开头</system:String>
+  <system:String x:Key="transport.end">跳到结尾</system:String>
+  <system:String x:Key="transport.play">播放</system:String>
+  <system:String x:Key="transport.pause">暂停</system:String>
+  <system:String x:Key="context.part.openpianorollwindow">在钢琴卷帘窗口中打开</system:String>
 </ResourceDictionary>

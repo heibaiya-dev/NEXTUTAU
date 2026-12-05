@@ -19,4 +19,5 @@
   <StreamGeometry x:Key="AgentIconDelete">F0 M3 4H7V2H13V4H17V6H3Z M5 7H15L14 18H6Z M7.5 9L8 16H12L12.5 9Z</StreamGeometry>
   <StreamGeometry x:Key="AgentIconChevronLeft">M14 3L7 10L14 17L12.6 18.4L4.2 10L12.6 1.6Z</StreamGeometry>
   <StreamGeometry x:Key="AgentIconCheck">M2 10L4 8L8 12L16 4L18 6L8 16Z</StreamGeometry>
+  <StreamGeometry x:Key="AgentIconTrackEdits">F0 M9 1H11V3.1A7 7 0 0 1 16.9 9H19V11H16.9A7 7 0 0 1 11 16.9V19H9V16.9A7 7 0 0 1 3.1 11H1V9H3.1A7 7 0 0 1 9 3.1Z M10 5A5 5 0 1 0 10 15A5 5 0 1 0 10 5Z M10 8A2 2 0 1 1 10 12A2 2 0 1 1 10 8Z</StreamGeometry>
 </ResourceDictionary>

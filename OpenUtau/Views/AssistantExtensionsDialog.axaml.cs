@@ -143,6 +143,7 @@ namespace OpenUtau.App.Views {
             ToggleSkillButton.Content = currentSkill?.Enabled == true ? "停用技能" : "启用技能";
             SkillTitle.Text = currentSkill?.BuiltIn == true ? "耳语调音 · 内置" : currentSkill?.Name ?? "选择一个技能";
             SkillDescriptionText.Text = currentSkill?.Description;
+            SkillBodyScroller.ScrollToHome();
             try { SkillBodyText.Text = currentSkill == null ? "使用「添加 skill」导入 Markdown、ZIP 或 Git 仓库。" : skills.Read(currentSkill.Name); }
             catch (Exception ex) { SkillBodyText.Text = "无法读取技能正文：" + SkillError(ex); return false; }
             return true;

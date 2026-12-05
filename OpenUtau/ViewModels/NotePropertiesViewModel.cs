@@ -87,6 +87,7 @@ namespace OpenUtau.App.ViewModels {
         private NotePresets.VibratoPreset? appliedVibratoPreset = NotePresets.Default.DefaultVibrato;
 
         public UVoicePart? Part;
+        internal NotesViewModel? Notes { get; set; }
         private HashSet<UNote> selectedNotes = new HashSet<UNote>();
         public List<NotePropertyExpViewModel> Expressions = new List<NotePropertyExpViewModel>();
         public static bool PanelControlPressed { get; set; } = false;
@@ -152,6 +153,7 @@ namespace OpenUtau.App.ViewModels {
 
             MessageBus.Current.Listen<NotesSelectionEvent>()
                 .Subscribe(e => {
+                    if (Notes != null && !ReferenceEquals(e.source, Notes.Selection)) return;
                     if (PanelControlPressed) {
                         PanelControlPressed = false;
                         DocManager.Inst.EndUndoGroup();

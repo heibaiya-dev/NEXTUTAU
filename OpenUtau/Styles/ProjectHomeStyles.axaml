@@ -1,0 +1,107 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Style Selector="ScrollViewer.homeRail">
+    <Setter Property="Width" Value="224"/>
+    <Setter Property="Padding" Value="12,16,12,8"/>
+  </Style>
+  <Style Selector="Border.homeSurface">
+    <Setter Property="Background" Value="{DynamicResource WorkspaceCardBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/>
+    <Setter Property="BorderThickness" Value="1,1,0,0"/>
+    <Setter Property="CornerRadius" Value="8,0,0,0"/>
+    <Setter Property="Padding" Value="28,24,24,12"/>
+  </Style>
+  <Style Selector="TextBlock.pageHeading">
+    <Setter Property="FontSize" Value="26"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+  <Style Selector="TextBlock.secondary, TextBlock.emptyText">
+    <Setter Property="FontSize" Value="12"/>
+    <Setter Property="Foreground" Value="{DynamicResource MutedIconBrush}"/>
+  </Style>
+  <Style Selector="TextBlock.emptyText">
+    <Setter Property="FontSize" Value="14"/>
+    <Setter Property="TextAlignment" Value="Center"/>
+    <Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+  <Style Selector="PathIcon.emptyGlyph">
+    <Setter Property="Width" Value="28"/>
+    <Setter Property="Height" Value="28"/>
+    <Setter Property="Foreground" Value="{DynamicResource MutedIconBrush}"/>
+    <Setter Property="HorizontalAlignment" Value="Center"/>
+  </Style>
+  <Style Selector="Button.homeAction, Button.libraryFile">
+    <Setter Property="Focusable" Value="True"/>
+    <Setter Property="HorizontalAlignment" Value="Stretch"/>
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    <Setter Property="MinHeight" Value="36"/>
+    <Setter Property="FontSize" Value="14"/>
+    <Setter Property="Padding" Value="12,6"/>
+  </Style>
+  <Style Selector="Button.homeAction PathIcon, ListBox.libraryNav PathIcon">
+    <Setter Property="Width" Value="16"/>
+    <Setter Property="Height" Value="16"/>
+  </Style>
+  <Style Selector="Button.homeAction.primary">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentBrush}"/>
+    <Setter Property="Foreground" Value="{DynamicResource WorkspaceCanvasBrush}"/>
+  </Style>
+  <Style Selector="Button.homeAction.primary:pointerover">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentHoverBrush}"/>
+  </Style>
+  <Style Selector="Button.homeAction.primary:pressed">
+    <Setter Property="Background" Value="{DynamicResource SystemAccentColorDark1Brush}"/>
+  </Style>
+  <Style Selector="Button.libraryFile">
+    <Setter Property="Height" Value="NaN"/>
+    <Setter Property="Margin" Value="0,1"/>
+    <Setter Property="MinHeight" Value="56"/>
+    <Setter Property="Padding" Value="12,7"/>
+  </Style>
+  <Style Selector="Button.libraryFile:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FluentControlHoverBrush}"/>
+  </Style>
+  <Style Selector="Button.libraryFile:focus-visible /template/ ContentPresenter#PART_ContentPresenter, Button.homeAction:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
+    <Setter Property="BorderThickness" Value="2"/>
+  </Style>
+  <Style Selector="ListBox.libraryNav">
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="0"/>
+  </Style>
+  <Style Selector="ListBox.libraryNav ListBoxItem">
+    <Setter Property="Padding" Value="12,6"/>
+    <Setter Property="Margin" Value="0,1"/>
+    <Setter Property="MinHeight" Value="36"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="AutomationProperties.Name" Value="{Binding $self.Content}"/>
+    <Setter Property="ToolTip.Tip" Value="{Binding $self.Content}"/>
+    <Setter Property="ContentTemplate">
+      <DataTemplate>
+        <Grid ColumnDefinitions="Auto,Auto">
+          <Border Width="3" Height="16" CornerRadius="2" HorizontalAlignment="Left" Margin="-11,0,0,0"
+                  Background="{DynamicResource FluentAccentBrush}" IsVisible="{Binding $parent[ListBoxItem].IsSelected}"/>
+          <PathIcon Data="{Binding $parent[ListBoxItem].Tag}"/>
+          <TextBlock Grid.Column="1" Classes="railLabel" Margin="10,0,0,0" FontSize="14" Text="{Binding}"/>
+        </Grid>
+      </DataTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ListBox.libraryNav ListBoxItem:selected">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+  </Style>
+  <Style Selector="ListBox.libraryNav ListBoxItem:selected PathIcon">
+    <Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/>
+  </Style>
+  <Style Selector="Grid.compact ScrollViewer.homeRail">
+    <Setter Property="Width" Value="56"/>
+    <Setter Property="Padding" Value="6,12,6,6"/>
+  </Style>
+  <Style Selector="Grid.compact Border.homeSurface">
+    <Setter Property="Padding" Value="14,16,12,8"/>
+  </Style>
+  <Style Selector="Grid.compact TextBlock.railLabel, Grid.compact TextBlock.fileDate">
+    <Setter Property="IsVisible" Value="False"/>
+  </Style>
+</Styles>

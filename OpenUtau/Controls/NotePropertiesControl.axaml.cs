@@ -218,7 +218,7 @@ foreach (var box in this.GetLogicalDescendants().OfType<TextBox>()) {
 
         public void OnNext(UCommand cmd, bool isUndo) {
             if (cmd is UNotification notif) {
-                if (cmd is LoadPartNotification) {
+                if (cmd is LoadPartNotification load && ReferenceEquals(load.Editor, ViewModel.Notes?.Editor)) {
                     LoadPart(notif.part);
                 } else if (cmd is LoadProjectNotification) {
                     LoadPart(null);

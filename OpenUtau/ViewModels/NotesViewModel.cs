@@ -30,14 +30,17 @@ namespace OpenUtau.App.ViewModels {
     public partial class NotesRefreshEvent { }
     public partial class DiffSingerPhonemePanelAutoApplyEvent { }
     public partial class NotesSelectionEvent {
+        public readonly NoteSelectionViewModel source;
         public readonly UNote[] selectedNotes;
         public readonly UNote[] tempSelectedNotes;
         public NotesSelectionEvent(NoteSelectionViewModel selection) {
+            source = selection;
             selectedNotes = selection.ToArray();
             tempSelectedNotes = selection.TempSelectedNotes.ToArray();
         }
     }
     public partial class NotesViewModel : ViewModelBase, ICmdSubscriber {
+        internal object? Editor { get; set; }
         [Reactive] public partial Rect Bounds { get; set; }
         /// <summary>
         /// The ticks the piano roll can scroll over: the whole track of the open part, from the project
@@ -569,6 +572,7 @@ namespace OpenUtau.App.ViewModels {
                 });
             MessageBus.Current.Listen<CurveSelectionEvent>()
                 .Subscribe(e => {
+                    if (!ReferenceEquals(e.Editor, Editor)) return;
                     // Only a non-empty curve selection displaces note selection.
                     // Clearing the curve (empty event) must not wipe selected notes —
                     // otherwise Ctrl+R / batch edits that briefly touch curves leave
@@ -1516,7 +1520,7 @@ namespace OpenUtau.App.ViewModels {
             }
         }
 
-        private void FocusNote(UNote note) {
+        internal void FocusNote(UNote note) {
             TickOffset = ClampTickOffset(note.position + note.duration * 0.5 - ViewportTicks * 0.5);
             TrackOffset = Math.Clamp(ViewConstants.MaxTone - note.tone + 2 - ViewportTracks * 0.5, 0, VScrollBarMax);
         }
@@ -1575,6 +1579,7 @@ namespace OpenUtau.App.ViewModels {
         public void OnNext(UCommand cmd, bool isUndo) {
             if (cmd is UNotification notif) {
                 if (cmd is LoadPartNotification loadPart) {
+                    if (!ReferenceEquals(loadPart.Editor, Editor)) return;
                     LoadPart(loadPart.part, loadPart.project);
                     double tickOffset = loadPart.tick - loadPart.part.position - Bounds.Width / TickWidth / 2;
                     // Centred on the tick, but within the part where it can be, so that opening a part
@@ -1588,6 +1593,7 @@ namespace OpenUtau.App.ViewModels {
                     LoadPortrait(null, null);
                     PrimaryKeyNotSupported = !IsExpSupported(PrimaryKey);
                 } else if (cmd is SelectExpressionNotification selectExp) {
+                    if (!ReferenceEquals(selectExp.Editor, Editor)) return;
                     SecondaryKey = PrimaryKey;
                     PrimaryKey = selectExp.ExpKey;
                     PrimaryKeyNotSupported = !IsExpSupported(PrimaryKey);
@@ -1626,12 +1632,13 @@ namespace OpenUtau.App.ViewModels {
                     MessageBus.Current.SendMessage(new NotesRefreshEvent());
                 }
             } else if (cmd is PartCommand partCommand) {
-                if (cmd is ReplacePartCommand replacePart) {
+                if (cmd is ReplacePartCommand replacePart && (isUndo ? replacePart.newPart : replacePart.part) == Part) {
                     if (!isUndo) {
                         LoadPart(replacePart.newPart, replacePart.project);
                     } else {
                         LoadPart(replacePart.part, replacePart.project);
                     }
+                    return;
                 }
                 if (partCommand.part != Part) {
                     // Other parts on the track show in the piano roll, and set how far it scrolls.

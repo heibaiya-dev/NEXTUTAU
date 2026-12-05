@@ -21,6 +21,7 @@ using ReactiveUI;
 
 namespace OpenUtau.App.Controls {
     class NotesCanvas : Control {
+        internal NotesViewModel? EditorNotes { get; set; }
         /// <summary>Recognized 2–4 letter codes in phonemizer tags (e.g. "EN VCCV") or as standalone tokens.</summary>
         static readonly HashSet<string> KnownLangCodes = new(StringComparer.OrdinalIgnoreCase) {
             "EN", "JA", "ZH", "KO", "ES", "IT", "FR", "DE", "PT", "RU", "UA", "UK",
@@ -298,6 +299,7 @@ namespace OpenUtau.App.Controls {
             OpenUtau.Core.Render.RenderView.Inst.Observe(_ => CoalescedInvalidate.Request(this));
             MessageBus.Current.Listen<NotesSelectionEvent>()
                 .Subscribe(e => {
+                    if (EditorNotes != null && !ReferenceEquals(e.source, EditorNotes.Selection)) return;
                     selectedNotes.Clear();
                     selectedNotes.UnionWith(e.selectedNotes);
                     selectedNotes.UnionWith(e.tempSelectedNotes);

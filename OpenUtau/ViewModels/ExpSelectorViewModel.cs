@@ -13,6 +13,7 @@ using ReactiveUI.SourceGenerators;
 
 namespace OpenUtau.App.ViewModels {
     public partial class ExpSelectorViewModel : ViewModelBase, ICmdSubscriber {
+        internal object? Editor { get; set; }
         [Reactive] public partial int Index { get; set; }
         [Reactive] public partial int SelectedIndex { get; set; }
         [Reactive] public partial ExpDisMode DisplayMode { get; set; }
@@ -69,7 +70,7 @@ namespace OpenUtau.App.ViewModels {
 
         public void OnSelected(bool store) {
             if (DisplayMode != ExpDisMode.Visible && Descriptor != null) {
-                DocManager.Inst.ExecuteCmd(new SelectExpressionNotification(Descriptor.abbr, Index, true));
+                DocManager.Inst.ExecuteCmd(new SelectExpressionNotification(Descriptor.abbr, Index, true, Editor));
             }
             if(store) {
                 var project = DocManager.Inst.Project;
@@ -83,7 +84,7 @@ namespace OpenUtau.App.ViewModels {
                 return;
             }
             if (descriptor != null) {
-                DocManager.Inst.ExecuteCmd(new SelectExpressionNotification(descriptor.abbr, Index, DisplayMode != ExpDisMode.Visible));
+                DocManager.Inst.ExecuteCmd(new SelectExpressionNotification(descriptor.abbr, Index, DisplayMode != ExpDisMode.Visible, Editor));
             }
             if (!string.IsNullOrEmpty(Abbr)) {
                 DocManager.Inst.Project.expSelectors[Index] = Abbr;
@@ -95,6 +96,7 @@ namespace OpenUtau.App.ViewModels {
                 currentTrackNo = -1;
                 OnListChange();
             } else if (cmd is LoadPartNotification loadPart) {
+                if (!ReferenceEquals(loadPart.Editor, Editor)) return;
                 currentTrackNo = loadPart.part.trackNo;
                 OnListChange();
             } else if (cmd is TrackChangeSingerCommand changeSinger) {
@@ -110,8 +112,8 @@ namespace OpenUtau.App.ViewModels {
                 cmd is ValidateProjectNotification ||
                 cmd is SingersRefreshedNotification) {
                 OnListChange();
-            } else if (cmd is SelectExpressionNotification) {
-                OnSelectExp((SelectExpressionNotification)cmd);
+            } else if (cmd is SelectExpressionNotification select && ReferenceEquals(select.Editor, Editor)) {
+                OnSelectExp(select);
             }
         }
 

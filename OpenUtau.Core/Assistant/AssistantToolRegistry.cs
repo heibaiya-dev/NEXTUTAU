@@ -113,6 +113,16 @@ namespace OpenUtau.Core.Assistant {
         /// 为 null 时工具会按「选中的音符 → 第一个声乐片段」自动推断。
         /// </summary>
         public static AssistantContext? Context { get; set; }
+        public static event Action<IReadOnlyList<UCommand>, JsonElement>? EditCompleted;
+
+        sealed class EditCapture : ICmdSubscriber {
+            internal readonly List<UCommand> Commands = new();
+            public void OnNext(UCommand cmd, bool isUndo) {
+                if (cmd is UNotification) return;
+                if (isUndo) Commands.Remove(cmd);
+                else Commands.Add(cmd);
+            }
+        }
 
         /// <summary>按名字调用工具。未知工具返回中文失败，不抛异常。</summary>
         public static AssistantToolResult Invoke(string name, JsonElement arguments) {
@@ -124,7 +134,19 @@ namespace OpenUtau.Core.Assistant {
             if (!tools.TryGetValue(key, out var tool)) {
                 return AssistantToolResult.Failure($"未知工具: {name}");
             }
-            return tool.Invoke(arguments);
+            var report = EditCompleted;
+            if (report == null) return tool.Invoke(arguments);
+            var doc = DocManager.Inst;
+            var capture = new EditCapture();
+            AssistantToolResult result;
+            doc.AddSubscriber(capture);
+            try {
+                result = tool.Invoke(arguments);
+            } finally {
+                doc.RemoveSubscriber(capture);
+            }
+            if (result.Ok && capture.Commands.Count != 0) report(capture.Commands, arguments);
+            return result;
         }
 
         /// <summary>按名字 + JSON 字符串调用工具。JSON 非法时返回中文失败。</summary>

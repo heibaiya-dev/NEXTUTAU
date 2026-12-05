@@ -235,7 +235,8 @@ namespace OpenUtau.UiTest {
             notesVm.TickOffset = notesVm.ClampTickOffset(480);
             HeadlessUi.Flush();
             Assert.True(notesVm.ShowPhoneme);
-            var phonemeCanvas = window.GetVisualDescendants().OfType<Control>().Single(c => c.GetType().Name == "PhonemeCanvas");
+            var phonemeCanvas = window.GetVisualDescendants().OfType<Control>()
+                .Single(c => c.GetType().Name == "PhonemeCanvas" && c.IsEffectivelyVisible);
             // Inside the phoneme's bar, away from its handles.
             var phoneme = second.phonemes.First();
             int tick = second.position + phoneme.position + 120 - notesVm.Part!.position;

@@ -19,6 +19,7 @@ namespace OpenUtau.App.Controls {
     public enum ExpDisMode { Hidden, Visible, Shadow };
 
     class ExpressionCanvas : Control {
+        internal NotesViewModel? EditorNotes { get; set; }
         public static readonly DirectProperty<ExpressionCanvas, double> TickWidthProperty =
             AvaloniaProperty.RegisterDirect<ExpressionCanvas, double>(
                 nameof(TickWidth),
@@ -87,6 +88,7 @@ namespace OpenUtau.App.Controls {
                 .Subscribe(_ => CoalescedInvalidate.Request(this));
             MessageBus.Current.Listen<NotesSelectionEvent>()
                 .Subscribe(e => {
+                    if (EditorNotes != null && !ReferenceEquals(e.source, EditorNotes.Selection)) return;
                     selectedNotes.Clear();
                     selectedNotes.UnionWith(e.selectedNotes);
                     selectedNotes.UnionWith(e.tempSelectedNotes);
@@ -94,6 +96,7 @@ namespace OpenUtau.App.Controls {
                 });
             MessageBus.Current.Listen<CurveSelectionEvent>()
                 .Subscribe(e => {
+                    if (!ReferenceEquals(e.Editor, EditorNotes?.Editor)) return;
                     curveSelection = e.selection;
                     CoalescedInvalidate.Request(this);
                 });

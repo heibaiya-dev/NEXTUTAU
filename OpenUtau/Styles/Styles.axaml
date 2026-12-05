@@ -743,20 +743,6 @@
   </Style>
 
   <!-- Welcome (home) screen -->
-  <Style Selector="Border.welcomeCard">
-    <Setter Property="Background" Value="{DynamicResource WorkspaceCardBrush}" />
-    <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="12" />
-    <Setter Property="ClipToBounds" Value="True" />
-  </Style>
-  <Style Selector="Border.welcomeHubShell">
-    <Setter Property="Background" Value="{DynamicResource WorkspaceCardBrush}" />
-    <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="12,12,12,8" />
-    <Setter Property="ClipToBounds" Value="False" />
-  </Style>
   <Style Selector="Button.welcomeRecoveryButton">
     <Setter Property="CornerRadius" Value="8" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -764,29 +750,6 @@
     <Setter Property="Padding" Value="12,10" />
     <Setter Property="MinHeight" Value="40" />
     <Setter Property="FontSize" Value="12" />
-  </Style>
-  <Style Selector="Button.welcomeActionButton">
-    <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundBaseLowBrush}" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="CornerRadius" Value="4" />
-    <Setter Property="Margin" Value="0" />
-    <Setter Property="Padding" Value="8" />
-    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-    <Setter Property="VerticalContentAlignment" Value="Center" />
-    <Setter Property="MinHeight" Value="56" />
-  </Style>
-  <Style Selector="Button.welcomeActionButton:pointerover">
-    <Setter Property="Background" Value="{DynamicResource PianoRollSideHoverBackgroundBrush}" />
-  </Style>
-  <Style Selector="Button.welcomeActionButton:pressed">
-    <Setter Property="Background" Value="{DynamicResource PianoRollSideHoverBackgroundBrush}" />
-  </Style>
-  <Style Selector="Button.welcomeActionButton Path.welcomeActionIcon">
-    <Setter Property="Fill" Value="{DynamicResource PianoRollSideIconOffBrush}" />
-  </Style>
-  <Style Selector="Button.welcomeActionButton:pointerover Path.welcomeActionIcon,
-          Button.welcomeActionButton:pressed Path.welcomeActionIcon">
-    <Setter Property="Fill" Value="{DynamicResource SystemControlForegroundBaseHighBrush}" />
   </Style>
   <Style Selector="Button.singerHubActionButton">
     <Setter Property="Margin" Value="0" />
@@ -865,44 +828,6 @@
     <Setter Property="CornerRadius" Value="11" />
     <Setter Property="Background" Value="{DynamicResource AppTopBarTransportHoverBrush}" />
   </Style>
-  <Style Selector="TextBlock.welcomeActionTitle">
-    <Setter Property="FontSize" Value="13" />
-    <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseHighBrush}" />
-  </Style>
-  <Style Selector="TextBlock.welcomeActionDescription">
-    <Setter Property="FontSize" Value="11" />
-    <Setter Property="Opacity" Value="0.55" />
-    <Setter Property="TextWrapping" Value="Wrap" />
-  </Style>
-  <Style Selector="ListBox.welcomeFileList">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
-  </Style>
-  <Style Selector="ListBox.welcomeFileList ListBoxItem">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="Padding" Value="8,6" />
-    <Setter Property="Margin" Value="0,1" />
-    <Setter Property="CornerRadius" Value="4" />
-    <Setter Property="MinHeight" Value="44" />
-    <Setter Property="Height" Value="NaN" />
-    <Setter Property="VerticalContentAlignment" Value="Center" />
-  </Style>
-  <Style Selector="ListBox.welcomeFileList ListBoxItem:pointerover">
-    <Setter Property="Background" Value="{DynamicResource PianoRollSideHoverBackgroundBrush}" />
-  </Style>
-  <Style Selector="ListBox.welcomeFileList ListBoxItem:selected">
-    <Setter Property="Background" Value="{DynamicResource PianoRollSideHoverBackgroundBrush}" />
-  </Style>
-  <Style Selector="TextBlock.welcomeFileName">
-    <Setter Property="FontSize" Value="13" />
-    <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseHighBrush}" />
-  </Style>
-  <Style Selector="TextBlock.welcomeFilePath">
-    <Setter Property="FontSize" Value="11" />
-    <Setter Property="Opacity" Value="0.55" />
-    <Setter Property="TextWrapping" Value="Wrap" />
-  </Style>
-
   <!-- The title and toolbar share one surface; each row measures its own content. -->
   <Style Selector="Border.appTopBar">
     <Setter Property="Padding" Value="0" />

@@ -2,11 +2,11 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <!-- NEXTUTAU 全局 WinUI 3 Fluent 皮肤。保留项目原有控件类名和音乐画布。 -->
   <Style Selector="Window">
-    <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, sans-serif"/>
+    <Setter Property="FontFamily" Value="{DynamicResource ui.fontfamily}"/>
     <Setter Property="Background" Value="{DynamicResource WorkspaceCanvasBrush}"/>
   </Style>
   <Style Selector="TextBlock">
-    <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, sans-serif"/>
+    <Setter Property="FontFamily" Value="{DynamicResource ui.fontfamily}"/>
   </Style>
 
   <!-- 标准 Fluent 按钮：4px 圆角、随内容调整高度、明确按压/焦点反馈。 -->
@@ -105,13 +105,41 @@
     <Setter Property="BorderThickness" Value="1"/>
     <Setter Property="Background" Value="{DynamicResource FluentFlyoutBrush}"/>
   </Style>
-  <Style Selector="Border.workspaceCard, Border.workspaceDockTop, Border.workspaceDockTracks,
-                   Border.workspaceDockPianoHost">
-    <Setter Property="CornerRadius" Value="8"/>
-  </Style>
   <Style Selector="Border.workspaceCard">
     <Setter Property="Background" Value="{DynamicResource WorkspaceCardBrush}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/>
+  </Style>
+  <Style Selector="Border.appTopBar">
+    <Setter Property="Background" Value="{DynamicResource WorkspaceCanvasBrush}"/>
+    <Setter Property="CornerRadius" Value="0"/>
+    <Setter Property="Margin" Value="0"/>
+    <Setter Property="BorderThickness" Value="0,0,0,1"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/>
+  </Style>
+  <Style Selector="Border.appTopBarValueStrip">
+    <Setter Property="Background" Value="{DynamicResource WorkspaceElevatedSurfaceBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+  </Style>
+  <Style Selector="Border.appTopBarValueStrip:not(.appTopBarTimerStrip) Border.transportStripCell:pointerover">
+    <Setter Property="Background" Value="{DynamicResource FluentControlHoverBrush}"/>
+  </Style>
+  <Style Selector="Border.appTopBarTimerStrip TextBlock">
+    <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, monospace"/>
+  </Style>
+  <Style Selector="Button.playPauseChip">
+    <Setter Property="ToolTip.Tip" Value="{DynamicResource transport.play}"/>
+    <Setter Property="AutomationProperties.Name" Value="{DynamicResource transport.play}"/>
+  </Style>
+  <Style Selector="Button.playPauseChip.playing">
+    <Setter Property="ToolTip.Tip" Value="{DynamicResource transport.pause}"/>
+    <Setter Property="AutomationProperties.Name" Value="{DynamicResource transport.pause}"/>
+  </Style>
+  <Style Selector="Button.playPauseChip /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+  </Style>
+  <Style Selector="Button.playPauseChip Path.filled, Button.playPauseChip.playing Path.pauseIcon.filled">
+    <Setter Property="Fill" Value="{DynamicResource FluentAccentBrush}"/>
   </Style>
   <Style Selector="ProgressBar">
     <Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/>

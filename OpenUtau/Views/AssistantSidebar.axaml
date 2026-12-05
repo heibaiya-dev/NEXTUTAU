@@ -69,8 +69,8 @@
               <ItemsControl ItemsSource="{Binding Chat.Messages}">
               <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="16"/></ItemsPanelTemplate></ItemsControl.ItemsPanel><ItemsControl.ItemTemplate><DataTemplate x:DataType="avm:AssistantMessageViewModel">
               <Grid>
-                <Border IsVisible="{Binding IsUser}" HorizontalAlignment="Right" MaxWidth="356" Margin="24,0,0,0" CornerRadius="10,10,4,10" Padding="12,9" Background="{DynamicResource AgentBubbleBrush}"><SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="13"/></Border>
-                <StackPanel IsVisible="{Binding IsAssistant}" Spacing="7"><SelectableTextBlock IsVisible="{Binding HasText}" Text="{Binding Text}" TextWrapping="Wrap" FontSize="13" LineHeight="22"/>
+                <Border IsVisible="{Binding IsUser}" HorizontalAlignment="Right" MaxWidth="356" Margin="24,0,0,0" CornerRadius="10,10,4,10" Padding="12,9" Background="{DynamicResource AgentBubbleBrush}"><controls:MarkdownView Text="{Binding Text}" FontSize="13"/></Border>
+                <StackPanel IsVisible="{Binding IsAssistant}" Spacing="7"><controls:MarkdownView IsVisible="{Binding HasText}" Text="{Binding Text}" FontSize="13"/>
                   <StackPanel IsVisible="{Binding HasSteps}" Spacing="3">
                     <ToggleButton Classes="agentGhost agentToolSummary" AutomationProperties.Name="{Binding StepCountText}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" IsChecked="{Binding IsExpanded, Mode=TwoWay}">
                       <Grid ColumnDefinitions="14,*,12" ColumnSpacing="7">
@@ -148,13 +148,14 @@
             </ScrollViewer>
             <Border IsVisible="{Binding Chat.HasPlan}" BorderBrush="{DynamicResource AgentDividerBrush}" BorderThickness="0,1,0,0" Padding="12,2,12,5">
               <StackPanel Spacing="4">
-                <ToggleButton Classes="agentGhost" IsChecked="{Binding Chat.ShowPlan, Mode=TwoWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                <ToggleButton Name="AgentPlanToggle" Classes="agentGhost" IsChecked="{Binding Chat.ShowPlan, Mode=TwoWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                   <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8"><PathIcon Data="{StaticResource AgentIconPlan}"/>
-                    <TextBlock Grid.Column="1" Text="{Binding Chat.PlanSummary}"/><PathIcon Grid.Column="2" Data="{StaticResource AgentIconChevronDown}"/>
+                    <TextBlock Grid.Column="1" Text="{Binding Chat.PlanSummary}"/><PathIcon Grid.Column="2" Classes="agentToolChevron" Classes.expanded="{Binding Chat.ShowPlan}" Data="{StaticResource AgentIconChevronRight}"/>
                   </Grid>
                 </ToggleButton>
                 <ProgressBar Height="2" Maximum="{Binding Chat.PlanItems.Count}" Value="{Binding Chat.PlanProgress}"/>
-                <ScrollViewer Name="AgentPlanScroller" IsVisible="{Binding Chat.ShowPlan}" MaxHeight="108" HorizontalScrollBarVisibility="Disabled">
+                <controls:ToolActivityFold Name="AgentPlanFold" IsExpanded="{Binding Chat.ShowPlan}">
+                <ScrollViewer Name="AgentPlanScroller" MaxHeight="108" HorizontalScrollBarVisibility="Disabled">
                   <ItemsControl ItemsSource="{Binding Chat.PlanItems}">
                     <ItemsControl.ItemTemplate><DataTemplate x:DataType="avm:AssistantPlanItemViewModel">
                       <Grid ColumnDefinitions="18,*" Margin="4,4">
@@ -166,6 +167,7 @@
                     </DataTemplate></ItemsControl.ItemTemplate>
                   </ItemsControl>
                 </ScrollViewer>
+                </controls:ToolActivityFold>
               </StackPanel>
             </Border>
           </StackPanel>
@@ -183,7 +185,7 @@
               <TextBox Grid.Row="2" Name="ChatInputBox" Classes="agentComposerInput" Text="{Binding Chat.Input, Mode=TwoWay}" PlaceholderText="描述任务，或输入 / 查找操作"
                        AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42" MaxHeight="120" MaxLength="20000"
                        FontSize="13" AutomationProperties.Name="智能助手任务输入"/>
-              <Grid Grid.Row="3" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="2">
+              <Grid Grid.Row="3" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="2">
                 <ToggleButton Name="AgentToolDrawerToggle" Classes="agentGhost agentIcon" Classes.active="{Binding Chat.ShowTools}"
                               IsChecked="{Binding Chat.ShowTools, Mode=TwoWay}" Click="OnToolToggleClick" ToolTip.Tip="查找操作 (/)" AutomationProperties.Name="查找操作">
                   <PathIcon Data="{StaticResource AgentIconNew}"/>
@@ -206,11 +208,15 @@
                 </Button>
                 <Popup Name="ModelPopup" PlacementTarget="{Binding #AgentComposerModelButton}" Placement="TopEdgeAlignedLeft" VerticalOffset="-8" IsLightDismissEnabled="True" Closed="OnModelPopupClosed"/>
                 <Button Grid.Column="3" Classes="agentGhost" Content="排队" IsVisible="{Binding Chat.CanQueue}" Command="{Binding Chat.SendCommand}" AutomationProperties.Name="排队发送"/>
-                <Button Grid.Column="4" Name="AgentSendButton" Classes="accent agentIcon" CornerRadius="7"
+                <ToggleButton Grid.Column="4" Name="AgentTrackEditsToggle" Classes="agentGhost agentIcon" Classes.active="{Binding $self.IsChecked}"
+                              MinWidth="32" ToolTip.Tip="追踪 AI 修改并定位音符" AutomationProperties.Name="追踪 AI 修改">
+                  <PathIcon Data="{StaticResource AgentIconTrackEdits}"/>
+                </ToggleButton>
+                <Button Grid.Column="5" Name="AgentSendButton" Classes="accent agentIcon" CornerRadius="7"
                         IsEnabled="{Binding Chat.HasInput}" Command="{Binding Chat.SendCommand}" IsVisible="{Binding Chat.IsIdle}" AutomationProperties.Name="发送任务" ToolTip.Tip="发送任务">
                   <PathIcon Data="{StaticResource AgentIconSend}"/>
                 </Button>
-                <Button Grid.Column="4" Name="AgentCancelButton" Classes="agentIcon" CornerRadius="7"
+                <Button Grid.Column="5" Name="AgentCancelButton" Classes="agentIcon" CornerRadius="7"
                         Command="{Binding Chat.CancelCommand}" IsVisible="{Binding Chat.IsRunning}" AutomationProperties.Name="停止任务" ToolTip.Tip="停止任务">
                   <PathIcon Data="{StaticResource AgentIconStop}"/>
                 </Button>

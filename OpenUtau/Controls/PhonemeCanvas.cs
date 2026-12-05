@@ -14,6 +14,7 @@ using ReactiveUI;
 
 namespace OpenUtau.App.Controls {
     class PhonemeCanvas : Control {
+        internal NotesViewModel? EditorNotes { get; set; }
         private static readonly IPen ErrorPen = new Pen(Brushes.Red, 1);
 
         public static readonly DirectProperty<PhonemeCanvas, IBrush> BackgroundProperty =
@@ -81,6 +82,7 @@ namespace OpenUtau.App.Controls {
                 .Subscribe(_ => CoalescedInvalidate.Request(this));
             MessageBus.Current.Listen<NotesSelectionEvent>()
                 .Subscribe(e => {
+                    if (EditorNotes != null && !ReferenceEquals(e.source, EditorNotes.Selection)) return;
                     selectedNotes.Clear();
                     selectedNotes.UnionWith(e.selectedNotes);
                     selectedNotes.UnionWith(e.tempSelectedNotes);

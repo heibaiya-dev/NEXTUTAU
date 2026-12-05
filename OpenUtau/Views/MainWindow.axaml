@@ -30,7 +30,7 @@
       <Border Grid.Row="0" Classes="workspaceCard workspaceDockTop appTopBar">
         <Grid RowDefinitions="Auto,Auto">
           <views:IntegratedWindowCaption x:Name="IntegratedWindowTitleBar"/>
-          <Grid x:Name="IntegratedToolbar" Grid.Row="1" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" Margin="8,4,8,7">
+          <Grid x:Name="IntegratedToolbar" Grid.Row="1" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" Margin="8,2,12,6">
           <ScrollViewer x:Name="IntegratedMenuScroll" Grid.Column="0" HorizontalScrollBarVisibility="Auto"
                         VerticalScrollBarVisibility="Disabled" chrome:WindowDecorationProperties.ElementRole="User">
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
@@ -168,7 +168,7 @@
                   IsVisible="{Binding Page}">
           <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="4" VerticalAlignment="Center">
             <StackPanel Classes="appTopBarTransportStrip" Orientation="Horizontal" Spacing="4">
-              <Button Classes="transportChip seekStartChip"
+              <Button Classes="transportChip seekStartChip" ToolTip.Tip="{DynamicResource transport.start}" AutomationProperties.Name="{DynamicResource transport.start}"
                       Command="{Binding PlaybackViewModel.SeekStart}">
                 <Viewbox>
                   <Canvas Width="14" Height="14" RenderTransformOrigin="0.5,0.5">
@@ -195,7 +195,7 @@
                   </Canvas>
                 </Viewbox>
               </Button>
-              <Button Classes="transportChip seekEndChip"
+              <Button Classes="transportChip seekEndChip" ToolTip.Tip="{DynamicResource transport.end}" AutomationProperties.Name="{DynamicResource transport.end}"
                       Command="{Binding PlaybackViewModel.SeekEnd}">
                 <Viewbox>
                   <Canvas Width="14" Height="14" RenderTransformOrigin="0.5,0.5">
@@ -210,7 +210,7 @@
                   </Canvas>
                 </Viewbox>
               </Button>
-              <ToggleButton Classes="transportChip metronomeChip"
+              <ToggleButton Classes="transportChip metronomeChip" AutomationProperties.Name="{DynamicResource prefs.playback.metronome}"
                             IsChecked="{Binding PlaybackViewModel.MetronomeEnabled}">
                 <ToolTip.Tip>
                   <TextBlock Text="{DynamicResource prefs.playback.metronome}" Foreground="{DynamicResource ToolTipForegroundBrush}"/>
@@ -224,20 +224,17 @@
               </ToggleButton>
             </StackPanel>
             <Border Classes="appTopBarValueStrip" MinWidth="200">
-              <Grid ColumnDefinitions="*,Auto,*,Auto,*">
+              <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*">
                 <Border Grid.Column="0" Classes="transportStripCell appTopBarBpmCell" Cursor="Hand"
-                        PointerPressed="OnEditBpm" PointerWheelChanged="OnEditBpmScroll">
-                  <TextBlock Classes="appTopBarLabel">
-                    <TextBlock.Text>
-                      <MultiBinding StringFormat="{}{0:#0.00}">
-                        <Binding Path="PlaybackViewModel.Bpm"/>
-                      </MultiBinding>
-                    </TextBlock.Text>
-                  </TextBlock>
+                        PointerPressed="OnEditBpm" PointerWheelChanged="OnEditBpmScroll" ToolTip.Tip="{DynamicResource command.project.tempo}">
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="4">
+                    <TextBlock Classes="appTopBarLabel" Text="{Binding PlaybackViewModel.Bpm, StringFormat={}{0:#0.00}}"/>
+                    <TextBlock Text="BPM" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource MutedIconBrush}"/>
+                  </StackPanel>
                 </Border>
                 <Border Grid.Column="1" Classes="transportValueDivider"/>
                 <Border Grid.Column="2" Classes="transportStripCell appTopBarTimeSigCell" Cursor="Hand"
-                        PointerPressed="OnEditTimeSignature">
+                        PointerPressed="OnEditTimeSignature" ToolTip.Tip="{DynamicResource command.project.timesignature}">
                   <TextBlock Classes="appTopBarLabel">
                     <TextBlock.Text>
                       <MultiBinding StringFormat="{}{0}/{1}">
@@ -249,7 +246,7 @@
                 </Border>
                 <Border Grid.Column="3" Classes="transportValueDivider"/>
                 <Border Grid.Column="4" Classes="transportStripCell appTopBarKeyCell" Cursor="Hand"
-                        PointerPressed="OnEditKey">
+                        PointerPressed="OnEditKey" ToolTip.Tip="{DynamicResource command.project.key}">
                   <TextBlock Classes="appTopBarLabel" Text="{Binding PlaybackViewModel.KeyName}"/>
                 </Border>
               </Grid>
@@ -265,92 +262,9 @@
       </Border>
     <Grid x:Name="WorkspaceGrid" Grid.Row="1" ColumnDefinitions="*,Auto" ClipToBounds="True">
       <Carousel SelectedIndex="{Binding Page}">
-        <!--Welcome page-->
-        <Grid Classes="workspaceLayout" Margin="8,0,8,8" ColumnDefinitions="*,8,380" RowDefinitions="*" KeyDown="OnCarouselPageKeyDown">
-          <Grid Grid.Column="0" RowDefinitions="Auto,8,*" ColumnDefinitions="*,8,*">
-            <Border Grid.Row="0" Grid.ColumnSpan="3" Classes="welcomeCard">
-              <StackPanel Spacing="8">
-                <Button Classes="welcomeRecoveryButton"
-                        Click="OnWelcomeRecovery" Content="{Binding RecoveryString}"
-                        IsVisible="{Binding HasRecovery}" Background="{DynamicResource WarningBrush}"/>
-                <Grid RowDefinitions="Auto,24,Auto">
-                  <TextBlock Grid.Row="0" Text="{DynamicResource welcome.start}" Classes="notePropsPanelTitle" VerticalAlignment="Center"/>
-                  <Grid Grid.Row="2" ColumnDefinitions="*,8,*">
-                  <Button Grid.Column="0" Classes="welcomeActionButton" Click="OnMenuNew" HorizontalAlignment="Stretch">
-                    <Grid ColumnDefinitions="Auto,*">
-                      <Viewbox Grid.Column="0" Width="22" Height="22" Margin="0,0,10,0" VerticalAlignment="Center">
-                        <Path Classes="clear welcomeActionIcon" Data="M4.00024 7H3.00024V4H0.000244141V3H3.00024V0H4.00024V3H7.00024V4H4.00024V7ZM10.5002 1.09998L13.9003 4.59998L14.0002 5V13.5L13.5002 14H3.50024L3.00024 13.5V8H4.00024V13H13.0002V6H9.00024V2H5.00024V1H10.2002L10.5002 1.09998ZM10.0002 2V5H12.9003L10.0002 2Z"/>
-                      </Viewbox>
-                      <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                        <TextBlock Classes="welcomeActionTitle" Text="{DynamicResource welcome.new}"/>
-                        <TextBlock Classes="welcomeActionDescription" Text="{DynamicResource welcome.new.description}"/>
-                      </StackPanel>
-                    </Grid>
-                  </Button>
-                  <Button Grid.Column="2" Classes="welcomeActionButton" Click="OnMenuOpen" HorizontalAlignment="Stretch">
-                    <Grid ColumnDefinitions="Auto,*">
-                      <Viewbox Grid.Column="0" Width="22" Height="22" Margin="0,0,10,0" VerticalAlignment="Center">
-                        <Path Classes="clear welcomeActionIcon" Data="M6 5.9142L8.06065 3.85356L8.06065 3.14645L5.91421 1L5.2071 1.70711L5.25 1.75L5.24998 1.75002L5.49997 2H5.5L6.49999 3H3.5C2.83696 3 2.20107 3.2634 1.73223 3.73224C1.26339 4.20108 1 4.83696 1 5.5C1 6.16305 1.26339 6.79893 1.73223 7.26777C2.20107 7.73661 2.83696 8 3.5 8H4V7H3.5C3.10218 7 2.72064 6.84197 2.43934 6.56066C2.15804 6.27936 2 5.89783 2 5.5C2 5.10218 2.15804 4.72065 2.43934 4.43934C2.72064 4.15804 3.10218 4 3.5 4H5V4.00003H5.49996L5.49999 4H6.49999L5.2071 5.29289L5.20711 5.29291L5.2071 5.29292L5.91421 6.00003L6 5.91423V5.9142ZM11 2H8.32838L7.32839 1H12L12.71 1.29L15.71 4.29L16 5V14L15 15H6L5 14V9.00003V6.50003L6 7.34699V14H15V6H11V2ZM12 2V5H15L12 2Z"/>
-                      </Viewbox>
-                      <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                        <TextBlock Classes="welcomeActionTitle" Text="{DynamicResource welcome.open}"/>
-                        <TextBlock Classes="welcomeActionDescription" Text="{DynamicResource welcome.open.description}"/>
-                      </StackPanel>
-                    </Grid>
-                  </Button>
-                  </Grid>
-                </Grid>
-              </StackPanel>
-            </Border>
+        <views:ProjectHome NewRequested="OnMenuNew" OpenRequested="OnMenuOpen" RecoveryRequested="OnWelcomeRecovery"
+                           KeyDown="OnCarouselPageKeyDown"/>
 
-            <Border Grid.Row="2" Grid.Column="0" Classes="welcomeCard" VerticalAlignment="Stretch">
-              <Grid RowDefinitions="Auto,8,*">
-                <TextBlock Grid.Row="0" Text="{DynamicResource welcome.recent}" Classes="workspacePanelTitle"/>
-                <ScrollViewer x:Name="WelcomeRecentScroll" Grid.Row="2" Classes="workspaceScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False">
-                  <ListBox ItemsSource="{Binding RecentFiles}" Classes="welcomeFileList" Background="Transparent">
-                    <ListBox.ItemTemplate>
-                      <DataTemplate x:DataType="vm:RecentFileInfo">
-                        <StackPanel PointerPressed="OnWelcomeRecent" Background="Transparent" Spacing="2">
-                          <TextBlock Classes="welcomeFileName" Text="{Binding Name}"/>
-                          <TextBlock Classes="welcomeFilePath" Text="{Binding Directory}"/>
-                        </StackPanel>
-                      </DataTemplate>
-                    </ListBox.ItemTemplate>
-                  </ListBox>
-                </ScrollViewer>
-              </Grid>
-            </Border>
-
-            <Border Grid.Row="2" Grid.Column="2" Classes="welcomeCard" VerticalAlignment="Stretch">
-              <Grid RowDefinitions="Auto,8,*">
-                <TextBlock Grid.Row="0" Text="{DynamicResource welcome.template}" Classes="workspacePanelTitle"/>
-                <ScrollViewer x:Name="WelcomeTemplateScroll" Grid.Row="2" Classes="workspaceScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False">
-                  <ListBox ItemsSource="{Binding TemplateFiles}" Classes="welcomeFileList" Background="Transparent">
-                    <ListBox.ItemTemplate>
-                      <DataTemplate x:DataType="vm:RecentFileInfo">
-                        <StackPanel PointerPressed="OnWelcomeTemplate" Background="Transparent">
-                          <TextBlock Classes="welcomeFileName" Text="{Binding Name}"/>
-                        </StackPanel>
-                      </DataTemplate>
-                    </ListBox.ItemTemplate>
-                  </ListBox>
-                </ScrollViewer>
-              </Grid>
-            </Border>
-          </Grid>
-
-          <!-- Singer Hub shell only; SingerHubPane content is unchanged -->
-          <Border Grid.Column="2" Classes="welcomeHubShell" VerticalAlignment="Stretch">
-            <Grid RowDefinitions="Auto,8,*">
-              <StackPanel Grid.Row="0" Spacing="4">
-                <TextBlock Text="{DynamicResource lunai.caption}" Classes="notePropsPanelTitle" VerticalAlignment="Center"/>
-                <TextBlock Text="{DynamicResource welcome.singerhub.description}" Classes="welcomeActionDescription"/>
-              </StackPanel>
-              <views:SingerHubPane Grid.Row="2"/>
-            </Grid>
-          </Border>
-        </Grid>
-      
         <!--Main page-->
         <Grid x:Name="WorkspaceTracksGrid" Classes="workspaceLayout" VerticalAlignment="Stretch" HorizontalAlignment="Stretch" KeyDown="OnCarouselPageKeyDown">
           <Grid.ColumnDefinitions>
@@ -481,6 +395,13 @@
           </Canvas>
           <Border Grid.Row="0" Grid.RowSpan="2" Grid.Column="0" IsHitTestVisible="False"
                   Background="{DynamicResource WorkspaceCanvasBrush}"/>
+          <Border Grid.Row="0" Grid.Column="0" BorderThickness="0,0,1,1" BorderBrush="{DynamicResource FluentControlStrokeBrush}"
+                  Background="{DynamicResource WorkspaceCardBrush}" Padding="12,0" IsHitTestVisible="False">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12" Text="{DynamicResource workspace.tracks}"/>
+              <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedIconBrush}" Text="{Binding TracksViewModel.Tracks.Count}"/>
+            </Grid>
+          </Border>
           <c:TrackHeaderCanvas x:Name="trackHeaderCanvas" Grid.Row="1" Grid.Column="0" ClipToBounds="True" Background="Transparent"
                               DataContext="{Binding TracksViewModel}"
                               TrackHeight="{Binding TrackHeight}"
@@ -565,6 +486,8 @@
               <ContextMenu Name="PartsContextMenu"
                           Opening="PartsContextMenuOpening"
                           Closing="PartsContextMenuClosing">
+                <MenuItem Header="{DynamicResource context.part.openpianorollwindow}" IsVisible="{Binding IsVoicePart}"
+                          CommandParameter="{Binding Part}" Click="OnOpenPartInPianoRollWindow"/>
                 <MenuItem Header="{DynamicResource context.part.delete}"
                           Command="{Binding PartDeleteCommand}"
                           CommandParameter="{Binding Part}"/>

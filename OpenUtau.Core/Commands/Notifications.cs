@@ -92,10 +92,13 @@ namespace OpenUtau.Core {
 
     public class LoadPartNotification : UNotification {
         public readonly int tick;
-        public LoadPartNotification(UPart part, UProject project, int tick) {
+        public readonly object? Editor;
+        public LoadPartNotification(UPart part, UProject project, int tick) : this(part, project, tick, null) { }
+        public LoadPartNotification(UPart part, UProject project, int tick, object? editor) {
             this.part = part;
             this.project = project;
             this.tick = tick;
+            Editor = editor;
         }
         public override string ToString() => "Load part";
     }
@@ -155,10 +158,13 @@ namespace OpenUtau.Core {
         public string ExpKey;
         public bool UpdateShadow;
         public int SelectorIndex;
-        public SelectExpressionNotification(string expKey, int index, bool updateShadow) {
+        public readonly object? Editor;
+        public SelectExpressionNotification(string expKey, int index, bool updateShadow) : this(expKey, index, updateShadow, null) { }
+        public SelectExpressionNotification(string expKey, int index, bool updateShadow, object? editor) {
             ExpKey = expKey;
             SelectorIndex = index;
             UpdateShadow = updateShadow;
+            Editor = editor;
         }
         public override string ToString() => $"Select expression {ExpKey}";
     }

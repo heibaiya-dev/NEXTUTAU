@@ -12,8 +12,10 @@ namespace OpenUtau.ViewModels {
     public partial class CurveCopyEvent { }
     public partial class CurveSelectionEvent {
         public readonly CurveSelection selection;
-        public CurveSelectionEvent(CurveSelection selection) {
+        public object? Editor { get; }
+        public CurveSelectionEvent(CurveSelection selection, object? editor = null) {
             this.selection = selection;
+            Editor = editor;
         }
     }
     public enum CurveTools {
@@ -28,6 +30,7 @@ namespace OpenUtau.ViewModels {
     }
 
     public partial class CurveViewModel : ViewModelBase, ICmdSubscriber {
+        internal NotesViewModel? Notes { get; set; }
         [Reactive] public partial int CurveToolIndex { get; set; } = 1;
 
         public CurveTools CurveTool => (CurveTools)CurveToolIndex;
@@ -38,7 +41,7 @@ namespace OpenUtau.ViewModels {
             DocManager.Inst.AddSubscriber(this);
             MessageBus.Current.Listen<NotesSelectionEvent>()
                 .Subscribe(e => {
-                    if (e.selectedNotes.Length > 0) {
+                    if ((Notes == null || ReferenceEquals(e.source, Notes.Selection)) && e.selectedNotes.Length > 0) {
                         ClearSelect();
                     }
                 });
@@ -79,13 +82,13 @@ namespace OpenUtau.ViewModels {
                 }
             }
             selection.Add(descriptor.abbr, startPoint, endPoint, xs, ys);
-            MessageBus.Current.SendMessage(new CurveSelectionEvent(selection));
+            MessageBus.Current.SendMessage(new CurveSelectionEvent(selection, Notes?.Editor));
         }
 
         public void ClearSelect() {
             if (selection.HasValue()) {
                 selection.Clear();
-                MessageBus.Current.SendMessage(new CurveSelectionEvent(selection));
+                MessageBus.Current.SendMessage(new CurveSelectionEvent(selection, Notes?.Editor));
             }
         }
 
@@ -137,7 +140,9 @@ namespace OpenUtau.ViewModels {
 
         public void OnNext(UCommand cmd, bool isUndo) {
             if (cmd is UNotification notif) {
-                if (cmd is LoadPartNotification || cmd is LoadProjectNotification || cmd is SelectExpressionNotification) {
+                if (cmd is LoadProjectNotification
+                    || cmd is LoadPartNotification load && ReferenceEquals(load.Editor, Notes?.Editor)
+                    || cmd is SelectExpressionNotification select && ReferenceEquals(select.Editor, Notes?.Editor)) {
                     ClearSelect();
                 }
             }

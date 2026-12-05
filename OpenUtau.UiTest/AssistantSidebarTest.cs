@@ -678,7 +678,9 @@ namespace OpenUtau.UiTest {
                     window.Show(); HeadlessUi.Flush();
                     Assert.Contains("耳语调音", window.FindControl<TextBlock>("SkillTitle")!.Text);
                     Assert.Null(window.FindControl<TextBox>("SkillBodyBox"));
-                    Assert.Contains("VOIC 75、NORM 69、TENC -20、BREC 20", window.FindControl<SelectableTextBlock>("SkillBodyText")!.Text);
+                    var body = window.FindControl<OpenUtau.App.Controls.MarkdownView>("SkillBodyText")!;
+                    Assert.Contains(body.GetVisualDescendants().OfType<SelectableTextBlock>(), t =>
+                        t.Inlines?.Text?.Contains("VOIC 75、NORM 69、TENC -20、BREC 20") == true);
                     Assert.Equal("添加 skill", window.FindControl<Button>("AddSkillButton")!.Content);
                     Assert.False(window.FindControl<Button>("DeleteSkillButton")!.IsVisible);
                 } finally { window.Close(); folder.Delete(true); }

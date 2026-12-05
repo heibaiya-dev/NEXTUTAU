@@ -103,7 +103,8 @@ namespace OpenUtau.App.Views {
             }
             pianoRoll.ViewModel.NotesViewModel.ShowExpressions = true;
             int selectorIndex = DocManager.Inst.Project.expPrimary;
-            DocManager.Inst.ExecuteCmd(new SelectExpressionNotification(item.Abbr, selectorIndex, true));
+            DocManager.Inst.ExecuteCmd(new SelectExpressionNotification(item.Abbr, selectorIndex, true,
+                (DataContext as ExpressionDefaultsViewModel)?.Notes?.Editor));
             e.Handled = true;
         }
 

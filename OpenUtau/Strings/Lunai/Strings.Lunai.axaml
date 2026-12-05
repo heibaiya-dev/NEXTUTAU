@@ -475,4 +475,14 @@ You can still open it. Unknown fields from the newer format may be ignored, and 
   <system:String x:Key="workspace.panel.expressions.styles.singer">Singer</system:String>
   <system:String x:Key="workspace.panel.view">View</system:String>
   <system:String x:Key="workspace.tracks">Tracks</system:String>
+  <system:String x:Key="welcome.recent.projects">Recent projects</system:String>
+  <system:String x:Key="welcome.file.name">Name</system:String>
+  <system:String x:Key="welcome.file.modified">Date modified</system:String>
+  <system:String x:Key="welcome.recent.empty">No recent projects</system:String>
+  <system:String x:Key="welcome.template.empty">No saved templates</system:String>
+  <system:String x:Key="transport.start">Go to start</system:String>
+  <system:String x:Key="transport.end">Go to end</system:String>
+  <system:String x:Key="transport.play">Play</system:String>
+  <system:String x:Key="transport.pause">Pause</system:String>
+  <system:String x:Key="context.part.openpianorollwindow">Open in Piano Roll Window</system:String>
 </ResourceDictionary>

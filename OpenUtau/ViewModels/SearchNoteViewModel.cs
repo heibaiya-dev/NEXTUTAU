@@ -138,7 +138,7 @@ namespace OpenUtau.App.ViewModels {
 
         public void OnNext(UCommand cmd, bool isUndo) {
             if (cmd is UNotification notif) {
-                if (cmd is LoadPartNotification) {
+                if (cmd is LoadPartNotification load && ReferenceEquals(load.Editor, notesViewModel.Editor)) {
                     Search();
                     Next();
                 }
