@@ -2287,15 +2287,12 @@ namespace OpenUtau.App.Views {
                 // Show algorithm selection dialog first
                 var transcribeVm = new TranscribeViewModel();
                 if (transcribeVm.NoneAvailable) {
-                    await MessageBox.ShowInstallPrompt(this,
-                        String.Format(ThemeManager.GetString("dialogs.transcribe.allnotfound"),
-                            Game.DownloadUrl),
-                        ThemeManager.GetString("dialogs.transcribe.caption"),
-                        new InstallPromptOptions {
-                            OfferPackageManager = true,
-                            DownloadUrl = Game.DownloadUrl,
-                        });
-                    return;
+                    if (!await PackageInstallPrompt.DownloadForTranscriptionAsync(this, new[] { "game" })) return;
+                    transcribeVm = new TranscribeViewModel();
+                    if (transcribeVm.NoneAvailable) {
+                        await MessageBox.Show(this, "GAME 已下载，但未找到可用的模型。", ThemeManager.GetString("dialogs.transcribe.caption"), MessageBox.MessageBoxButtons.Ok);
+                        return;
+                    }
                 }
                 var transcribeDialog = new TranscribeDialog { DataContext = transcribeVm };
                 await transcribeDialog.ShowDialog(this);
@@ -2337,8 +2334,8 @@ namespace OpenUtau.App.Views {
                                 return;
                             }
                             var missing = MissingPackageException.Collect(e);
-                            if (attempt == 0 && missing.Count > 0) {
-                                await PackageInstallPrompt.EnsureInstalledAsync(this, missing, afterFailure: true);
+                            if (attempt == 0 && missing.Count > 0 && missing.All(id => id is "game" or "rmvpe")) {
+                                if (!await PackageInstallPrompt.DownloadForTranscriptionAsync(msgbox, missing, cts.Token)) return;
                                 continue;
                             }
                             lastError = e;

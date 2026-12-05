@@ -15,7 +15,14 @@ namespace OpenUtau.App.ViewModels {
         // --- Availability ---
         public bool SomeAvailable { get; }
         public bool GameAvailable { get; private set; }
-        public bool RmvpeAvailable { get; }
+        public bool RmvpeAvailable { get; private set; }
+
+        internal bool RefreshRmvpeAvailability() {
+            RmvpeAvailable = RmvpeTranscriber.IsInstalled();
+            this.RaisePropertyChanged(nameof(RmvpeAvailable));
+            this.RaisePropertyChanged(nameof(RmvpeNotFoundTip));
+            return RmvpeAvailable;
+        }
 
         // --- Algorithm selection ---
         [Reactive] public partial TranscribeAlgorithm SelectedAlgorithm { get; set; }

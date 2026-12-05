@@ -46,6 +46,7 @@ namespace OpenUtau.App.Views {
             Dispatcher.UIThread.Post(() => {
                 Text.Text = text;
                 Progress.IsVisible = true;
+                Progress.IsIndeterminate = percent < 0;
                 Progress.Value = Math.Clamp(percent, 0, 100);
             });
         }

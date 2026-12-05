@@ -244,25 +244,13 @@ namespace OpenUtau.Core {
             Directory.CreateDirectory(cacheDir);
             byte[] data;
             using (var client = new HttpClient()) {
-                client.Timeout = TimeSpan.FromMinutes(5);
-                using var response = await client.GetAsync(mirror.url, HttpCompletionOption.ResponseHeadersRead, token);
+                client.Timeout = TimeSpan.FromSeconds(45);
+                using var response = await client.GetAsync(mirror.url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
                 var contentLength = response.Content.Headers.ContentLength;
-                using var responseStream = await response.Content.ReadAsStreamAsync(token);
+                using var responseStream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
                 using var ms = new MemoryStream();
-                var buffer = new byte[81920];
-                long totalRead = 0;
-                int read;
-                if (contentLength.HasValue && progress != null) progress.Report(0);
-                while ((read = await responseStream.ReadAsync(buffer.AsMemory(), token)) > 0) {
-                    ms.Write(buffer, 0, read);
-                    totalRead += read;
-                    if (contentLength.HasValue && progress != null) {
-                        var percent = (int)(totalRead * 100 / contentLength.Value);
-                        progress.Report(Math.Min(100, percent));
-                    }
-                }
-                if (progress != null) progress.Report(100);
+                await CopyPackageAsync(responseStream, ms, contentLength, progress, TimeSpan.FromSeconds(45), token).ConfigureAwait(false);
                 data = ms.ToArray();
             }
             var hash = mirror.hash; // "sha256:..."
@@ -275,8 +263,36 @@ namespace OpenUtau.Core {
             }
             token.ThrowIfCancellationRequested();
             using (var ms = new MemoryStream(data)) {
-                await InstallFromStreamAsync(ms, software.id, version.version);
+                await InstallFromStreamAsync(ms, software.id, version.version).ConfigureAwait(false);
             }
+        }
+
+        // ResponseHeadersRead bypasses HttpClient.Timeout while reading the body.
+        internal static async Task CopyPackageAsync(Stream source, Stream destination, long? contentLength,
+                IProgress<int>? progress, TimeSpan idleTimeout, CancellationToken token) {
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var buffer = new byte[81920];
+            long total = 0;
+            int previous = 0;
+            if (contentLength is > 0) progress?.Report(0);
+            try {
+                while (true) {
+                    idle.CancelAfter(idleTimeout);
+                    int read = await source.ReadAsync(buffer.AsMemory(), idle.Token).ConfigureAwait(false);
+                    idle.CancelAfter(Timeout.InfiniteTimeSpan);
+                    if (read == 0) break;
+                    destination.Write(buffer, 0, read);
+                    total += read;
+                    if (contentLength is > 0) {
+                        int percent = (int)Math.Min(99, total * 100.0 / contentLength.Value);
+                        if (percent > previous) progress?.Report(previous = percent);
+                    }
+                }
+            } catch (OperationCanceledException e) when (idle.IsCancellationRequested && !token.IsCancellationRequested) {
+                throw new TimeoutException("The package download stopped receiving data. Please retry.", e);
+            }
+            token.ThrowIfCancellationRequested();
+            progress?.Report(100);
         }
 
         public async Task UninstallAsync(string id) {

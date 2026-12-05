@@ -127,125 +127,125 @@ namespace OpenUtau.Core.Render {
         /// <paramref name="applyMixFx"/> is explicit: the export dialog passes false to keep dry stems.
         /// </summary>
         public Tuple<WaveMix, List<Fader>> RenderMixdown(
-                TaskScheduler uiScheduler, ref CancellationTokenSource cancellation, bool wait, bool applyMixFx, MixPlanner planner) {
-            var newCancellation = new CancellationTokenSource();
-            var oldCancellation = Interlocked.Exchange(ref cancellation, newCancellation);
-            if (oldCancellation != null) {
-                oldCancellation.Cancel();
-                oldCancellation.Dispose();
-            }
-            double startMs = project.timeAxis.TickPosToMsPos(startTick);
-            double endMs = endTick == -1 ? double.PositiveInfinity : project.timeAxis.TickPosToMsPos(endTick);
-            var faders = new List<Fader>();
-            // Each track is wrapped with its own UMixFx (no global FX bus).
-            // Tracks with MixFx == null or Enabled = false pass through unchanged
-            // (zero-overhead bypass).  All tracks sum into a single mix.
-            var trackOutputs = new List<ISignalSource>();
-            var requests = PrepareRequests()
-                .Where(request => request.phrases.Length > 0
-                    && request.phraseOffsetMs.Zip(request.phraseEstimatedLengthMs, (o, l) => o + l).Max() > startMs
-                    && (double.IsPositiveInfinity(endMs) || request.phraseOffsetMs.Min() < endMs))
-                .ToArray();
-            // Session: specs for every voice phrase plus every loaded wave part.
-            var specs = new List<MixPlanner.SlotSpec>();
-            foreach (var request in requests) {
-                for (int i = 0; i < request.phrases.Length; ++i) {
-                    specs.Add(new MixPlanner.SlotSpec(
-                        request.part, request.trackNo, request.phrases[i].hash,
-                        request.phraseOffsetMs[i], request.phraseEstimatedLengthMs[i], 1));
+                TaskScheduler uiScheduler, ref RenderCancellation? cancellation, bool wait, bool applyMixFx, MixPlanner planner) {
+            var render = RenderCancellation.Replace(ref cancellation);
+            var newCancellation = render.Source;
+            bool workerStarted = false;
+            try {
+                double startMs = project.timeAxis.TickPosToMsPos(startTick);
+                double endMs = endTick == -1 ? double.PositiveInfinity : project.timeAxis.TickPosToMsPos(endTick);
+                var faders = new List<Fader>();
+                // Each track is wrapped with its own UMixFx (no global FX bus).
+                // Tracks with MixFx == null or Enabled = false pass through unchanged
+                // (zero-overhead bypass).  All tracks sum into a single mix.
+                var trackOutputs = new List<ISignalSource>();
+                var requests = PrepareRequests()
+                    .Where(request => request.phrases.Length > 0
+                        && request.phraseOffsetMs.Zip(request.phraseEstimatedLengthMs, (o, l) => o + l).Max() > startMs
+                        && (double.IsPositiveInfinity(endMs) || request.phraseOffsetMs.Min() < endMs))
+                    .ToArray();
+                // Session: specs for every voice phrase plus every loaded wave part.
+                var specs = new List<MixPlanner.SlotSpec>();
+                foreach (var request in requests) {
+                    for (int i = 0; i < request.phrases.Length; ++i) {
+                        specs.Add(new MixPlanner.SlotSpec(
+                            request.part, request.trackNo, request.phrases[i].hash,
+                            request.phraseOffsetMs[i], request.phraseEstimatedLengthMs[i], 1));
+                    }
                 }
-            }
-            Dictionary<UWavePart, (double offsetMs, double estimatedLengthMs, int channels, float[] pcm)> waveTrims = null;
-            foreach (var part in project.parts.OfType<UWavePart>()) {
-                if (trackNo != -1 && part.trackNo != trackNo) {
-                    continue;
+                Dictionary<UWavePart, (double offsetMs, double estimatedLengthMs, int channels, float[] pcm)> waveTrims = null;
+                foreach (var part in project.parts.OfType<UWavePart>()) {
+                    if (trackNo != -1 && part.trackNo != trackNo) {
+                        continue;
+                    }
+                    if (part.Samples == null) {
+                        continue;
+                    }
+                    var trim = part.GetTrimmedSamples(project);
+                    if (waveTrims == null) {
+                        waveTrims = new Dictionary<UWavePart, (double offsetMs, double estimatedLengthMs, int channels, float[] pcm)>();
+                    }
+                    waveTrims[part] = trim;
+                    specs.Add(new MixPlanner.SlotSpec(part, part.trackNo, 0, trim.offsetMs, trim.estimatedLengthMs, trim.channels));
                 }
-                if (part.Samples == null) {
-                    continue;
-                }
-                var trim = part.GetTrimmedSamples(project);
-                if (waveTrims == null) {
-                    waveTrims = new Dictionary<UWavePart, (double offsetMs, double estimatedLengthMs, int channels, float[] pcm)>();
-                }
-                waveTrims[part] = trim;
-                specs.Add(new MixPlanner.SlotSpec(part, part.trackNo, 0, trim.offsetMs, trim.estimatedLengthMs, trim.channels));
-            }
-            planner.BeginSession(specs);
-            for (int i = 0; i < project.tracks.Count; ++i) {
-                if (trackNo != -1 && trackNo != i) {
-                    continue;
-                }
-                var track = project.tracks[i];
-                // Publish this track's wave parts on the setup thread, before
-                // playback can read the slots.
-                if (waveTrims != null) {
-                    foreach (var wave in waveTrims.Keys) {
-                        if (wave.trackNo != i) {
-                            continue;
+                planner.BeginSession(specs);
+                for (int i = 0; i < project.tracks.Count; ++i) {
+                    if (trackNo != -1 && trackNo != i) {
+                        continue;
+                    }
+                    var track = project.tracks[i];
+                    // Publish this track's wave parts on the setup thread, before
+                    // playback can read the slots.
+                    if (waveTrims != null) {
+                        foreach (var wave in waveTrims.Keys) {
+                            if (wave.trackNo != i) {
+                                continue;
+                            }
+                            var trim = waveTrims[wave];
+                            planner.RegisterWavePcm(wave, trim.offsetMs, trim.estimatedLengthMs, trim.channels, trim.pcm);
                         }
-                        var trim = waveTrims[wave];
-                        planner.RegisterWavePcm(wave, trim.offsetMs, trim.estimatedLengthMs, trim.channels, trim.pcm);
                     }
-                }
-                var fader = new Fader(planner.GetTrackSource(i));
-                fader.Scale = PlaybackManager.DecibelToVolume(track.Muted ? -24 : track.Volume);
-                fader.Pan = (float)track.Pan;
-                fader.SetScaleToTarget();
-                faders.Add(fader);
+                    var fader = new Fader(planner.GetTrackSource(i));
+                    fader.Scale = PlaybackManager.DecibelToVolume(track.Muted ? -24 : track.Volume);
+                    fader.Pan = (float)track.Pan;
+                    fader.SetScaleToTarget();
+                    faders.Add(fader);
 
-                // Playback follows the track's MixFx live so Track Polish
-                // edits are heard while playing; export uses a fixed snapshot.
-                ISignalSource trackOut = !applyMixFx ? fader
-                    : wait ? MixFxSource.WrapWith(fader, track.MixFx)
-                    : MixFxSource.WrapLive(fader, track);
-                trackOutputs.Add(trackOut);
-            }
-            var task = Task.Run(() => {
-                RenderRequests(requests, newCancellation, playing: !wait, planner);
-            });
-            task.ContinueWith(task => {
-                if (task.IsFaulted && !wait) {
-                    var flatEx = task.Exception!.Flatten();
-                    var innerEx = flatEx.InnerExceptions.ToList();
-                    // A newer edit/prerender cancels this pass via Parallel.ForEach —
-                    // that is normal, not a user-facing render failure.
-                    if (innerEx.Count > 0 && innerEx.All(e => e is OperationCanceledException)) {
-                        return;
-                    }
-                    Log.Error(flatEx, "Failed to render.");
-                    PlaybackManager.Inst.StopPlayback();
-                    if (innerEx.Count == 1 && innerEx[0] is MessageCustomizableException mce) {
-                        DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(mce));
-                    } else if (innerEx.Any(e => e is DllNotFoundException)) {
-                        DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(
-                            new MessageCustomizableException("Failed to render.", "<translate:errors.failed.render>: <translate:errors.install.cpp>", flatEx)));
-                    } else if (innerEx.Any(e => e is ResamplerFailedException)) {
-                        DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(
-                            new MessageCustomizableException("Failed to render.", "<translate:errors.resampler.failed.message>", flatEx)));
-                    } else {
-                        DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(
-                            new MessageCustomizableException("Failed to render.", "<translate:errors.failed.render>", flatEx)));
-                    }
+                    // Playback follows the track's MixFx live so Track Polish
+                    // edits are heard while playing; export uses a fixed snapshot.
+                    ISignalSource trackOut = !applyMixFx ? fader
+                        : wait ? MixFxSource.WrapWith(fader, track.MixFx)
+                        : MixFxSource.WrapLive(fader, track);
+                    trackOutputs.Add(trackOut);
                 }
-            }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, uiScheduler);
-            if (wait) {
-                task.Wait();
+                var task = Task.Run(() => {
+                    using (render) {
+                        RenderRequests(requests, newCancellation, playing: !wait, planner);
+                    }
+                });
+                workerStarted = true;
+                task.ContinueWith(task => {
+                    if (task.IsFaulted && !wait) {
+                        var flatEx = task.Exception!.Flatten();
+                        var innerEx = flatEx.InnerExceptions.ToList();
+                        // A newer edit/prerender cancels this pass via Parallel.ForEach —
+                        // that is normal, not a user-facing render failure.
+                        if (innerEx.Count > 0 && innerEx.All(e => e is OperationCanceledException)) {
+                            return;
+                        }
+                        Log.Error(flatEx, "Failed to render.");
+                        PlaybackManager.Inst.StopPlayback();
+                        if (innerEx.Count == 1 && innerEx[0] is MessageCustomizableException mce) {
+                            DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(mce));
+                        } else if (innerEx.Any(e => e is DllNotFoundException)) {
+                            DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(
+                                new MessageCustomizableException("Failed to render.", "<translate:errors.failed.render>: <translate:errors.install.cpp>", flatEx)));
+                        } else if (innerEx.Any(e => e is ResamplerFailedException)) {
+                            DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(
+                                new MessageCustomizableException("Failed to render.", "<translate:errors.resampler.failed.message>", flatEx)));
+                        } else {
+                            DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(
+                                new MessageCustomizableException("Failed to render.", "<translate:errors.failed.render>", flatEx)));
+                        }
+                    }
+                }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, uiScheduler);
+                if (wait) {
+                    task.Wait();
+                }
+                // Build the final mix.  All tracks (FX-wrapped or dry) sum into
+                // a single WaveMix.  Bypass-as-pointer-identity in WrapWith keeps
+                // disabled tracks zero-cost on export.
+                var resultMix = new WaveMix(trackOutputs);
+                return Tuple.Create(resultMix, faders);
+            } finally {
+                if (!workerStarted) render.Dispose();
             }
-            // Build the final mix.  All tracks (FX-wrapped or dry) sum into
-            // a single WaveMix.  Bypass-as-pointer-identity in WrapWith keeps
-            // disabled tracks zero-cost on export.
-            var resultMix = new WaveMix(trackOutputs);
-            return Tuple.Create(resultMix, faders);
         }
 
         // for export
-        public List<SlotMixSource> RenderTracks(TaskScheduler uiScheduler, ref CancellationTokenSource cancellation, MixPlanner planner) {
-            var newCancellation = new CancellationTokenSource();
-            var oldCancellation = Interlocked.Exchange(ref cancellation, newCancellation);
-            if (oldCancellation != null) {
-                oldCancellation.Cancel();
-                oldCancellation.Dispose();
-            }
+        public List<SlotMixSource> RenderTracks(TaskScheduler uiScheduler, ref RenderCancellation? cancellation, MixPlanner planner) {
+            using var render = RenderCancellation.Replace(ref cancellation);
+            var newCancellation = render.Source;
             var trackMixes = new List<SlotMixSource>();
             var requests = PrepareRequests();
             if (requests.Length == 0) {
@@ -275,14 +275,11 @@ namespace OpenUtau.Core.Render {
         }
 
         // for pre render
-        public void PreRenderProject(ref CancellationTokenSource cancellation, MixPlanner planner) {
-            var newCancellation = new CancellationTokenSource();
-            var oldCancellation = Interlocked.Exchange(ref cancellation, newCancellation);
-            if (oldCancellation != null) {
-                oldCancellation.Cancel();
-                oldCancellation.Dispose();
-            }
+        public void PreRenderProject(ref RenderCancellation? cancellation, MixPlanner planner) {
+            var render = RenderCancellation.Replace(ref cancellation);
+            var newCancellation = render.Source;
             Task.Run(() => {
+                using var lifetime = render;
                 try {
                     Thread.Sleep(200);
                     if (newCancellation.Token.IsCancellationRequested) {

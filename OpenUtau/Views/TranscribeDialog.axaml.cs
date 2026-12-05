@@ -1,15 +1,13 @@
-using System.IO;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using OpenUtau.App.ViewModels;
 using OpenUtau.Core;
-using OpenUtau.Core.Analysis;
-using OpenUtau.Core.Util;
 
 namespace OpenUtau.App.Views {
     public partial class TranscribeDialog : Window {
         public bool Confirmed { get; private set; }
+        bool downloadingRmvpe;
 
         public TranscribeDialog() {
             InitializeComponent();
@@ -33,22 +31,23 @@ namespace OpenUtau.App.Views {
 
         async System.Threading.Tasks.Task HandleRmvpeRowClick() {
             var vm = DataContext as TranscribeViewModel;
-            if (vm == null) {
+            if (vm == null || downloadingRmvpe) {
                 return;
             }
             if (!vm.RmvpeAvailable) {
                 if (RmvpeCheck != null) {
                     RmvpeCheck.IsChecked = false;
                 }
-                var modelPath = RmvpeTranscriber.GetModelPath();
-                await MessageBox.ShowError(this, new MessageCustomizableException(
-                    "RMVPE not found",
-                    "<translate:errors.failed.transcribe.rmvpe>",
-                    new FileNotFoundException(modelPath),
-                    false,
-                    new[] { modelPath },
-                    suggestPackageManager: true));
-                return;
+                downloadingRmvpe = true;
+                try {
+                    if (!await PackageInstallPrompt.DownloadForTranscriptionAsync(this, new[] { "rmvpe" })) return;
+                    if (!vm.RefreshRmvpeAvailability()) {
+                        await MessageBox.Show(this, "RMVPE 已下载，但未找到音高模型。", Title ?? "音频扒谱", MessageBox.MessageBoxButtons.Ok);
+                        return;
+                    }
+                } finally {
+                    downloadingRmvpe = false;
+                }
             }
             var current = vm.PredictPitd;
             vm.PredictPitd = !current;

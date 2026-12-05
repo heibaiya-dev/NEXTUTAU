@@ -385,7 +385,12 @@ namespace OpenUtau.App.ViewModels.Assistant {
             StatusText = "正在下载 RMVPE 模型…";
             var registry = await OpenUtau.Core.PackageManager.Inst.FetchRegistryAsync(token);
             var package = registry.FirstOrDefault(s => s.id == "rmvpe") ?? throw new InvalidOperationException("软件包目录没有 RMVPE。");
-            await OpenUtau.Core.PackageManager.Inst.InstallAsync(package, new System.Progress<int>(p => Progress = p), token);
+            await OpenUtau.Core.PackageManager.Inst.InstallAsync(package, new System.Progress<int>(p => {
+                Progress = p;
+                if (p == 100 && !token.IsCancellationRequested && StatusText == "正在下载 RMVPE 模型…") {
+                    StatusText = "正在校验并安装 RMVPE 模型…";
+                }
+            }), token);
             RefreshEngineStatus();
             if (!engineReady) throw new InvalidOperationException("模型下载完成，但未找到 rmvpe.onnx。");
             return true;

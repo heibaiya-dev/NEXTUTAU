@@ -267,8 +267,8 @@ namespace OpenUtau.Core {
         // Playback and pre-render share one lane: both publish into MixPlanner, so a
         // newer pass simply takes over from the older one. Export renders into its own
         // planner and keeps its own lane.
-        CancellationTokenSource renderCancellation;
-        CancellationTokenSource exportCancellation;
+        RenderCancellation? renderCancellation;
+        RenderCancellation? exportCancellation;
         bool pausedWithMix;
         int playbackRenderGeneration;
         bool playbackMixDirty;
@@ -746,22 +746,10 @@ namespace OpenUtau.Core {
                 // keeps its own render task, and with nothing in flight there is nothing to restart.
                 if (!PlayingMaster && masterMix == null && renderCancellation != null) {
                     preRenderDeferred = true;
-                    CancelPreRender(renderCancellation);
+                    renderCancellation?.Cancel();
                 }
             }
             return new PreRenderHold(this);
-        }
-
-        /// <summary>
-        /// Cancels cooperatively: the render lane checks the token between phrases and before
-        /// each inference, never inside a Run or a session teardown.
-        /// </summary>
-        static void CancelPreRender(CancellationTokenSource? cancellation) {
-            try {
-                cancellation?.Cancel();
-            } catch (ObjectDisposedException) {
-                // A newer pass already replaced and disposed this one.
-            }
         }
 
         void ReleasePreRender() {
