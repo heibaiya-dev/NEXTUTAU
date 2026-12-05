@@ -1,24 +1,55 @@
 # NEXTUTAU
 
-  NEXTUTAU 是基于 [OpenUtau-鹿乃](https://github.com/keirokeer/OpenUtau-lunai) 的歌声合成编辑器，使用原生 .NET / Avalonia 桌面界面。Agents循环是[雷霆大邦布ssh](https://github.com/q541810/Marcel_ssh) 感谢 OpenUtau、OpenUtau-Lunai Marcel_ssh及其贡献者提供的基础awa。
+NEXTUTAU 是基于 [OpenUtau-鹿乃](https://github.com/keirokeer/OpenUtau-lunai) 的歌声合成编辑器。你可以从一段人声录音开始，把旋律转成可编辑的音符，再填词、选音源、调音和导出。桌面界面使用 .NET、Avalonia 和 Fluent 样式。
 
-## 当前功能
+[下载安装包](../../releases) · [智能助手与模型配置](NEXTUTAU-AI.md) · [从源码构建](#从源码构建) Kskbl
 
-ai自动扒谱
-Agents侧边栏
-各种杂七杂八的功能
+## 第一次使用
 
-## 构建
+1. **新建或打开工程。** 先确认 BPM，准备一段没有伴奏的单人干声。
+2. **把录音变成音符。** 选择「文件 → 导入音频」，右键音频片段，点「将音频识别为音符」。缺少模型时，编辑器会在应用内下载，不用跳到网页。也可以从智能助手打开「从音频扒谱」，先查看识别结果，再写入新轨。
+3. **校对、填词并试听。** 双击声乐片段打开钢琴卷帘，检查音符的音高、八度和起止位置。扒谱不会识别歌词；请填入歌词，并为轨道选择音源和适合它的音素器。
+4. **试一试智能音高线。** 选中刚校对的一句，在钢琴卷帘中点「编辑 → 智能音高线…」。第一次保持默认参数，不勾「覆盖已有音高线」，生成后对照试听。没有选中音符时，工具会处理当前片段的全部音符，感谢sv老铁送来的智能音高。
 
-需要 .NET 10 SDK：
+## 三个功能怎么选？
+
+| 功能 | 适合什么时候用 | 是否需要配置大语言模型（这不废话吗） |
+| --- | --- | --- |
+| 自动扒谱 | 只有录音，想先得到可编辑的音符；可选提取原声的音高起伏 | 不需要。首次使用可能要下载本地识别模型 |
+| 智能音高线 | 已有音符，想给它们添加音高起伏或衔接 | 不需要。当前音源和渲染器需支持 PITD 音高偏移曲线 |
+| 智能助手（Agents） | 想用自然语言查看工程、定位问题或让助手调用编辑工具 | 对话需要兼容的模型服务；`/` 菜单里的部分本地操作不需要 |
+
+## 智能助手入门
+
+我相信你不需要这个的，所以我懒得写，下次说
+
+## 从源码构建（哪个雷霆大扎啤会自己构建啊）
+
+需要 **.NET 10 SDK**。在仓库根目录运行：
 
 ```powershell
 dotnet restore OpenUtau/OpenUtau.csproj
-dotnet build OpenUtau/OpenUtau.csproj -c Debug
+dotnet build OpenUtau/OpenUtau.csproj -c Release
+dotnet run --project OpenUtau/OpenUtau.csproj -c Release
 ```
 
+如需打包 Windows x64 安装程序，请准备 Velopack CLI（`vpk`），在 PowerShell 运行 `./scripts/build-windows-release.ps1`，按提示填写版本。生成的安装包、便携包和 `SHA256SUMS.txt` 默认放在 `dist` 下啊吧啊吧UwU。
+
+## 来源与许可
+
+- NEXTUTAU 是独立的衍生项目，不是 OpenUtau 或 OpenUtau-Lunai 的官方发行版。感谢两个上游项目及其贡献者我去。
+- 智能助手界面的会话、执行计划、`/` 操作搜索和任务队列参考了[雷霆大邦布 SSH](https://github.com/q541810/Marcel_ssh) 的 Agent 面板，在 NEXTUTAU 中用 Avalonia（你知道我为了在这里弄AI的ui吃了多少苦头吗卧槽） 实现
+- 本项目沿用上游许可，详见 [LICENSE.txt](LICENSE.txt)。第三方组件、音源与模型的权利和许可分别由其作者或提供方管理。
 
 
-## 许可与来源
 
-本项目沿用上游 [LICENSE.txt](LICENSE.txt) 许可。OpenUtau-Lunai 与 OpenUtau 的名称、著作权声明和第三方组件许可仍归其各自作者所有；本仓库并非其官方发行版>w<。
+
+
+
+
+
+
+
+
+
+我只有三岁，我要吃汉堡
