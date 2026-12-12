@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -66,6 +66,26 @@ namespace OpenUtau.Core {
         public const string OudepExt = ".oudep";
         const string registryUrl = "https://openutau.github.io/svs-index/registry/v1/softwares/all.json";
 
+        /// <summary>
+        /// The RMVPE package as the registry lists it (same URL and hash), for when the registry itself
+        /// can't be reached: it is hosted on GitHub Pages, which isn't reachable from every network.
+        /// </summary>
+        public static RegistrySoftware BuiltinRmvpe { get; } = new RegistrySoftware {
+            id = "rmvpe",
+            tags = ["oudep"],
+            versions = [
+                new RegistryVersion {
+                    version = "230917",
+                    mirrors = [
+                        new RegistryMirror {
+                            url = "https://github.com/yqzhishen/RMVPE/releases/download/230917/rmvpe.oudep",
+                            hash = "sha256:186194e1fdfbf7c19366b90d79642caef0f785f12f56b2ec54994a364c494682",
+                        },
+                    ],
+                },
+            ],
+        };
+
         public async Task<List<RegistrySoftware>> FetchRegistryAsync(CancellationToken token = default) {
             using var client = new HttpClient();
             client.DefaultRequestHeaders.Add("Accept", "application/json");
@@ -117,8 +137,13 @@ namespace OpenUtau.Core {
         public static List<InstalledEntrypoint> GetEntrypoints(string dir) {
             var list = new List<InstalledEntrypoint>();
             OudepMetadata? metadata = null;
+            var yamlPath = Path.Combine(dir, "oudep.yaml");
+            if (!File.Exists(yamlPath)) {
+                // Not a package: e.g. a folder holding a model the user placed by hand, or one left
+                // behind by a download that failed. Nothing to read, and nothing worth an error.
+                return list;
+            }
             try {
-                var yamlPath = Path.Combine(dir, "oudep.yaml");
                 using var reader = new StreamReader(yamlPath, Encoding.UTF8);
                 metadata = Core.Yaml.DefaultDeserializer.Deserialize<OudepMetadata>(reader) ?? new OudepMetadata();
                 if (string.IsNullOrEmpty(metadata.id)) {
@@ -175,8 +200,11 @@ namespace OpenUtau.Core {
             return await Task.Run(() => {
                 var dirs = Directory.GetDirectories(depPath);
                 var results = dirs.Select(dir => {
+                    var yamlPath = Path.Combine(dir, "oudep.yaml");
+                    if (!File.Exists(yamlPath)) {
+                        return null;
+                    }
                     try {
-                        var yamlPath = Path.Combine(dir, "oudep.yaml");
                         using var reader = new StreamReader(yamlPath, Encoding.UTF8);
                         var metadata = Core.Yaml.DefaultDeserializer.Deserialize<OudepMetadata>(reader) ?? new OudepMetadata();
                         if (string.IsNullOrEmpty(metadata.id)) {
@@ -242,29 +270,124 @@ namespace OpenUtau.Core {
             var mirror = version.mirrors[0];
             string cacheDir = PathManager.Inst.CachePath;
             Directory.CreateDirectory(cacheDir);
-            byte[] data;
-            using (var client = new HttpClient()) {
-                client.Timeout = TimeSpan.FromSeconds(45);
-                using var response = await client.GetAsync(mirror.url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-                response.EnsureSuccessStatusCode();
-                var contentLength = response.Content.Headers.ContentLength;
-                using var responseStream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-                using var ms = new MemoryStream();
-                await CopyPackageAsync(responseStream, ms, contentLength, progress, TimeSpan.FromSeconds(45), token).ConfigureAwait(false);
-                data = ms.ToArray();
-            }
-            var hash = mirror.hash; // "sha256:..."
-            if (!string.IsNullOrEmpty(hash) && hash.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)) {
-                var expected = hash.Substring("sha256:".Length).ToLowerInvariant();
-                var actual = GetSha256Hex(data);
-                if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase)) {
-                    throw new InvalidOperationException("Downloaded file hash does not match expected value");
-                }
-            }
+            var data = await DownloadAsync(mirror, progress, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             using (var ms = new MemoryStream(data)) {
                 await InstallFromStreamAsync(ms, software.id, version.version).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Proxies in front of GitHub, for networks where github.com is unreachable (it is blackholed,
+        /// not refused, in parts of mainland China). Only tried after the direct download fails, and the
+        /// SHA-256 from the registry is verified whatever the source, so a proxy cannot swap the file.
+        /// </summary>
+        static readonly string[] GitHubProxies = {
+            "https://ghfast.top/",
+            "https://gh-proxy.com/",
+            "https://ghproxy.net/",
+        };
+
+        static bool IsGitHub(string url) =>
+            Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && (uri.Host == "github.com" || uri.Host == "raw.githubusercontent.com");
+
+        static IEnumerable<string> CandidateUrls(string url) {
+            // Once a direct GitHub download has failed, it will fail for every other package too.
+            if (!githubBlocked || !IsGitHub(url)) {
+                yield return url;
+            }
+            if (!IsGitHub(url)) {
+                yield break;
+            }
+            foreach (var proxy in GitHubProxies) {
+                yield return proxy + url;
+            }
+        }
+
+        static volatile bool githubBlocked;
+
+        static bool HashMatches(string hash, byte[] data) {
+            if (string.IsNullOrEmpty(hash) || !hash.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)) {
+                return true;
+            }
+            return string.Equals(hash.Substring("sha256:".Length), GetSha256Hex(data), StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// The start of a download has to arrive at a usable speed, or the source is abandoned:
+        /// a blackholed host doesn't refuse the connection, it trickles bytes, which no idle timeout catches.
+        /// The first megabyte (or the whole package) is timed: 20 s from GitHub itself (about 50 KB/s),
+        /// 60 s from a proxy.
+        /// </summary>
+        const int StartupBytes = 1024 * 1024;
+
+        static async Task ReadStartupAsync(Stream source, Stream destination, long? contentLength,
+                TimeSpan window, CancellationToken token) {
+            int wanted = contentLength is > 0 && contentLength < StartupBytes ? (int)contentLength.Value : StartupBytes;
+            var buffer = new byte[wanted];
+            int filled = 0;
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(window);
+            try {
+                while (filled < buffer.Length) {
+                    int read = await source.ReadAsync(buffer.AsMemory(filled), deadline.Token).ConfigureAwait(false);
+                    if (read == 0) {
+                        break;
+                    }
+                    filled += read;
+                }
+            } catch (OperationCanceledException) when (!token.IsCancellationRequested) {
+                throw new TimeoutException("The package download is too slow to start.");
+            }
+            destination.Write(buffer, 0, filled);
+        }
+
+        async Task<byte[]> DownloadAsync(RegistryMirror mirror, IProgress<int>? progress, CancellationToken token) {
+            Exception? error = null;
+            bool hashFailed = false;
+            foreach (var url in CandidateUrls(mirror.url)) {
+                bool direct = url == mirror.url;
+                try {
+                    using var client = new HttpClient();
+                    // Headers only: the body is read under the idle timeout of CopyPackageAsync.
+                    // A blocked GitHub never answers, so don't wait long before trying a proxy.
+                    client.Timeout = direct && IsGitHub(url)
+                        ? TimeSpan.FromSeconds(20)
+                        : TimeSpan.FromSeconds(45);
+                    using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                    response.EnsureSuccessStatusCode();
+                    var contentLength = response.Content.Headers.ContentLength;
+                    using var responseStream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                    using var ms = new MemoryStream();
+                    // A blackholed host doesn't refuse the connection: it trickles a few bytes a
+                    // minute, which no idle timeout catches. GitHub itself gets the short window.
+                    await ReadStartupAsync(responseStream, ms, contentLength,
+                            direct ? TimeSpan.FromSeconds(20) : TimeSpan.FromSeconds(60), token)
+                        .ConfigureAwait(false);
+                    await CopyPackageAsync(responseStream, ms, contentLength, progress, TimeSpan.FromSeconds(45), token).ConfigureAwait(false);
+                    var data = ms.ToArray();
+                    if (!HashMatches(mirror.hash, data)) {
+                        hashFailed = true;
+                        error = new InvalidDataException("Downloaded file hash does not match expected value");
+                        Log.Warning("Package hash mismatch from {Url}", url);
+                        continue;
+                    }
+                    return data;
+                } catch (Exception e) when (!token.IsCancellationRequested
+                    && e is HttpRequestException or IOException or OperationCanceledException or TimeoutException) {
+                    // HttpClient's own timeout surfaces as TaskCanceledException without the user's token.
+                    Log.Warning(e, "Package download failed from {Url}", url);
+                    if (direct && IsGitHub(url)) {
+                        githubBlocked = true;
+                    }
+                    error = e;
+                }
+            }
+            throw new IOException(
+                "无法下载软件包，官方地址和镜像都失败了，请检查网络后重试。"
+                + (hashFailed ? "（下载的文件校验未通过。）" : string.Empty),
+                error);
         }
 
         // ResponseHeadersRead bypasses HttpClient.Timeout while reading the body.

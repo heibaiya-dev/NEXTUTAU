@@ -69,7 +69,15 @@ namespace OpenUtau.Core.Assistant.Transcribe {
                         } catch (Exception ex) when (!token.IsCancellationRequested && ex is HttpRequestException or IOException or OperationCanceledException) { error = ex; }
                     }
                     throw new IOException("无法下载分离模型，请检查网络后重试。" + (error is InvalidDataException ? " 模型校验未通过。" : ""), error);
-                } finally { if (File.Exists(temp)) File.Delete(temp); }
+                } finally {
+                    if (File.Exists(temp)) File.Delete(temp);
+                    // Don't leave an empty folder behind for the package manager to trip over.
+                    string? folder = Path.GetDirectoryName(ModelPath);
+                    if (!IsInstalled() && folder != null && Directory.Exists(folder)
+                        && !Directory.EnumerateFileSystemEntries(folder).Any()) {
+                        try { Directory.Delete(folder); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    }
+                }
             } finally { DownloadGate.Release(); }
         }
 

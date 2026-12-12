@@ -619,13 +619,18 @@ namespace OpenUtau.Core {
                 InvalidateGroup(undoGroup.Commands);
                 ValidateAndRefresh();
             }
-            undoGroup.Merge();
-            ScheduleRealCurveRefresh(undoGroup.Commands);
-            undoGroup = null;
-            foreach (var pin in lyricPins) {
-                pin.Release();
+            try {
+                undoGroup.Merge();
+                ScheduleRealCurveRefresh(undoGroup.Commands);
+            } finally {
+                // A command that throws while merging must not leave the group open:
+                // every later edit would pile into it and fail the same way.
+                undoGroup = null;
+                foreach (var pin in lyricPins) {
+                    pin.Release();
+                }
+                lyricPins.Clear();
             }
-            lyricPins.Clear();
             Log.Information("undoGroup ended");
             if (deferred) {
                 // Per-command Exp→NotesRefresh was suppressed while DeferValidate

@@ -377,6 +377,14 @@ namespace OpenUtau.Core {
             var first = commands.First() as SetCurveCommand;
             var last = commands.Last() as SetCurveCommand;
             var curve = Part.curves.FirstOrDefault(c => c.abbr == abbr);
+            if (curve == null) {
+                // Nothing was written: every sample of the stroke fell outside the part, or the
+                // expression is unknown to the project. Merging must not simplify a curve that
+                // doesn't exist (that used to throw and leave the undo group open forever).
+                return new MergedSetCurveCommand(
+                    last.project, last.Part, last.abbr,
+                    first.oldXs, first.oldYs, first.oldBreaks, null, null, null);
+            }
             curve.Simplify();
             int[] newXs = curve?.xs.ToArray();
             int[] newYs = curve?.ys.ToArray();
@@ -487,6 +495,15 @@ namespace OpenUtau.Core {
         }
         private void Apply(int[] xs, int[] ys, int[] breaks) {
             var curve = Part.curves.FirstOrDefault(c => c.abbr == abbr);
+            if (xs == null && ys == null && breaks == null) {
+                // "No curve" on this side of the command: e.g. a stroke that only ran outside the
+                // part, or the undo of the stroke that created the curve. Don't create an empty
+                // curve, but do take the points back out of one that exists.
+                curve?.xs.Clear();
+                curve?.ys.Clear();
+                curve?.breaks?.Clear();
+                return;
+            }
             if (curve == null && project.expressions.TryGetValue(abbr, out var descriptor)) {
                 curve = new UCurve(descriptor);
                 Part.curves.Add(curve);

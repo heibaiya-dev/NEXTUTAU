@@ -1912,6 +1912,9 @@ namespace OpenUtau.App.Views {
             double? pitch = overwrite
                 ? vm.NotesViewModel.HitTest.SampleOverwritePitch(samplePoint)
                 : vm.NotesViewModel.HitTest.SamplePitch(samplePoint);
+            // Overwriting needs a rendered phrase to take the base pitch from. Without one (nothing
+            // rendered yet) the notes give the same absolute pitch, instead of drawing nothing.
+            pitch ??= vm.NotesViewModel.HitTest.SamplePitch(samplePoint);
             if (pitch == null || vm.NotesViewModel.Part == null) {
                 return;
             }
@@ -2292,6 +2295,8 @@ namespace OpenUtau.App.Views {
                 double? basePitch = overwrite
                     ? notesVm.HitTest.SampleOverwritePitch(sp)
                     : notesVm.HitTest.SamplePitch(sp);
+                // As in DrawPitchState: without a rendered phrase, fall back to the notes' pitch.
+                basePitch ??= notesVm.HitTest.SamplePitch(sp);
                 if (basePitch == null) continue;
                 curveSamples.Add((tick, (int)Math.Round(tone * 100 - basePitch.Value)));
             }
