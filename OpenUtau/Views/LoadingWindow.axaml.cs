@@ -9,13 +9,6 @@ namespace OpenUtau.App.Views {
         private static bool isCurrentlyLoading = false;
         private static CancellationTokenSource? globalLoadingCancellationTokenSource;
 
-        // Used to schedule tasks on the UI thread
-        public static TaskFactory uiTaskFactory = new TaskFactory(CancellationToken.None,
-            TaskCreationOptions.DenyChildAttach,
-            TaskContinuationOptions.DenyChildAttach | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.FromCurrentSynchronizationContext()
-        );
-
         public LoadingWindow() {
             InitializeComponent();
         }
@@ -43,9 +36,8 @@ namespace OpenUtau.App.Views {
             if (loadingDialog != null) {
                 loadingDialog.Close();
 
-                //Recreate loading dialog to make sure it is initialized before being shown
+                // ShowLoadingWindow creates the next dialog only when it is needed.
                 loadingDialog = null;
-                InitializeLoadingWindow();
             }
         }
 
@@ -95,11 +87,14 @@ namespace OpenUtau.App.Views {
                 return;
             }
 
-            await uiTaskFactory.StartNew(() => ShowLoadingWindow(parentWindow));
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => {
+                if (!ct.IsCancellationRequested) ShowLoadingWindow(parentWindow);
+            });
         }
 
+        // The first caller may be a worker because the dialog is created on demand.
         public static Task RunAsyncOnUIThread(Action func) {
-            return uiTaskFactory.StartNew(func);
+            return Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(func).GetTask();
         }
 
         public static void BeginLoadingImmediate(Window parentWindow) {

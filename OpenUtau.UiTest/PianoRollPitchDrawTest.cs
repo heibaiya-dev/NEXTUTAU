@@ -3,6 +3,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Shapes;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.VisualTree;
@@ -74,16 +75,29 @@ namespace OpenUtau.UiTest {
             }
         });
 
-        // Drags with the left button from one canvas point to another, as drawing a pitch line does.
-        static void Stroke(Window window, NotesViewModel notesVm, Control canvas, Point from, Point to) {
+        // Inspect the preview while the left button is still held, before the phrases are rebuilt.
+        static void Stroke(Window window, Control canvas, Point from, Point to, Action<Polyline> duringDrag, Point? via = null) {
             var a = canvas.TranslatePoint(from, window)!.Value;
             var b = canvas.TranslatePoint(to, window)!.Value;
+            var line = canvas.FindAncestorOfType<PianoRoll>()!.FindControl<Polyline>("PitchPreviewLine")!;
             window.MouseDown(a, MouseButton.Left);
-            for (int i = 1; i <= 12; i++) {
-                window.MouseMove(a + (b - a) * (i / 12.0), RawInputModifiers.LeftMouseButton);
+            try {
+                if (via is Point turn) {
+                    a = canvas.TranslatePoint(turn, window)!.Value;
+                    window.MouseMove(a, RawInputModifiers.LeftMouseButton);
+                }
+                for (int i = 1; i <= 12; i++) {
+                    window.MouseMove(a + (b - a) * (i / 12.0), RawInputModifiers.LeftMouseButton);
+                }
+                HeadlessUi.Flush();
+                duringDrag(line);
+            } finally {
+                window.MouseUp(b, MouseButton.Left);
+                HeadlessUi.Flush();
             }
-            window.MouseUp(b, MouseButton.Left);
-            HeadlessUi.Flush();
+            Assert.False(line.IsVisible);
+            Assert.Empty(line.Points);
+            Assert.NotNull(line.StrokeDashArray);
         }
 
         [Fact]
@@ -91,7 +105,15 @@ namespace OpenUtau.UiTest {
             notesVm.TickOffset = notesVm.ClampTickOffset(0);
             HeadlessUi.Flush();
             // From a tone above the note's (60) to a higher one: 150 cents to 250 cents over the note.
-            Stroke(window, notesVm, canvas, notesVm.TickToneToPoint(100, 61), notesVm.TickToneToPoint(700, 62));
+            var start = notesVm.TickToneToPoint(100, 61);
+            var end = notesVm.TickToneToPoint(700, 62);
+            Stroke(window, canvas, start, end, line => {
+                Assert.True(line.IsEffectivelyVisible);
+                Assert.NotNull(line.Stroke);
+                Assert.Equal(start, line.Points.First());
+                Assert.Equal(end, line.Points.Last());
+                HeadlessUi.SaveScreenshot(window, "PitchStrokeDuringDrag");
+            });
             var curve = Assert.Single(part.curves);
             Assert.Equal(Core.Format.Ustx.PITD, curve.abbr);
             Assert.Equal(150, curve.Sample(100));
@@ -104,14 +126,58 @@ namespace OpenUtau.UiTest {
             Assert.Empty(Assert.Single(part.curves).xs);
         });
 
+        [Theory]
+        [InlineData(Core.Format.Ustx.PITD)]
+        [InlineData(Core.Format.Ustx.PITO)]
+        [InlineData(Core.DiffSinger.DiffSingerUtils.VPIT)]
+        public void DoublingBackReplacesOnlyTheRetracedPitch(string target) => WithPianoRoll((window, notesVm, canvas, part) => {
+            notesVm.TickOffset = notesVm.ClampTickOffset(0);
+            if (target == Core.Format.Ustx.PITO) {
+                var track = notesVm.Project.tracks[part.trackNo];
+                track.RendererSettings.renderer = Core.Render.Renderers.CLASSIC;
+                var graph = Core.ExpressionGraph.ExpressionGraphEdits.CreateDefault("g", "G", track.RendererSettings.renderer);
+                notesVm.Project.expressionGraphs = [graph];
+                track.ExpressionGraph = graph.id;
+            } else if (target == Core.DiffSinger.DiffSingerUtils.VPIT) {
+                Core.Util.Preferences.Default.EditTool.BaseTool = 10;
+            } else {
+                Core.Util.Preferences.Default.EditTool.OverwritePitch = true;
+            }
+            HeadlessUi.Flush();
+            var start = notesVm.TickToneToPoint(100, 61);
+            var turn = notesVm.TickToneToPoint(700, 61);
+            var end = notesVm.TickToneToPoint(400, 63);
+            Stroke(window, canvas, start, end, line => {
+                Assert.True(line.IsEffectivelyVisible);
+                Assert.Equal(start, line.Points.First());
+                Assert.Equal(turn, line.Points.Last());
+                Assert.Contains(notesVm.TickToneToPoint(250, 61), line.Points);
+                Assert.Equal(end, Assert.Single(line.Points, p => p.X == end.X));
+            }, via: turn);
+            if (target == Core.Format.Ustx.PITO) {
+                var curve = Assert.Single(part.maskedCurves);
+                Assert.True(curve.TrySample(400, out var pitch));
+                Assert.Equal(6350, pitch);
+            } else {
+                var curve = Assert.Single(part.curves);
+                Assert.Equal(target, curve.abbr);
+                Assert.Equal(350, curve.Sample(400));
+                Assert.Equal(150, curve.Sample(700));
+            }
+        });
+
         [Fact]
         public void StrokeBetweenThePartsIsIgnoredAndTheNextStrokeStillWorks() => WithPianoRoll((window, notesVm, canvas, part) => {
             // The piano roll shows the track around the open part, where a curve has no effect.
             // Merging such a stroke used to throw, which left the undo group open for good.
-            Stroke(window, notesVm, canvas, notesVm.TickToneToPoint(2400, 61), notesVm.TickToneToPoint(3000, 62));
+            Stroke(window, canvas, notesVm.TickToneToPoint(2400, 61), notesVm.TickToneToPoint(3000, 62),
+                line => Assert.Empty(line.Points));
             Assert.Empty(part.curves);
             // A stroke crossing the end of the part is cut to it.
-            Stroke(window, notesVm, canvas, notesVm.TickToneToPoint(1800, 61), notesVm.TickToneToPoint(2300, 62));
+            Stroke(window, canvas, notesVm.TickToneToPoint(1800, 61), notesVm.TickToneToPoint(2300, 62), line => {
+                Assert.True(line.IsEffectivelyVisible);
+                Assert.Equal(notesVm.TickToneToPoint(part.Duration, 0).X, line.Points.Last().X);
+            });
             var curve = Assert.Single(part.curves);
             Assert.Equal(150, curve.Sample(1800));
             Assert.Equal(0, curve.Sample(1795));

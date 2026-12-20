@@ -1,0 +1,155 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:OpenUtau.App.Views" xmlns:c="using:OpenUtau.App.Controls"
+        x:Class="OpenUtau.App.Views.WelcomeGuide" Title="NEXTUTAU · 新手教程"
+        Width="704" Height="606" MinWidth="470" MinHeight="390" CanMinimize="False" CanMaximize="False"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource WorkspaceCardBrush}">
+  <Window.Styles>
+    <StyleInclude Source="/Styles/AssistantControlSizing.axaml"/>
+    <Style Selector="Button"><Setter Property="CornerRadius" Value="9"/><Setter Property="MinHeight" Value="36"/></Style>
+    <Style Selector="Button.guideLink">
+      <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/><Setter Property="Padding" Value="6,5"/>
+    </Style>
+    <Style Selector="Button.guideLink:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+    </Style>
+    <Style Selector="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="FontSize" Value="14"/></Style>
+    <Style Selector="TextBlock.hint"><Setter Property="FontSize" Value="13"/><Setter Property="LineHeight" Value="21"/>
+      <Setter Property="Foreground" Value="{DynamicResource ForegroundBrushSecondary}"/></Style>
+    <Style Selector="TextBlock.step"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="15"/></Style>
+    <Style Selector="Border.guideCard"><Setter Property="Background" Value="{DynamicResource WorkspaceElevatedSurfaceBrush}"/>
+      <Setter Property="CornerRadius" Value="14"/><Setter Property="Padding" Value="17,14"/>
+      <Setter Property="BorderThickness" Value="1"/><Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/></Style>
+    <Style Selector="Border.num"><Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+      <Setter Property="Width" Value="29"/><Setter Property="Height" Value="29"/><Setter Property="CornerRadius" Value="15"/>
+      <Setter Property="VerticalAlignment" Value="Top"/></Style>
+    <Style Selector="Border.num TextBlock"><Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+    <Style Selector="ComboBox"><Setter Property="MinHeight" Value="36"/><Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Margin" Value="0"/><Setter Property="HorizontalAlignment" Value="Stretch"/></Style>
+    <Style Selector="CheckBox.modelGroup /template/ Grid#RootGrid">
+      <Setter Property="Width" Value="NaN"/><Setter Property="Height" Value="NaN"/>
+    </Style>
+    <Style Selector="CheckBox.modelGroup">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Padding" Value="12,0,0,0"/><Setter Property="MinHeight" Value="43"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="{Binding $parent[Window].WindowDecorationMargin}" RowDefinitions="Auto,*,Auto">
+    <Border Classes="appTopBar" IsVisible="{Binding #DialogCaption.IsVisible}" Background="{DynamicResource WorkspaceCardBrush}">
+      <views:IntegratedWindowCaption Name="DialogCaption"/>
+    </Border>
+    <ScrollViewer Name="PageScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="34,24,34,18" Spacing="18" Name="PageBody">
+        <StackPanel Name="Intro" Spacing="9" Margin="0,42,0,0">
+          <TextBlock Text="欢迎使用" HorizontalAlignment="Center" FontSize="16" Foreground="{DynamicResource ForegroundBrushSecondary}"/>
+          <TextBlock Text="NEXTUTAU" FontSize="40" LetterSpacing="-1" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+        </StackPanel>
+        <StackPanel Name="PageHeading" Spacing="8" IsVisible="False">
+          <TextBlock Name="Section" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource FluentAccentBrush}"/>
+          <WrapPanel>
+            <TextBlock Name="Headline" FontSize="26" FontWeight="SemiBold" Margin="0,0,12,0"/>
+            <Border Name="Recommendation" IsVisible="False" Background="{DynamicResource FluentAccentSoftBrush}"
+                    Padding="10,4" CornerRadius="12" VerticalAlignment="Center">
+              <TextBlock Text="官方 API 站推荐" Foreground="{DynamicResource FluentAccentBrush}" FontSize="13" FontWeight="SemiBold"/>
+            </Border>
+          </WrapPanel>
+        </StackPanel>
+        <Border Name="ScoreFrame" CornerRadius="18" ClipToBounds="True" Background="{DynamicResource FluentAccentSoftBrush}">
+          <c:WelcomeScore x:Name="Score" Height="180" IsHitTestVisible="False"/>
+        </Border>
+        <TextBlock Name="IntroText" Text="从第一句歌词，到有起伏的歌声。" TextAlignment="Center" FontSize="16" Margin="0,5,0,0"/>
+        <StackPanel Name="Registration" IsVisible="False" Spacing="14">
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14" RowDefinitions="Auto,Auto,Auto" RowSpacing="17">
+            <Border Classes="num"><TextBlock Text="1"/></Border>
+            <StackPanel Grid.Column="1" Spacing="4">
+              <TextBlock Classes="step" Text="准备野狗 API 账号"/>
+              <TextBlock Name="RegistrationHelp" Classes="hint"/>
+              <Button Name="PlatformLink" Classes="guideLink" HorizontalAlignment="Left" Content="注册野狗 API 账号  ↗" Click="OpenPlatform"/>
+            </StackPanel>
+            <Border Grid.Row="1" Classes="num"><TextBlock Text="2"/></Border>
+            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+              <TextBlock Classes="step" Text="在浏览器中授权 NEXTUTAU"/>
+              <TextBlock Classes="hint" Text="在 AI 设置中点击“授权登录”，核对权限后返回。应用会自动获取模型并填好参数，也可以使用个人密钥。"/>
+            </StackPanel>
+            <Border Grid.Row="2" Classes="num"><TextBlock Text="3"/></Border>
+            <StackPanel Grid.Row="2" Grid.Column="1" Spacing="4">
+              <TextBlock Classes="step" Text="选择分组和模型"/>
+              <TextBlock Classes="hint" Text="不同分组的计费倍率可能不同。请先确认余额和价格，再选择支持对话和工具调用的模型。只使用本地功能时可跳过 AI 设置。"/>
+            </StackPanel>
+          </Grid>
+        </StackPanel>
+        <StackPanel Name="ModelLesson" IsVisible="False" Spacing="15">
+          <TextBlock Text="点击工程顶部的 Agent，再点输入框下方的模型名。选择“会话模型”可切换服务，拖动思考强度滑块即可为本次对话调档。" LineHeight="23"/>
+          <Border Classes="guideCard">
+            <StackPanel Spacing="10">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="step" Text="试一试思考强度" VerticalAlignment="Center"/>
+                <Border Grid.Column="1" Background="{DynamicResource FluentAccentSoftBrush}" Padding="10,4" CornerRadius="12">
+                  <TextBlock Name="EffortReadout" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource FluentAccentBrush}"/>
+                </Border>
+              </Grid>
+              <c:AssistantEffortSlider Name="LessonSlider" Height="40" Minimum="0" Maximum="2" Value="1" TickFrequency="1"
+                     IsSnapToTickEnabled="True" SmallChange="1" LargeChange="1" AutomationProperties.Name="练习调整思考强度">
+                <Slider.Template><ControlTemplate><Border Background="Transparent"/></ControlTemplate></Slider.Template>
+              </c:AssistantEffortSlider>
+              <Grid ColumnDefinitions="*,*,*">
+                <TextBlock Classes="hint" Text="低 · low"/><TextBlock Grid.Column="1" Classes="hint" Text="高 · high" TextAlignment="Center"/>
+                <TextBlock Grid.Column="2" Classes="hint" Text="最高 · max" TextAlignment="Right"/>
+              </Grid>
+              <TextBlock Name="EffortHelp" TextWrapping="Wrap"/>
+            </StackPanel>
+          </Border>
+          <TextBlock Classes="hint" Text="日常操作可以用较低的思考强度，分析多个片段时再调高。更高的思考强度通常需要更多时间和用量。这里的练习不会调用模型。"/>
+          <TextBlock Classes="hint" Text="在“工具 → 使用偏好 → Agents”中可以管理渠道和默认模型。具体可选档位由模型决定。"/>
+        </StackPanel>
+        <StackPanel Name="PitchLesson" Spacing="11" IsVisible="False">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="15">
+            <TextBlock Text="表现力" Classes="step" VerticalAlignment="Center"/>
+            <Slider Grid.Column="1" x:Name="ExpressionSlider" Minimum="0" Maximum="100" Value="64" TickFrequency="1" IsSnapToTickEnabled="True" AutomationProperties.Name="示例表现力"/>
+            <TextBlock Grid.Column="2" Width="28" VerticalAlignment="Center" TextAlignment="Right" Text="{Binding #ExpressionSlider.Value, StringFormat={}{0:0}}"/>
+          </Grid>
+          <TextBlock Classes="hint" Text="拖动上面的滑块，看示例音符的曲线怎么变化。示例在本机生成，不会写入工程。"/>
+          <TextBlock Text="1. 双击声乐片段打开钢琴卷帘，选中要调整的音符。未选中时会处理整个片段。" LineHeight="22"/>
+          <TextBlock Text="2. 打开“编辑 → 智能音高线…”，切换轻柔、自然或有力，观察曲线和峰值。" LineHeight="22"/>
+          <TextBlock Text="3. 点击“生成”后试听。默认保留已有音高，想重画时勾选“覆盖已有音高线”。不满意可以撤销。" LineHeight="22"/>
+        </StackPanel>
+        <StackPanel Name="Setup" Spacing="12" IsVisible="False">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <TextBlock Text="AI 服务" Classes="step" VerticalAlignment="Center"/>
+            <Button Grid.Column="1" Name="OtherProviders" Classes="guideLink" Content="管理其他服务…" Click="OpenProviders"/>
+          </Grid>
+          <ComboBox Name="ServiceBox" AutomationProperties.Name="AI 服务"/>
+          <views:YegouSetupPanel Name="YegouSetup"/>
+          <Grid Name="ExistingSelection" ColumnDefinitions="3*,2*" ColumnSpacing="14" RowDefinitions="Auto,Auto" RowSpacing="6">
+            <TextBlock Text="默认模型" Classes="step"/><TextBlock Grid.Column="1" Text="思考强度" Classes="step"/>
+            <ComboBox Name="ModelBox" Grid.Row="1" AutomationProperties.Name="默认模型"/>
+            <ComboBox Name="EffortBox" Grid.Row="1" Grid.Column="1" AutomationProperties.Name="默认思考强度"/>
+          </Grid>
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+            <Button Name="TestConnection" Content="测试连接" Click="TestService"/>
+            <TextBlock Grid.Column="1" Classes="hint" Name="TestResult" VerticalAlignment="Center"/>
+          </Grid>
+          <TextBlock Classes="hint" Text="启用 AI 后，对话及任务所需的工程上下文会发送给选择的模型。音素器扩展默认关闭，需在使用偏好中单独开启。"/>
+        </StackPanel>
+        <StackPanel Name="ResourcesPage" Spacing="12" IsVisible="False">
+          <TextBlock Classes="hint" Text="可下载全部模型，或在首次使用时下载。程序会自动选择镜像或官方源，并在安装前校验文件。模型在本机运行，无需 API Key。"/>
+          <Border Classes="guideCard" Padding="16,8">
+            <StackPanel Name="ResourceGroups"/>
+          </Border>
+          <ProgressBar Name="ResourceProgress" IsVisible="False" Maximum="100" Height="6" CornerRadius="3"/>
+          <TextBlock Name="ResourceStatus" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <TextBlock Name="ResourceErrors" IsVisible="False" Classes="hint" TextWrapping="Wrap" Foreground="{DynamicResource SystemControlErrorTextForegroundBrush}"/>
+        </StackPanel>
+        <TextBlock Name="Problem" TextWrapping="Wrap" Foreground="{DynamicResource SystemControlErrorTextForegroundBrush}" IsVisible="False"/>
+      </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource FluentControlStrokeBrush}" Padding="25,14,26,17">
+      <Grid Name="Actions" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="9" IsVisible="False">
+        <Button Name="SkipButton" HorizontalAlignment="Left" Classes="guideLink" Content="跳过教程，直接设置" Click="Skip"/>
+        <Button Name="BackButton" Grid.Column="1" Content="上一步" MinWidth="84" IsVisible="False" Click="Back"/>
+        <Button Name="NextButton" Grid.Column="2" Classes="accent" Content="下一步" MinWidth="110" IsDefault="True" Click="Next"/>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

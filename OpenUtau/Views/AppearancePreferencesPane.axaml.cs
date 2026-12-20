@@ -15,19 +15,22 @@ namespace OpenUtau.App.Views {
     public partial class AppearancePreferencesPane : UserControl {
         PreferencesViewModel ViewModel => EnsureViewModel();
         int scrollStyleApplyGeneration;
+        IDisposable? scrollStyleSubscription;
 
         public AppearancePreferencesPane() {
             InitializeComponent();
             WireUiScaleSlider(UiScaleSlider);
             AttachedToVisualTree += (_, _) => {
+                scrollStyleSubscription = MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
+                    .Subscribe(_ => ScheduleApplyScrollStyle());
                 ClosePanelButton.IsVisible = IsHostedInPianoRollDock();
                 ScheduleApplyScrollStyle();
             };
             DetachedFromVisualTree += (_, _) => {
                 scrollStyleApplyGeneration++;
+                scrollStyleSubscription?.Dispose();
+                scrollStyleSubscription = null;
             };
-            MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
-                .Subscribe(_ => ScheduleApplyScrollStyle());
         }
 
         void WireUiScaleSlider(Slider? slider) {

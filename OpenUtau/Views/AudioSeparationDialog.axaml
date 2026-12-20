@@ -1,0 +1,25 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:OpenUtau.App.Views"
+        x:Class="OpenUtau.App.Views.AudioSeparationDialog"
+        Width="430" SizeToContent="Height" CanResize="False" CanMinimize="False" CanMaximize="False" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource WorkspaceCanvasBrush}">
+  <Grid RowDefinitions="Auto,*" Margin="{Binding $parent[Window].WindowDecorationMargin}">
+    <Border Classes="appTopBar" Background="{DynamicResource WorkspaceCardBrush}" IsVisible="{Binding #DialogCaption.IsVisible}">
+      <views:IntegratedWindowCaption Name="DialogCaption"/>
+    </Border>
+    <StackPanel Grid.Row="1" Spacing="12" Margin="20,18">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <TextBlock Name="SourceFile" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+        <TextBlock Grid.Column="1" Name="Percent" Text="0%"/>
+      </Grid>
+      <ProgressBar Name="Progress" Minimum="0" Maximum="1" Height="8" Padding="0" CornerRadius="4"
+                   Background="{DynamicResource FluentControlHoverBrush}" AutomationProperties.Name="{Binding $parent[Window].Title}"/>
+      <TextBlock Name="TrackMessage" TextWrapping="Wrap"/>
+      <TextBlock Text="{DynamicResource context.part.separation.local}" TextWrapping="Wrap" FontSize="12"
+                 Foreground="{DynamicResource ForegroundBrushSecondary}"/>
+      <Button Name="CancelButton" HorizontalAlignment="Right" MinWidth="84" IsCancel="True"
+              Content="{DynamicResource button.cancel}" Click="OnCancel"/>
+    </StackPanel>
+  </Grid>
+</Window>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reactive.Disposables;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -74,32 +75,50 @@ namespace OpenUtau.App.Controls {
         private Geometry pointGeometry;
         private UPhoneme? mouseoverPhoneme;
         private IBrush? embeddedBackgroundBrush;
+        private readonly CompositeDisposable subscriptions = new();
 
         public PhonemeCanvas() {
             ClipToBounds = true;
             pointGeometry = new EllipseGeometry(new Rect(-2.5, -2.5, 5, 5));
-            MessageBus.Current.Listen<NotesRefreshEvent>()
-                .Subscribe(_ => CoalescedInvalidate.Request(this));
-            MessageBus.Current.Listen<NotesSelectionEvent>()
+        }
+
+        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
+            base.OnAttachedToVisualTree(e);
+            if (EditorNotes != null) {
+                selectedNotes.UnionWith(EditorNotes.Selection);
+                selectedNotes.UnionWith(EditorNotes.Selection.TempSelectedNotes);
+            }
+            subscriptions.Add(MessageBus.Current.Listen<NotesRefreshEvent>()
+                .Subscribe(_ => { if (IsEffectivelyVisible) CoalescedInvalidate.Request(this); }));
+            subscriptions.Add(MessageBus.Current.Listen<NotesSelectionEvent>()
                 .Subscribe(e => {
                     if (EditorNotes != null && !ReferenceEquals(e.source, EditorNotes.Selection)) return;
                     selectedNotes.Clear();
                     selectedNotes.UnionWith(e.selectedNotes);
                     selectedNotes.UnionWith(e.tempSelectedNotes);
                     CoalescedInvalidate.Request(this);
-                });
-            MessageBus.Current.Listen<PhonemeMouseoverEvent>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<PhonemeMouseoverEvent>()
                 .Subscribe(e => {
+                    if (Part == null || !IsEffectivelyVisible) return;
                     if (mouseoverPhoneme != e.mouseoverPhoneme) {
                         mouseoverPhoneme = e.mouseoverPhoneme;
                         CoalescedInvalidate.Request(this);
                     }
-                });
-            MessageBus.Current.Listen<ThemeChangedEvent>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<ThemeChangedEvent>()
                 .Subscribe(_ => {
                     embeddedBackgroundBrush = null;
                     CoalescedInvalidate.Request(this);
-                });
+                }));
+        }
+
+        protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) {
+            subscriptions.Clear();
+            selectedNotes.Clear();
+            mouseoverPhoneme = null;
+            embeddedBackgroundBrush = null;
+            base.OnDetachedFromVisualTree(e);
         }
 
         IBrush GetEmbeddedBackgroundBrush() {
@@ -127,6 +146,7 @@ namespace OpenUtau.App.Controls {
 
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
             base.OnPropertyChanged(change);
+            if (change.Property == PartProperty) mouseoverPhoneme = null;
             if (change.Property == PartProperty ||
                 change.Property == TickWidthProperty ||
                 change.Property == TickOffsetProperty ||

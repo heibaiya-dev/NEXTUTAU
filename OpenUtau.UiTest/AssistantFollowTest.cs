@@ -17,6 +17,85 @@ using Xunit;
 
 namespace OpenUtau.UiTest {
     public class AssistantFollowTest {
+        [Theory]
+        [InlineData(300, 400)]
+        [InlineData(460, 720)]
+        public void WelcomeAndTranscriptShareOneComposer(int width, int height) => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var sidebar = new AssistantSidebar();
+            var chat = sidebar.ViewModel.Chat;
+            var window = new Window { Width = width, Height = height, Content = sidebar };
+            try {
+                window.Show();
+                var welcome = sidebar.FindControl<StackPanel>("AgentWelcome")!;
+                var composer = sidebar.FindControl<Border>("AgentComposer")!;
+                var input = sidebar.FindControl<TextBox>("ChatInputBox")!;
+                var shortcuts = sidebar.FindControl<WrapPanel>("AgentShortcuts")!;
+                double Top(Control control) => control.TranslatePoint(default, window)!.Value.Y;
+                HeadlessUi.Flush();
+                Assert.True(welcome.IsEffectivelyVisible);
+                Assert.InRange(Top(composer), height * 0.3, height * 0.65);
+                foreach (var shortcut in shortcuts.Children) {
+                    var p = shortcut.TranslatePoint(new Point(shortcut.Bounds.Width, shortcut.Bounds.Height), window)!.Value;
+                    Assert.InRange(p.X, 1, width);
+                    Assert.InRange(p.Y, Top(composer) + composer.Bounds.Height, height);
+                }
+                HeadlessUi.SaveScreenshot(window, $"AgentWelcome-{width}");
+
+                input.Text = "先保留这份草稿";
+                chat.Messages.Add(AssistantMessageViewModel.User("检查一下副歌里有没有重叠的音符。"));
+                var steps = AssistantMessageViewModel.Assistant("");
+                steps.AddToolStart("notes", "inspect_selection");
+                steps.AddToolResult("notes", "已检查 16 个音符。", true);
+                steps.IsExpanded = true;
+                chat.Messages.Add(steps);
+                chat.Messages.Add(AssistantMessageViewModel.Assistant("副歌里有 **2 处重叠**，分别在第 9 和第 11 小节。\n\n可以缩短前一个音符，保留后一个音符的起音位置。"));
+                HeadlessUi.Flush();
+                Assert.False(welcome.IsEffectivelyVisible);
+                Assert.False(shortcuts.IsEffectivelyVisible);
+                Assert.InRange(Top(composer) + composer.Bounds.Height, height - 24, height);
+                Assert.Equal("先保留这份草稿", input.Text);
+                HeadlessUi.SaveScreenshot(window, $"AgentConversation-{width}");
+                chat.Messages.Clear();
+                HeadlessUi.Flush();
+                Assert.True(welcome.IsEffectivelyVisible);
+                Assert.Equal("先保留这份草稿", chat.Input);
+            } finally { window.Close(); }
+        });
+
+        [Fact]
+        public void PitchShortcutFiltersToolsAndPreservesAnExistingDraft() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var sidebar = new AssistantSidebar();
+            var chat = sidebar.ViewModel.Chat;
+            var window = new Window { Width = 340, Height = 580, Content = sidebar };
+            try {
+                window.Show();
+                HeadlessUi.Flush();
+                var quick = sidebar.FindControl<Button>("AssistantPitchEntry")!;
+                quick.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                HeadlessUi.Flush();
+                Assert.True(chat.ShowTools);
+                Assert.Equal("音高线", chat.ToolSearch);
+                Assert.False(chat.HasLocalActions);
+                var tools = chat.ToolGroups.SelectMany(g => g.Items).ToArray();
+                foreach (var name in new[] { "inspect_pitch_curve", "generate_smart_pitch", "apply_pitch_formula", "draw_pitch_curve" })
+                    Assert.Contains(tools, item => item.Name == name);
+                var formula = tools.Single(item => item.Name == "apply_pitch_formula");
+                formula.RunCommand.Execute(null);
+                Assert.Contains("p * 1.4", chat.Input);
+                Assert.False(chat.IsRunning);
+                chat.Input = "只调整选中的两个音符，放大到 1.2 倍";
+                formula.RunCommand.Execute(null);
+                Assert.Contains("1.2", chat.Input);
+                Assert.DoesNotContain("1.4", chat.Input);
+                Assert.Contains("apply_pitch_formula", chat.Input);
+                Assert.Empty(chat.Messages);
+                chat.Input = "/公式";
+                Assert.Same(formula, chat.ToolGroups.SelectMany(g => g.Items).Single(item => item.Name == "apply_pitch_formula"));
+            } finally { window.Close(); }
+        });
+
         [Fact]
         public void TranscriptFollowsGrowthOnlyWhilePinnedToEnd() => HeadlessUi.Run(() => {
             MainWindowTest.InitCore();
@@ -77,10 +156,11 @@ namespace OpenUtau.UiTest {
         });
 
         [Fact]
-        public void SuccessfulToolEditReusesAndMaximizesOnlyTheTargetEditor() => HeadlessUi.Run(() => {
+        public void SuccessfulToolEditFloatsTheAgentAndReusesOnlyTheTargetEditor() => HeadlessUi.Run(() => {
             MainWindowTest.InitCore();
             var doc = DocManager.Inst;
             var previous = doc.Project;
+            bool recovered = doc.Recovered;
             var context = AssistantToolRegistry.Context;
             bool detached = Preferences.Default.DetachPianoRoll;
             var project = Core.Format.Ustx.Create();
@@ -102,6 +182,9 @@ namespace OpenUtau.UiTest {
                 var firstEditor = window.OpenPianoRoll(first, first.position, detached: true)!;
                 firstEditor.ViewModel.NotesViewModel.SelectNote(a);
                 var sidebar = window.FindControl<AssistantSidebar>("AssistantPanel")!;
+                Assert.False(sidebar.HasContent);
+                window.FindControl<Button>("AssistantToggleButton")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                HeadlessUi.Flush();
                 var toggle = sidebar.FindControl<ToggleButton>("AgentTrackEditsToggle")!;
                 AssistantToolRegistry.Context = new AssistantContext { Project = project, Part = second };
                 AssistantToolResult Move(int delta) => AssistantToolRegistry.InvokeJson("move_notes", $$"""{"part":1,"note_indices":[0],"delta_ticks":{{delta}}}""");
@@ -109,6 +192,10 @@ namespace OpenUtau.UiTest {
                 HeadlessUi.Flush();
                 Assert.Null(window.FindPianoRoll(second).Window);
                 toggle.IsChecked = true;
+                HeadlessUi.Flush();
+                var agent = Assert.IsType<AgentTrackingWindow>(TopLevel.GetTopLevel(sidebar));
+                Assert.True(agent.IsVisible && agent.Topmost);
+                Assert.NotSame(window, agent);
                 Assert.False(Move(0).Ok);
                 HeadlessUi.Flush();
                 Assert.Null(window.FindPianoRoll(second).Window);
@@ -117,7 +204,10 @@ namespace OpenUtau.UiTest {
                 var (editor, floating) = window.FindPianoRoll(second);
                 Assert.NotNull(editor);
                 Assert.NotNull(floating);
-                Assert.Equal(WindowState.Maximized, floating.WindowState);
+                Assert.Equal(WindowState.Normal, floating.WindowState);
+                Assert.True(floating.IsTracked);
+                Assert.Same(floating, TopLevel.GetTopLevel(editor));
+                Assert.False(window.FindPianoRoll(first).Window!.IsTracked);
                 Assert.Same(b, Assert.Single(editor.ViewModel.NotesViewModel.Selection));
                 Assert.Same(first, firstEditor.ViewModel.NotesViewModel.Part);
                 Assert.Same(a, Assert.Single(firstEditor.ViewModel.NotesViewModel.Selection));
@@ -126,12 +216,24 @@ namespace OpenUtau.UiTest {
                 doc.ExecuteCmd(new LoadProjectNotification(Core.Format.Ustx.Create()));
                 HeadlessUi.Flush();
                 Assert.False(floating.IsVisible);
+                Assert.True(agent.IsVisible && agent.Topmost);
+                agent.Close();
+                HeadlessUi.Flush();
+                Assert.False(toggle.IsChecked);
+                Assert.Same(window, TopLevel.GetTopLevel(sidebar));
             } finally {
-                doc.ExecuteCmd(new LoadProjectNotification(previous));
+                // Closing against another test's unsaved project would defer Close() and
+                // leave this window's 400 ms context refresh running in the next test.
+                doc.Recovered = false;
+                doc.ExecuteCmd(new LoadProjectNotification(Core.Format.Ustx.Create()));
                 window.Close();
+                HeadlessUi.Flush();
+                doc.ExecuteCmd(new LoadProjectNotification(previous));
+                doc.Recovered = recovered;
                 AssistantToolRegistry.Context = context;
                 Preferences.Default.DetachPianoRoll = detached;
             }
+            Assert.False(window.IsVisible);
         });
     }
 }

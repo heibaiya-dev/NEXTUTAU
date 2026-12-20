@@ -1,5 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Class="OpenUtau.App.Views.AssistantModelDialog" x:CompileBindings="False"
+        xmlns:views="using:OpenUtau.App.Views" x:Class="OpenUtau.App.Views.AssistantModelDialog" x:CompileBindings="False"
         Title="模型服务" Width="760" Height="650" MinWidth="500" MinHeight="400" WindowStartupLocation="CenterOwner"
         Background="{DynamicResource WorkspaceCanvasBrush}">
   <Window.Styles><StyleInclude Source="/Styles/ModelServiceStyles.axaml"/></Window.Styles>
@@ -46,10 +46,23 @@
         </Border>
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,20,0,9">
           <StackPanel Spacing="4"><TextBlock Text="渠道" Classes="serviceHeading"/>
-            <TextBlock Text="每个渠道共用 Base URL 与 API Key，下面可管理多个模型。" Classes="serviceMeta"/>
+            <TextBlock Name="SyncStatus" Classes="serviceMeta" TextWrapping="Wrap"/>
           </StackPanel>
-          <Button Grid.Column="1" Content="＋ 添加渠道" Click="OnAddChannel" VerticalAlignment="Center" Classes="accent"/>
+          <Button Grid.Column="1" Content="＋ 自定义渠道" Click="OnAddChannel" VerticalAlignment="Center"/>
         </Grid>
+        <Expander Name="YegouSection" Header="野狗 API · 官方 API 站推荐" IsExpanded="False" HorizontalAlignment="Stretch"
+                  HorizontalContentAlignment="Stretch" Margin="0,0,0,8" Expanded="OpenYegou" Collapsed="CloseYegou">
+          <Expander.Styles>
+            <Style Selector="Expander#YegouSection:down /template/ ToggleButton#ExpanderHeader">
+              <Setter Property="Height" Value="NaN"/>
+              <Setter Property="MinHeight" Value="38"/>
+            </Style>
+          </Expander.Styles>
+          <StackPanel Spacing="10">
+            <views:YegouSetupPanel Name="Yegou"/>
+            <Button Name="UseYegouButton" Content="设为默认模型" Classes="accent" Click="SaveYegou" HorizontalAlignment="Right" IsEnabled="False"/>
+          </StackPanel>
+        </Expander>
         <Border Name="EmptyChannels" Classes="serviceGroup" Padding="16">
           <TextBlock Text="还没有渠道。添加渠道后，可获取供应商的模型清单或手动添加。" Classes="serviceMeta"/>
         </Border>

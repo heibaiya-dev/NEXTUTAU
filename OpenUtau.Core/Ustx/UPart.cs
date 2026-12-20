@@ -58,6 +58,7 @@ namespace OpenUtau.Core.Ustx {
         [YamlIgnore] private PhonemizerResponse phonemizerResponse;
         [YamlIgnore] private Dictionary<string, Phonemizer> overridePhonemizers = new Dictionary<string, Phonemizer>();
         [YamlIgnore] private long notesTimestamp;
+        [YamlIgnore] internal long NotesTimestampForExtension => notesTimestamp;
         [YamlIgnore] private long phonemesTimestamp;
 
         [YamlIgnore] private bool renderMixComplete = true;
@@ -212,40 +213,51 @@ namespace OpenUtau.Core.Ustx {
                     note.Extends = null;
                 }
             }
+            // Count the heads during validation so each request array is allocated once.
+            static bool StartsGroup(UNote note) => !note.OverlapError && note.Extends == null;
+            int groupCount = 0;
             foreach (UNote note in notes) {
                 note.Validate(options, project, track, this);
+                if (!options.SkipPhonemizer && StartsGroup(note)) groupCount++;
             }
             if (!options.SkipPhonemizer) {
-                var noteIndexes = new List<int>();
-                var groups = new List<Phonemizer.Note[]>();
-                
+                var noteIndexes = new int[groupCount];
+                var groups = new Phonemizer.Note[groupCount][];
+                var notePhonemizerIndices = new int[groupCount];
                 var trackPhonemizers = new List<Phonemizer> { track.Phonemizer };
-                var notePhonemizerIndices = new List<int>();
 
                 int noteIndex = 0;
+                int groupIndex = 0;
                 foreach (var note in notes) {
-                    if (note.OverlapError || note.Extends != null) {
+                    if (!StartsGroup(note)) {
                         noteIndex++;
                         continue;
                     }
-                    var group = new List<UNote>() { note };
-                    var next = note.Next;
-                    while (next != null && next.Extends == note) {
-                        group.Add(next);
-                        next = next.Next;
+                    int size = 1;
+                    for (var next = note.Next; next?.Extends == note; next = next.Next) {
+                        size++;
                     }
-                    groups.Add(group.Select(e => e.ToPhonemizerNote(track, this)).ToArray());
-                    noteIndexes.Add(noteIndex);
+                    var group = new Phonemizer.Note[size];
+                    var current = note;
+                    for (int j = 0; j < size; ++j) {
+                        group[j] = current!.ToPhonemizerNote(track, this);
+                        current = current.Next;
+                    }
+                    groups[groupIndex] = group;
+                    noteIndexes[groupIndex] = noteIndex;
 
                     int pIndex = 0;
                     if (!string.IsNullOrEmpty(note.PhonemizerOverride)) {
-                        pIndex = trackPhonemizers.FindIndex(p => p != null && p.Name == note.PhonemizerOverride);
+                        var overrideName = note.PhonemizerOverride;
+                        // Index zero means use the member's own default on an aggregate track.
+                        pIndex = trackPhonemizers.FindIndex(track.Singer is Nu.NuSinger ? 1 : 0,
+                            p => p != null && p.Name == overrideName);
                         if (pIndex == -1) {
-                            if (!overridePhonemizers.TryGetValue(note.PhonemizerOverride, out var newPhonemizer)) {
-                                var factory = PhonemizerFactory.GetAll().FirstOrDefault(f => f.name == note.PhonemizerOverride);
+                            if (!overridePhonemizers.TryGetValue(overrideName, out var newPhonemizer)) {
+                                var factory = PhonemizerFactory.GetAll().FirstOrDefault(f => f.name == overrideName);
                                 newPhonemizer = factory?.Create();
                                 if (newPhonemizer != null) {
-                                    overridePhonemizers[note.PhonemizerOverride] = newPhonemizer;
+                                    overridePhonemizers[overrideName] = newPhonemizer;
                                 }
                             }
                             
@@ -257,7 +269,7 @@ namespace OpenUtau.Core.Ustx {
                             }
                         }
                     }
-                    notePhonemizerIndices.Add(pIndex);
+                    notePhonemizerIndices[groupIndex++] = pIndex;
                     noteIndex++;
                 }
 
@@ -265,15 +277,15 @@ namespace OpenUtau.Core.Ustx {
                     singer = track.Singer,
                     part = this,
                     timestamp = DateTime.Now.ToFileTimeUtc(),
-                    noteIndexes = noteIndexes.ToArray(),
-                    notes = groups.ToArray(),
-                    
-                    // NEW: Feed the runner our multi-phonemizer data instead of a single phonemizer
+                    noteIndexes = noteIndexes,
+                    notes = groups,
                     phonemizers = trackPhonemizers.ToArray(),
-                    notePhonemizerIndices = notePhonemizerIndices.ToArray(),
-                    
+                    notePhonemizerIndices = notePhonemizerIndices,
                     timeAxis = project.timeAxis.Clone(),
                 };
+                if (track.Singer is Nu.NuSinger nu) {
+                    request.languageRuns = Nu.NuPhonemizerRouting.Split(request, track, nu, overridePhonemizers);
+                }
                 notesTimestamp = request.timestamp;
                 DocManager.Inst.PhonemizerRunner?.Push(request);
             }
@@ -282,26 +294,29 @@ namespace OpenUtau.Core.Ustx {
                     var resp = phonemizerResponse;
                     if (resp.timestamp == notesTimestamp) {
                         phonemes.Clear();
+                        // One group per leading note, in score order. Walk the SortedSet
+                        // once, skipping the gaps left by extenders and overlapping notes.
+                        int groupIndex = 0;
+                        int noteIndex = -1;
+                        var seenIndexes = new HashSet<int>();
                         foreach (var note in notes) {
                             note.phonemizerExpressions.Clear();
-                        }
-
-                        // Duplicate indexes only matter per note; a set keeps this linear
-                        // instead of rescanning every phoneme added so far.
-                        var seenIndexes = new HashSet<(UNote, int)>();
-                        for (int i = 0; i < resp.phonemes.Length; ++i) {
-                            var indexes = new List<int>();
-                            var note = notes.ElementAtOrDefault(resp.noteIndexes[i]);
-                            for (int j = 0; j < resp.phonemes[i].Length; ++j) {
+                            ++noteIndex;
+                            if (groupIndex >= resp.phonemes.Length || resp.noteIndexes[groupIndex] != noteIndex) {
+                                continue;
+                            }
+                            var group = resp.phonemes[groupIndex++];
+                            seenIndexes.Clear();
+                            for (int j = 0; j < group.Length; ++j) {
                                 var phoneme = new UPhoneme() {
-                                    rawPosition = resp.phonemes[i][j].position - position,
-                                    rawPhoneme = resp.phonemes[i][j].phoneme,
-                                    index = resp.phonemes[i][j].index ?? j,
+                                    rawPosition = group[j].position - position,
+                                    rawPhoneme = group[j].phoneme,
+                                    index = group[j].index ?? j,
                                     Parent = note,
-                                    ErrorException = resp.phonemes[i][j].error
+                                    ErrorException = group[j].error
                                 };
                                 // Check for duplicate indexes
-                                if (!seenIndexes.Add((phoneme.Parent, phoneme.index))) {
+                                if (!seenIndexes.Add(phoneme.index)) {
                                     try {
                                         throw new ArgumentException("Duplicate phoneme index.");
                                     } catch (Exception e) {
@@ -310,9 +325,8 @@ namespace OpenUtau.Core.Ustx {
                                     }
                                 }
                                 phonemes.Add(phoneme);
-                                indexes.Add(phoneme.index);
-                                if (resp.phonemes[i][j].expressions != null && resp.phonemes[i][j].expressions.Any()) {
-                                    resp.phonemes[i][j].expressions.ForEach(exp => {
+                                if (group[j].expressions != null) {
+                                    foreach (var exp in group[j].expressions) {
                                         if (track.TryGetExpDescriptor(project, exp.abbr, out var descriptor)) {
                                             if (descriptor.type != UExpressionType.Curve && descriptor.min <= exp.value && exp.value <= descriptor.max) {
                                                 note.phonemizerExpressions.Add(new UExpression(descriptor) {
@@ -321,11 +335,11 @@ namespace OpenUtau.Core.Ustx {
                                                 });
                                             }
                                         }
-                                    });
+                                    }
                                 }
                             }
-                            indexes.Sort();
-                            note.phonemeIndexes = indexes.ToArray();
+                            note.phonemeIndexes = seenIndexes.ToArray();
+                            Array.Sort(note.phonemeIndexes);
                         }
                         phonemesTimestamp = resp.timestamp;
                         WritePinnedOffsets();

@@ -13,7 +13,8 @@ using OpenUtau.Core.Ustx;
 using ReactiveUI;
 
 namespace OpenUtau.App.Controls {
-    partial class TrackHeaderCanvas : Canvas {
+    partial class TrackHeaderCanvas : Canvas, IDisposable {
+        private readonly System.Reactive.Disposables.CompositeDisposable subscriptions = new();
         public static readonly DirectProperty<TrackHeaderCanvas, double> TrackHeightProperty =
             AvaloniaProperty.RegisterDirect<TrackHeaderCanvas, double>(
                 nameof(TrackHeight),
@@ -51,7 +52,7 @@ namespace OpenUtau.App.Controls {
         private TrackAdder? trackAdder;
 
         public TrackHeaderCanvas() {
-            MessageBus.Current.Listen<TracksRefreshEvent>()
+            subscriptions.Add(MessageBus.Current.Listen<TracksRefreshEvent>()
                 .Subscribe(_ => {
                     foreach (var (track, header) in trackHeaders) {
                         if (header.ViewModel == null) {
@@ -63,8 +64,8 @@ namespace OpenUtau.App.Controls {
                     if (trackAdder != null) {
                         trackAdder.TrackNo = trackHeaders.Count;
                     }
-                });
-            MessageBus.Current.Listen<TracksSoloEvent>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<TracksSoloEvent>()
                 .Subscribe(e => {
                     var project = DocManager.Inst.Project;
                     // Update document Solo flags first so SoloTrackExist / Muted are consistent.
@@ -89,8 +90,8 @@ namespace OpenUtau.App.Controls {
                         header.ViewModel.ManuallyRaise();
                     }
                     DocManager.Inst.ExecuteCmd(new SoloTrackNotification(e.trackNo, e.solo));
-                });
-            MessageBus.Current.Listen<TracksMuteEvent>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<TracksMuteEvent>()
                 .Subscribe(e => {
                     foreach (var (track, header) in trackHeaders) {
                         if (header.ViewModel != null) {
@@ -101,16 +102,16 @@ namespace OpenUtau.App.Controls {
                             }
                         }
                     }
-                });
-            MessageBus.Current.Listen<MixFxChangedNotification>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<MixFxChangedNotification>()
                 .Subscribe(e => {
                     foreach (var (track, header) in trackHeaders) {
                         if (header.ViewModel != null && track.TrackNo == e.trackNo) {
                             header.ViewModel.ManuallyRaise();
                         }
                     }
-                });
-            MessageBus.Current.Listen<TrackSelectionEvent>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<TrackSelectionEvent>()
                 .Subscribe(e => {
                     var selectedTracks = new HashSet<UTrack>(e.selectedTracks);
                     foreach (var (track, header) in trackHeaders) {
@@ -118,16 +119,23 @@ namespace OpenUtau.App.Controls {
                             header.ViewModel.IsSelected = selectedTracks.Contains(track);
                         }
                     }
-                });
-            MessageBus.Current.Listen<ThemeChangedEvent>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<ThemeChangedEvent>()
                 .Subscribe(_ => {
                     foreach (var (_, header) in trackHeaders) {
                         header.ViewModel?.RefreshSelectionStyle();
                     }
-                });
-            MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
                 .Subscribe(_ => Dispatcher.UIThread.Post(
-                    RefreshTrackHeaderLayout, DispatcherPriority.Background));
+                    RefreshTrackHeaderLayout, DispatcherPriority.Background)));
+        }
+
+        public void Dispose() {
+            subscriptions.Dispose();
+            _items.CollectionChanged -= Items_CollectionChanged;
+            foreach (var header in trackHeaders.Values) header.Dispose();
+            trackHeaders.Clear();
         }
 
         void RefreshTrackHeaderLayout() {
@@ -234,8 +242,11 @@ namespace OpenUtau.App.Controls {
         }
 
         public void UpdatePlaybackLevels() {
+            var height = Bounds.Height;
+            bool visible = IsEffectivelyVisible;
             foreach (var header in trackHeaders.Values) {
-                header.ViewModel?.UpdatePlaybackLevel();
+                var bounds = header.Bounds;
+                header.ViewModel?.UpdatePlaybackLevel(visible && bounds.Bottom > 0 && bounds.Top < height);
             }
         }
     }

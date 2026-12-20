@@ -49,13 +49,16 @@ namespace OpenUtau.Classic {
             if (!Directory.Exists(basePath)) {
                 return result;
             }
-            IEnumerable<string> files;
-            if (Preferences.Default.LoadDeepFolderSinger) {
-                files = Directory.EnumerateFiles(basePath, kCharTxt, SearchOption.AllDirectories);
-            } else {
-                // TopDirectoryOnly
-                files = Directory.GetDirectories(basePath)
-                    .SelectMany(path => Directory.EnumerateFiles(path, kCharTxt));
+            // Embedded singers are private to their NU package. Avoid walking the model and
+            // sample subdirectories, including during a concurrent staged install.
+            bool deep = Preferences.Default.LoadDeepFolderSinger;
+            var files = Directory.EnumerateDirectories(basePath)
+                .Where(dir => !Path.GetFileName(dir).StartsWith(".nu-install-", StringComparison.OrdinalIgnoreCase)
+                    && !File.Exists(Path.Combine(dir, Core.Nu.NuSingerPackage.ManifestName)))
+                .SelectMany(dir => Directory.EnumerateFiles(dir, kCharTxt,
+                    deep ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly));
+            if (deep && File.Exists(Path.Combine(basePath, kCharTxt))) {
+                files = files.Prepend(Path.Combine(basePath, kCharTxt));
             }
             result.AddRange(files
                 .Select(filePath => {
@@ -160,7 +163,7 @@ namespace OpenUtau.Classic {
                     }
                 }
                 voicebank.OtherInfo = string.Join("\n", otherLines);
-                voicebank.Id = Path.GetRelativePath(basePath, Path.GetDirectoryName(voicebank.File));
+                voicebank.Id = voicebank.IdOverride ?? Path.GetRelativePath(basePath, Path.GetDirectoryName(voicebank.File));
                 if (string.IsNullOrEmpty(voicebank.Name)) {
                     voicebank.Name = $"No Name ({voicebank.Id})";
                 }
@@ -345,16 +348,21 @@ namespace OpenUtau.Classic {
 
         // Oto.ini can declare its own encoding at the beginning of the file with #Charset:
         static Encoding? GetOtoDeclaredEncoding(string filePath) {
-            using (var reader = new StreamReader(filePath, Encoding.GetEncoding("shift_jis"))) {
+            using var stream = File.OpenRead(filePath);
+            return GetOtoDeclaredEncoding(stream);
+        }
+
+        internal static Encoding? GetOtoDeclaredEncoding(Stream stream) {
+            using (var reader = new StreamReader(stream, Encoding.GetEncoding("shift_jis"))) {
                 for (var i = 0; i < 10; i++) {
                     var line = reader.ReadLine();
                     if (line == null) {
                         break;
                     }
                     line = line.Trim();
-                    if (line.StartsWith("#Charset:")) {
+                    if (line.StartsWith("#Charset:", StringComparison.OrdinalIgnoreCase)) {
                         try {
-                            return Encoding.GetEncoding(line.Replace("#Charset:", ""));
+                            return Encoding.GetEncoding(line[9..].Trim());
                         } catch (ArgumentException) {
                             return null;
                         }
@@ -463,12 +471,12 @@ namespace OpenUtau.Classic {
             }
         }
 
-        static Oto ParseOto(string line, FileTrace trace) {
+        internal static Oto ParseOto(string line, FileTrace trace) {
             const string format = "<wav>=<alias>,<offset>,<consonant>,<cutoff>,<preutter>,<overlap>";
             var oto = new Oto {
                 FileTrace = new FileTrace(trace),
             };
-            if (string.IsNullOrWhiteSpace(line)) {
+            if (string.IsNullOrWhiteSpace(line) || line.StartsWith("#Charset:", StringComparison.OrdinalIgnoreCase)) {
                 return oto;
             }
             var parts = line.Split('=');
@@ -476,7 +484,7 @@ namespace OpenUtau.Classic {
                 oto.Error = $"Line does not match format {format}.";
                 return oto;
             }
-            oto.Wav = parts[0].Trim();
+            oto.Wav = parts[0].Trim().Replace('\\', Path.DirectorySeparatorChar);
             parts = parts[1].Split(',');
             oto.Alias = parts.ElementAtOrDefault(0);
             if (string.IsNullOrEmpty(oto.Alias)) {

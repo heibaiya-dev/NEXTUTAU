@@ -74,18 +74,21 @@ namespace OpenUtau.App.Views {
         private const double RangeSelectThreshold = 5; // pixels
 
         private readonly DispatcherTimer timer;
+        internal bool PlaybackTimerRunning => timer.IsEnabled;
         private readonly DispatcherTimer autosaveTimer;
         private DateTime lastAutosave = DateTime.UtcNow;
         private bool forceClose;
 
         private bool shouldOpenPartsContextMenu;
 
-        private readonly ReactiveCommand<UPart, RxVoid> PartRenameCommand;
-        private readonly ReactiveCommand<UPart, RxVoid> PartGotoFileCommand;
-        private readonly ReactiveCommand<UPart, RxVoid> PartReplaceAudioCommand;
-        private readonly ReactiveCommand<UPart, RxVoid> PartTranscribeCommand;
-        private readonly ReactiveCommand<UPart, RxVoid> PartMergeCommand;
-        private readonly ReactiveCommand<UPart, RxVoid> PartSplitCommand;
+        private ReactiveCommand<UPart, RxVoid>? PartRenameCommand;
+        private ReactiveCommand<UPart, RxVoid>? PartGotoFileCommand;
+        private ReactiveCommand<UPart, RxVoid>? PartReplaceAudioCommand;
+        private ReactiveCommand<UPart, RxVoid>? PartRemoveVocalsCommand;
+        private ReactiveCommand<UPart, RxVoid>? PartRemoveAccompanimentCommand;
+        private ReactiveCommand<UPart, RxVoid>? PartTranscribeCommand;
+        private ReactiveCommand<UPart, RxVoid>? PartMergeCommand;
+        private ReactiveCommand<UPart, RxVoid>? PartSplitCommand;
 
         public MainWindow() {
             Log.Information("Creating main window.");
@@ -96,14 +99,9 @@ namespace OpenUtau.App.Views {
             };
             InitializeComponent();
             InitializeIntegratedChrome();
-            AssistantPanel.ViewModel.Chat.RefreshContext = RefreshAssistantContext;
-            WorkspaceGrid.SizeChanged += (_, e) => {
-                // Dock on wide windows; overlay the editor rather than crushing it on narrow ones.
-                bool overlay = e.NewSize.Width < 960;
-                Grid.SetColumn(AssistantPanel, overlay ? 0 : 1);
-                Grid.SetColumnSpan(AssistantPanel, overlay ? 2 : 1);
-                AssistantPanel.Width = Math.Clamp(e.NewSize.Width - 12, 0, 460);
-            };
+            WorkspaceGrid.SizeChanged += (_, e) => SizeDockedAssistant(e.NewSize.Width);
+            AssistantPanel.TrackingChanged += OnTrackingChanged;
+            AssistantPanel.SessionChanged += (_, _) => tracking?.Reset();
             Log.Information("Initialized main window component.");
 
             DawAutoConnector.Inst.Enabled = Preferences.Default.DawAutoConnect;
@@ -119,42 +117,7 @@ namespace OpenUtau.App.Views {
                 () => ViewConstants.TrackHeightMin,
                 () => ViewConstants.TrackHeightMax);
 
-            viewModel.AddTempoChangeCmd = ReactiveCommand.Create<int>(tick => AddTempoChange(tick));
-            viewModel.DelTempoChangeCmd = ReactiveCommand.Create<int>(tick => DelTempoChange(tick));
-            viewModel.AddTimeSigChangeCmd = ReactiveCommand.Create<int>(bar => AddTimeSigChange(bar));
-            viewModel.DelTimeSigChangeCmd = ReactiveCommand.Create<int>(bar => DelTimeSigChange(bar));
-
-            timer = new DispatcherTimer(
-                TimeSpan.FromMilliseconds(15),
-                DispatcherPriority.Normal,
-                (sender, args) => {
-                    var notesVm = pianoRoll?.ViewModel?.NotesViewModel;
-                    if (notesVm == null || !notesVm.PianoRollRenderingActive) {
-                        PlaybackManager.Inst.UpdatePlayPos();
-                    }
-                    var pvm = viewModel.PlaybackViewModel;
-                    bool wasPlaying = pvm.IsPlaying;
-                    bool wasHighlight = pvm.ShowPlayPosHighlight;
-                    pvm.PollPlaybackActiveChanged();
-                    bool playing = PlaybackManager.Inst.PlayingMaster
-                        || PlaybackManager.Inst.StartingToPlay;
-                    if (pvm.IsPlaying != wasPlaying) {
-                        pvm.RaisePropertyChanged(nameof(pvm.IsPlaying));
-                    }
-                    if (pvm.ShowPlayPosHighlight != wasHighlight) {
-                        pvm.RaisePropertyChanged(nameof(pvm.ShowPlayPosHighlight));
-                    }
-                    if (playing) {
-                        notesVm?.RefreshPlaybackHighlightVisibility();
-                        viewModel.TracksViewModel.RefreshPlaybackHighlightVisibility();
-                    }
-                    // Always poll meters: while paused/stopped UpdatePlaybackLevel decays toward 0.
-                    trackHeaderCanvas?.UpdatePlaybackLevels();
-                    notesVm?.SmoothScrollStepFallback();
-                    notesVm?.PitchFollowAnimationStepFallback();
-                });
-            timer.Start();
-
+            timer = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Normal, OnPlaybackTick);
             autosaveTimer = new DispatcherTimer(
                 TimeSpan.FromSeconds(1),
                 DispatcherPriority.Normal,
@@ -187,19 +150,10 @@ namespace OpenUtau.App.Views {
                         }
                     }
                 });
-            autosaveTimer.Start();
-
             notificationManager = new WindowNotificationManager(this) {
                 Position = NotificationPosition.BottomCenter,
                 MaxItems = 3
             };
-
-            PartRenameCommand = ReactiveCommand.Create<UPart>(part => RenamePart(part));
-            PartGotoFileCommand = ReactiveCommand.Create<UPart>(part => GotoFile(part));
-            PartReplaceAudioCommand = ReactiveCommand.Create<UPart>(part => ReplaceAudio(part));
-            PartTranscribeCommand = ReactiveCommand.Create<UPart>(part => Transcribe(part));
-            PartMergeCommand = ReactiveCommand.Create<UPart>(part => MergePart(part));
-            PartSplitCommand = ReactiveCommand.Create<UPart>(async part =>  await SplitPart(part));
 
             AddHandler(DragDrop.DropEvent, OnDrop);
 
@@ -211,11 +165,10 @@ namespace OpenUtau.App.Views {
             WindowState = (WindowState)Preferences.Default.MainWindowSize.State;
 
             DocManager.Inst.AddSubscriber(this);
-            AssistantToolRegistry.EditCompleted += OnAssistantEditCompleted;
 
-            MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
+            var scrollSubscription = MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
                 .Subscribe(_ => ScheduleApplyTracksScrollStyle());
-            MessageBus.Current.Listen<PianorollRefreshEvent>()
+            var pianoSubscription = MessageBus.Current.Listen<PianorollRefreshEvent>()
                 .Subscribe(e => {
                     if (e.refreshItem == "Attachment") {
                         ApplyPianoRollAttachment(Preferences.Default.DetachPianoRoll);
@@ -223,32 +176,37 @@ namespace OpenUtau.App.Views {
                 });
             Loaded += (_, _) => ScheduleApplyTracksScrollStyle();
             Opened += (_, _) => ScheduleApplyTracksScrollStyle();
+            PlaybackManager.Inst.MasterPlaybackStarted += WakePlaybackTimer;
             var pageSubscription = viewModel.WhenAnyValue(vm => vm.Page)
-                .Skip(1)
                 .Subscribe(page => {
                     ScheduleApplyTracksScrollStyle();
-                    if (page != 1) CloseAssistantOnWelcomePage();
+                    timer.IsEnabled = autosaveTimer.IsEnabled = page == 1;
+                    if (page != 1 && AssistantPanel.HasContent) CloseAssistantOnWelcomePage();
                 });
             Closed += (_, _) => {
+                startupUpdate.Cancel();
+                PlaybackManager.Inst.MasterPlaybackStarted -= WakePlaybackTimer;
+                timer.Stop();
+                autosaveTimer.Stop();
+                scrollSubscription.Dispose();
+                pianoSubscription.Dispose();
                 pageSubscription.Dispose();
                 HideAssistantImmediately();
-                AssistantToolRegistry.EditCompleted -= OnAssistantEditCompleted;
+                AssistantPanel.DisposeSession();
                 ClosePianoRollWindows();
+                partsCanvas.Dispose();
+                trackHeaderCanvas.Dispose();
+                viewModel.Dispose();
                 DocManager.Inst.RemoveSubscriber(this);
             };
 
-            Log.Information("Main window checking Update.");
-            UpdaterDialog.CheckForUpdate(
-                dialog => dialog.Show(this),
-                () => (Application.Current?.ApplicationLifetime as IControlledApplicationLifetime)?.Shutdown(),
-                TaskScheduler.FromCurrentSynchronizationContext());
-            _ = SyncThemeHubAsync();
+            Opened += (_, _) => Dispatcher.UIThread.Post(() => {
+                if (!IsVisible) return;
+                _ = UpdaterDialog.CheckOnStartupAsync(ShowUpdate, startupUpdate.Token);
+                _ = SyncThemeHubAsync();
+            }, DispatcherPriority.Background);
             Log.Information("Created main window.");
             this.Cursor = null;
-            Opened += (_, _) => Dispatcher.UIThread.Post(
-                PianoRollViewModel.WarmUpAppearancePreferences,
-                DispatcherPriority.Background);
-
             Closed += (_, _) => {
                 if (!Preferences.Default.DeleteAutoSaveOnClose) {
                     return;
@@ -264,9 +222,39 @@ namespace OpenUtau.App.Views {
             };
         }
 
-        public void InitProject() {
-            viewModel.InitProject(this);
+        void WakePlaybackTimer() {
+            if (!Dispatcher.UIThread.CheckAccess()) {
+                Dispatcher.UIThread.Post(WakePlaybackTimer);
+                return;
+            }
+            if (IsVisible && viewModel.Page == 1 && !timer.IsEnabled) timer.Start();
         }
+
+        void OnPlaybackTick(object? sender, EventArgs args) {
+            var notes = pianoRoll?.ViewModel.NotesViewModel;
+            var playback = viewModel.PlaybackViewModel;
+            bool active = playback.IsPlaybackActive;
+            if (active && notes?.PianoRollRenderingActive != true) {
+                PlaybackManager.Inst.UpdatePlayPos();
+            }
+            playback.PollPlaybackActiveChanged();
+            notes?.RefreshPlaybackHighlightVisibility();
+            viewModel.TracksViewModel.RefreshPlaybackHighlightVisibility();
+            trackHeaderCanvas?.UpdatePlaybackLevels();
+            notes?.SmoothScrollStepFallback();
+            notes?.PitchFollowAnimationStepFallback();
+
+            // Finish a full inactive tick to clear peaks and restore cursor styles,
+            // even when playback stopped on a worker halfway through the last tick.
+            if (!active && !playback.IsPlaybackActive &&
+                    notes is not { IsEditorVisible: true, PianoRollRenderingActive: false, HasPendingSmoothScroll: true }) {
+                timer.Stop();
+            }
+        }
+
+        public void InitProject() => viewModel.InitProject(this);
+
+        internal void InitProject(Task<Func<UProject>?>? pending) => viewModel.InitProject(this, pending);
 
         static async Task SyncThemeHubAsync() {
             try {
@@ -284,8 +272,14 @@ namespace OpenUtau.App.Views {
             }
         }
 
+        bool scrollStylePending;
         void ScheduleApplyTracksScrollStyle() {
-            Dispatcher.UIThread.Post(ApplyTracksScrollStyle, DispatcherPriority.Loaded);
+            if (scrollStylePending) return;
+            scrollStylePending = true;
+            Dispatcher.UIThread.Post(() => {
+                scrollStylePending = false;
+                ApplyTracksScrollStyle();
+            }, DispatcherPriority.Loaded);
         }
 
         void ApplyTracksScrollStyle() {
@@ -1036,11 +1030,23 @@ namespace OpenUtau.App.Views {
             ShowToolWindow(window);
         }
 
+        readonly CancellationTokenSource startupUpdate = new();
+        UpdaterDialog? updateDialog;
         void OnMenuCheckUpdate(object sender, RoutedEventArgs args) {
-            var dialog = new UpdaterDialog();
-            dialog.ViewModel.CloseApplication =
-                () => (Application.Current?.ApplicationLifetime as IControlledApplicationLifetime)?.Shutdown();
-            dialog.ShowDialog(this);
+            startupUpdate.Cancel();
+            ShowUpdate(null);
+        }
+
+        void ShowUpdate(Updates.UpdateOffer? offer) {
+            if (!IsVisible) return;
+            if (updateDialog != null) {
+                updateDialog.Activate();
+                return;
+            }
+            var dialog = updateDialog = new UpdaterDialog(offer);
+            dialog.ViewModel.CloseApplication = Close;
+            dialog.Closed += (_, _) => updateDialog = null;
+            dialog.Show(this);
         }
 
         void OnMenuLogsLocation(object sender, RoutedEventArgs args) {
@@ -1272,7 +1278,7 @@ namespace OpenUtau.App.Views {
 
         async void OnDrop(object? sender, DragEventArgs args) {
             string[] ProjectExts = { ".ustx", ".ust", ".vsqx", ".ufdata", ".musicxml", ".mid", ".midi", ".svp" };
-            string[] ArchiveExts = { ".zip", ".rar", ".uar" };
+            string[] ArchiveExts = { ".zip", ".rar", ".uar", ".nus" };
             string[] AudioExts = { ".mp3", ".wav", ".ogg", ".flac", ".m4a" };
             string[] SupportedExts = ProjectExts
                 .Concat(ArchiveExts)
@@ -1320,7 +1326,7 @@ namespace OpenUtau.App.Views {
             // Otherwise, only one installer file is handled at a time.
             string file = supportedFiles[0];
             var ext = Path.GetExtension(file).ToLower();
-            if (ext == ".zip" || ext == ".rar" || ext == ".uar") {
+            if (ArchiveExts.Contains(ext)) {
                 try {
                     var setup = new SingerSetupDialog() {
                         DataContext = new SingerSetupViewModel() {
@@ -1412,6 +1418,10 @@ namespace OpenUtau.App.Views {
                 isSelectingRange = true;
                 rangeSelectDragged = false;
                 rangeSelectStartPoint = point.Position;
+                viewModel.AddTempoChangeCmd ??= ReactiveCommand.Create<int>(tick => AddTempoChange(tick));
+                viewModel.DelTempoChangeCmd ??= ReactiveCommand.Create<int>(tick => DelTempoChange(tick));
+                viewModel.AddTimeSigChangeCmd ??= ReactiveCommand.Create<int>(bar => AddTimeSigChange(bar));
+                viewModel.DelTimeSigChangeCmd ??= ReactiveCommand.Create<int>(bar => DelTimeSigChange(bar));
                 viewModel.RefreshTimelineContextMenu(viewModel.TracksViewModel.PointToTick(point.Position));
             }
         }
@@ -1534,12 +1544,14 @@ namespace OpenUtau.App.Views {
                             CanCreateDoubleVocal = DoubleVocalGenerator.CanCreateDoubleVocal(
                                 DocManager.Inst.Project, partControl.part),
                             PartDeleteCommand = viewModel.PartDeleteCommand,
-                            PartGotoFileCommand = PartGotoFileCommand,
-                            PartReplaceAudioCommand = PartReplaceAudioCommand,
-                            PartRenameCommand = PartRenameCommand,
-                            PartTranscribeCommand = PartTranscribeCommand,
-                            PartMergeCommand = PartMergeCommand,
-                            PartSplitCommand = PartSplitCommand
+                            PartGotoFileCommand = this.PartGotoFileCommand ??= ReactiveCommand.Create<UPart>(part => GotoFile(part)),
+                            PartReplaceAudioCommand = this.PartReplaceAudioCommand ??= ReactiveCommand.Create<UPart>(part => ReplaceAudio(part)),
+                            PartRemoveVocalsCommand = this.PartRemoveVocalsCommand ??= ReactiveCommand.CreateFromTask<UPart>(part => SeparatePartAsync(part, vocalsOnly: false)),
+                            PartRemoveAccompanimentCommand = this.PartRemoveAccompanimentCommand ??= ReactiveCommand.CreateFromTask<UPart>(part => SeparatePartAsync(part, vocalsOnly: true)),
+                            PartRenameCommand = this.PartRenameCommand ??= ReactiveCommand.Create<UPart>(part => RenamePart(part)),
+                            PartTranscribeCommand = this.PartTranscribeCommand ??= ReactiveCommand.Create<UPart>(part => Transcribe(part)),
+                            PartMergeCommand = this.PartMergeCommand ??= ReactiveCommand.Create<UPart>(part => MergePart(part)),
+                            PartSplitCommand = this.PartSplitCommand ??= ReactiveCommand.Create<UPart>(async part =>  await SplitPart(part))
                         };
                         if (partControl.part is UVoicePart voicePart) {
                             menuArgs.PartApplyPitchMenuItems = DocManager.Inst.Project.parts
@@ -1931,17 +1943,9 @@ namespace OpenUtau.App.Views {
         }
 
         async Task ApplyPitchFrom(UVoicePart target, UWavePart source) {
-            if (!RmvpeTranscriber.IsInstalled()) {
-                await MessageBox.ShowInstallPrompt(
-                    this,
-                    ThemeManager.GetString("dialogs.transcribe.rmvpe.notfound"),
-                    ThemeManager.GetString("dialogs.transcribe.caption"),
-                    new InstallPromptOptions {
-                        OfferPackageManager = true,
-                    });
-                return;
-            }
             var project = DocManager.Inst.Project;
+            if (!await ModelResourcePrompt.EnsureAsync(this, ["rmvpe"]) || project != DocManager.Inst.Project
+                || !project.parts.Contains(target) || !project.parts.Contains(source)) return;
             if (!project.expressions.ContainsKey(Ustx.PITD)) {
                 await MessageBox.Show(
                     this,
@@ -2286,14 +2290,6 @@ namespace OpenUtau.App.Views {
             if (part is UWavePart wavePart) {
                 // Show algorithm selection dialog first
                 var transcribeVm = new TranscribeViewModel();
-                if (transcribeVm.NoneAvailable) {
-                    if (!await PackageInstallPrompt.DownloadForTranscriptionAsync(this, new[] { "game" })) return;
-                    transcribeVm = new TranscribeViewModel();
-                    if (transcribeVm.NoneAvailable) {
-                        await MessageBox.Show(this, "GAME 已下载，但未找到可用的模型。", ThemeManager.GetString("dialogs.transcribe.caption"), MessageBox.MessageBoxButtons.Ok);
-                        return;
-                    }
-                }
                 var transcribeDialog = new TranscribeDialog { DataContext = transcribeVm };
                 await transcribeDialog.ShowDialog(this);
                 if (!transcribeDialog.Confirmed) {
@@ -2334,7 +2330,7 @@ namespace OpenUtau.App.Views {
                                 return;
                             }
                             var missing = MissingPackageException.Collect(e);
-                            if (attempt == 0 && missing.Count > 0 && missing.All(id => id is "game" or "rmvpe")) {
+                            if (attempt == 0 && missing.Count > 0 && missing.All(id => id is "game" or "some" or "rmvpe")) {
                                 if (!await PackageInstallPrompt.DownloadForTranscriptionAsync(msgbox, missing, cts.Token)) return;
                                 continue;
                             }
@@ -2429,7 +2425,12 @@ namespace OpenUtau.App.Views {
 
         public async void OnWelcomeRecovery(object sender, RoutedEventArgs args) {
             try {
-                await OpenProjectWithVersionPromptAsync(new[] { viewModel.RecoveryPath });
+                if (viewModel.RecoveryPath.EndsWith(CrashRecovery.Suffix, StringComparison.OrdinalIgnoreCase)) {
+                    Formats.RecoveryProject(new[] { viewModel.RecoveryPath });
+                    DocManager.Inst.Recovered = true;
+                } else {
+                    await OpenProjectWithVersionPromptAsync(new[] { viewModel.RecoveryPath });
+                }
                 viewModel.Page = 1;
             } catch (Exception e) {
                 Log.Error(e, "Failed to open recovery project");
@@ -2890,7 +2891,14 @@ namespace OpenUtau.App.Views {
         }
 
         public void OnNext(UCommand cmd, bool isUndo) {
-            if (cmd is LoadProjectNotification or RemovePartCommand or RemoveTrackCommand or AddPartCommand) {
+            if (cmd is SetPlayPosTickNotification) {
+                // A seek (including DAW transport) can start a smooth scroll while paused.
+                if (!timer.IsEnabled && pianoRoll?.ViewModel.NotesViewModel is
+                        { IsEditorVisible: true, PianoRollRenderingActive: false }) WakePlaybackTimer();
+                return;
+            }
+            if (cmd is LoadProjectNotification) tracking?.Reset();
+            if (cmd is LoadProjectNotification or RemovePartCommand or RemoveTrackCommand or AddPartCommand or ReplacePartCommand) {
                 Dispatcher.UIThread.Post(HideUnloadedPianoRolls, DispatcherPriority.Background);
             }
             // Errors from missing packages become an offer to install them.

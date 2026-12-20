@@ -684,6 +684,8 @@ namespace OpenUtau.App.Views {
 
     class PitchPointEditState : NoteEditState {
         public readonly UNote note;
+        private Point grabOffset;
+        private bool dragged;
         private bool onPoint;
         private float x;
         private float y;
@@ -706,6 +708,7 @@ namespace OpenUtau.App.Views {
         }
         public override void Begin(IPointer pointer, Point point) {
             base.Begin(pointer, point);
+            if (onPoint) grabOffset = CanvasPosition(pitchPoint) - point;
             if (!onPoint && vm.NotesViewModel.Part != null) {
                 pitchPoint = new PitchPoint(x, y, NotePresets.Default.DefaultPitchShape);
                 index++;
@@ -713,29 +716,28 @@ namespace OpenUtau.App.Views {
                     vm.NotesViewModel.Part, note, pitchPoint, index));
             }
         }
+        private Point CanvasPosition(PitchPoint pitch) {
+            var notes = vm.NotesViewModel;
+            int tick = notes.Project.timeAxis.MsPosToTickPos(note.PositionMs + pitch.X) - (notes.Part?.position ?? 0);
+            return notes.TickToneToPoint(tick, note.AdjustedTone + pitch.Y / 10.0 - 0.5);
+        }
         public override void End(IPointer pointer, Point point) {
-            if (note.pitch.data.Count > 2) {
-                var notesVm = vm.NotesViewModel;
-                bool removed = false;
-                if (index > 0 && index < note.pitch.data.Count - 1 && notesVm.Part != null) {
-                    var prev = note.pitch.data[index - 1];
-                    var delta = notesVm.TickToneToSize(prev.X - pitchPoint.X, (prev.Y - pitchPoint.Y) * 0.1);
-                    if (delta.Width * delta.Width + delta.Height * delta.Height < 64) {
-                        DocManager.Inst.ExecuteCmd(new DeletePitchPointCommand(notesVm.Part, note, index));
-                        removed = true;
-                    }
-                    if (!removed) {
-                        var next = note.pitch.data[index + 1];
-                        delta = notesVm.TickToneToSize(next.X - pitchPoint.X, (next.Y - pitchPoint.Y) * 0.1);
-                        if (delta.Width * delta.Width + delta.Height * delta.Height < 64) {
-                            DocManager.Inst.ExecuteCmd(new DeletePitchPointCommand(notesVm.Part, note, index));
-                        }
-                    }
+            // 合并距离按画布像素判断，不能把音高点的毫秒坐标当作刻度。点击不触发合并。
+            if (dragged && index > 0 && index < note.pitch.data.Count - 1 && vm.NotesViewModel.Part is { } part) {
+                Point at = CanvasPosition(pitchPoint);
+                bool Near(PitchPoint neighbor) {
+                    var d = CanvasPosition(neighbor) - at;
+                    return d.X * d.X + d.Y * d.Y < 64;
                 }
+                if (Near(note.pitch.data[index - 1]) || Near(note.pitch.data[index + 1]))
+                    DocManager.Inst.ExecuteCmd(new DeletePitchPointCommand(part, note, index));
             }
             base.End(pointer, point);
         }
         public override void Update(IPointer pointer, Point point) {
+            if (!dragged && point == startPoint) return;
+            dragged = true;
+            point += grabOffset;
             var notesVm = vm.NotesViewModel;
             int partPos = notesVm.Part?.position ?? 0;
             double x = notesVm.Project.timeAxis.TickPosToMsPos(notesVm.PointToTick(point) + partPos);
@@ -1870,6 +1872,7 @@ namespace OpenUtau.App.Views {
         protected override string? commandNameKey => "command.pitch.draw";
         private readonly bool overwrite;
         private readonly bool drawsOverride;
+        private readonly PitchStrokePreview preview;
         double? lastPitch;
         Point lastPoint;
 
@@ -1877,9 +1880,11 @@ namespace OpenUtau.App.Views {
             Control control,
             PianoRollViewModel vm,
             IValueTip valueTip,
+            Polyline previewLine,
             bool overwrite = false) : base(control, vm, valueTip) {
             this.overwrite = overwrite;
             drawsOverride = PitchTarget.DrawsOverride(vm.NotesViewModel);
+            preview = new PitchStrokePreview(vm.NotesViewModel, previewLine);
         }
         public override void Begin(IPointer pointer, Point point) {
             pointer.Capture(control);
@@ -1889,142 +1894,141 @@ namespace OpenUtau.App.Views {
             // "operation was canceled" dialogs).
             DocManager.Inst.StartUndoGroup(commandNameKey, deferValidate: true);
             lastPoint = point;
+            // Final pitch still comes from the previous render phrases until mouse-up.
+            preview.Begin(ThemeManager.FinalPitchPen.Brush ?? ThemeManager.FinalPitchBrush);
+        }
+        public override void End(IPointer pointer, Point point) {
+            preview.Hide();
+            base.End(pointer, point);
         }
         public override void Update(IPointer pointer, Point point) {
+            var notesVm = vm.NotesViewModel;
+            if (notesVm.Part == null) {
+                return;
+            }
+            int tick = notesVm.PointToTick(point);
+            double tone = notesVm.PointToToneDouble(point);
             if (drawsOverride) {
                 // The pitch itself, in cents, wherever it's drawn.
-                if (vm.NotesViewModel.Part != null) {
-                    DocManager.Inst.ExecuteCmd(new SetMaskedCurveCommand(
-                        vm.NotesViewModel.Part,
-                        Core.Format.Ustx.PITO,
-                        vm.NotesViewModel.PointToTick(lastPoint),
-                        (float)(vm.NotesViewModel.PointToToneDouble(lastPoint) * 100),
-                        vm.NotesViewModel.PointToTick(point),
-                        (float)(vm.NotesViewModel.PointToToneDouble(point) * 100), withinPart: true));
+                DocManager.Inst.ExecuteCmd(new SetMaskedCurveCommand(
+                    notesVm.Part, Core.Format.Ustx.PITO,
+                    notesVm.PointToTick(lastPoint), (float)(notesVm.PointToToneDouble(lastPoint) * 100),
+                    tick, (float)(tone * 100), withinPart: true));
+            } else {
+                var samplePoint = notesVm.TickToneToPoint(UMaskedCurve.Snap(tick), tone);
+                // Without a rendered phrase, use the notes' pitch even when overwriting.
+                double? pitch = overwrite ? notesVm.HitTest.SampleOverwritePitch(samplePoint) : null;
+                pitch ??= notesVm.HitTest.SamplePitch(samplePoint);
+                if (pitch == null) {
+                    return;
                 }
-                lastPoint = point;
-                return;
+                DocManager.Inst.ExecuteCmd(new SetCurveCommand(
+                    notesVm.Project, notesVm.Part, Core.Format.Ustx.PITD,
+                    tick, (int)Math.Round(tone * 100 - pitch.Value),
+                    lastPitch == null ? tick : notesVm.PointToTick(lastPoint),
+                    (int)Math.Round(tone * 100 - (lastPitch ?? pitch.Value)), withinPart: true));
+                lastPitch = pitch;
             }
-            int tick = vm.NotesViewModel.PointToTick(point);
-            var samplePoint = vm.NotesViewModel.TickToneToPoint(
-                (int)Math.Round(tick / 5.0) * 5,
-                vm.NotesViewModel.PointToToneDouble(point));
-            double? pitch = overwrite
-                ? vm.NotesViewModel.HitTest.SampleOverwritePitch(samplePoint)
-                : vm.NotesViewModel.HitTest.SamplePitch(samplePoint);
-            // Overwriting needs a rendered phrase to take the base pitch from. Without one (nothing
-            // rendered yet) the notes give the same absolute pitch, instead of drawing nothing.
-            pitch ??= vm.NotesViewModel.HitTest.SamplePitch(samplePoint);
-            if (pitch == null || vm.NotesViewModel.Part == null) {
-                return;
-            }
-            double tone = vm.NotesViewModel.PointToToneDouble(point);
-            DocManager.Inst.ExecuteCmd(new SetCurveCommand(
-                vm.NotesViewModel.Project,
-                vm.NotesViewModel.Part,
-                Core.Format.Ustx.PITD,
-                vm.NotesViewModel.PointToTick(point),
-                (int)Math.Round(tone * 100 - pitch.Value),
-                vm.NotesViewModel.PointToTick(lastPitch == null ? point : lastPoint),
-                (int)Math.Round(tone * 100 - (lastPitch ?? pitch.Value)), withinPart: true));
-            lastPitch = pitch;
+            preview.Append(point, notesVm.Part);
             lastPoint = point;
         }
     }
 
-    /// <summary>
-    /// Draw absolute heard pitch via VPIT: mouse Y is the target pitch.
-    /// Stroke is previewed live as a single-valued curve (one pitch per tick);
-    /// VPIT is computed from base final pitch on mouse-up.
-    /// </summary>
+    /// <summary>Freehand pitch in part coordinates, with one target pitch per tick even when doubling back.</summary>
+    sealed class PitchStrokePreview {
+        private readonly NotesViewModel notesVm;
+        private readonly Polyline previewLine;
+        private readonly SortedDictionary<int, double> curve = new();
+        private (int tick, double cents)? last;
+        public IReadOnlyDictionary<int, double> Curve => curve;
+
+        public PitchStrokePreview(NotesViewModel notesVm, Polyline previewLine) {
+            this.notesVm = notesVm;
+            this.previewLine = previewLine;
+        }
+
+        public void Begin(Avalonia.Media.IBrush brush) {
+            curve.Clear();
+            last = null;
+            previewLine.Stroke = brush;
+            previewLine.StrokeDashArray = null;
+        }
+
+        public void Append(Point point, UVoicePart? clipTo = null) {
+            int tick = notesVm.PointToTick(point);
+            double pitchCents = notesVm.PointToToneDouble(point) * 100;
+            if (last == (tick, pitchCents)) {
+                return;
+            }
+            var (t0, p0) = last ?? (tick, pitchCents);
+            last = (tick, pitchCents);
+            if (clipTo != null && !clipTo.ClipToPart(ref t0, ref p0, ref tick, ref pitchCents)) {
+                return;
+            }
+            t0 = UMaskedCurve.Snap(t0);
+            tick = UMaskedCurve.Snap(tick);
+            int step = Math.Sign(tick - t0) * UCurve.interval;
+            for (int t = t0; t != tick; t += step) {
+                double u = (t - t0) / (double)(tick - t0);
+                curve[t] = p0 + (pitchCents - p0) * u;
+            }
+            curve[tick] = pitchCents;
+
+            var pts = new Points();
+            foreach (var (x, cents) in curve) {
+                pts.Add(notesVm.TickToneToPoint(x, cents / 100.0 - 0.5));
+            }
+            previewLine.Points = pts;
+            previewLine.IsVisible = pts.Count > 1;
+        }
+
+        public void Hide() {
+            previewLine.IsVisible = false;
+            previewLine.Points.Clear();
+            PitchCurveState.ResetPreviewLineStyle(previewLine);
+        }
+    }
+
+    /// <summary>Draw absolute heard pitch via VPIT, computed from base final pitch on mouse-up.</summary>
     class DrawVocoderPitchState : NoteEditState {
         protected override bool ShowValueTip => false;
         protected override string? commandNameKey => "command.pitch.draw";
-        private readonly Polyline previewLine;
-        /// <summary>tick → target pitch cents; always a function of tick (no self-crossing).</summary>
-        private readonly SortedDictionary<int, double> curve = new();
-        private int? lastTick;
-        const int step = 5;
+        private readonly PitchStrokePreview preview;
 
         public DrawVocoderPitchState(
             Control control,
             PianoRollViewModel vm,
             IValueTip valueTip,
             Polyline previewLine) : base(control, vm, valueTip) {
-            this.previewLine = previewLine;
+            preview = new PitchStrokePreview(vm.NotesViewModel, previewLine);
         }
 
         public override void Begin(IPointer pointer, Point point) {
             pointer.Capture(control);
             startPoint = point;
-            curve.Clear();
-            lastTick = null;
-            AppendStroke(point);
-            previewLine.Stroke = ThemeManager.VocoderPitchBrush;
-            previewLine.StrokeDashArray = null; // solid (shared PitchPreviewLine is dashed for other tools)
-            previewLine.IsVisible = true;
-            RefreshPreview();
+            preview.Begin(ThemeManager.VocoderPitchBrush);
+            preview.Append(point);
         }
 
         public override void Update(IPointer pointer, Point point) {
-            if (vm.NotesViewModel.Part == null) {
-                return;
+            if (vm.NotesViewModel.Part != null) {
+                preview.Append(point);
             }
-            AppendStroke(point);
-            RefreshPreview();
         }
 
         public override void End(IPointer pointer, Point point) {
-            AppendStroke(point);
-            ApplyStroke();
-            HidePreview();
-            pointer.Capture(null);
-        }
-
-        static int SnapTick(int tick) => (int)Math.Round(tick / (double)step) * step;
-
-        void AppendStroke(Point point) {
-            var notesVm = vm.NotesViewModel;
-            int tick = SnapTick(notesVm.PointToTick(point));
-            double pitchCents = notesVm.PointToToneDouble(point) * 100;
-            if (lastTick != null && lastTick.Value != tick) {
-                int t0 = lastTick.Value;
-                if (!curve.TryGetValue(t0, out double p0)) {
-                    p0 = pitchCents;
-                }
-                int dt = tick - t0;
-                int dir = Math.Sign(dt);
-                // Fill/overwrite the span (left or right) so the curve stays a
-                // single-valued function of tick — no truncate, or leftward
-                // drawing would delete the points just written.
-                for (int t = t0 + dir * step; dir > 0 ? t < tick : t > tick; t += dir * step) {
-                    double u = (t - t0) / (double)dt;
-                    curve[t] = p0 + (pitchCents - p0) * u;
-                }
+            try {
+                preview.Append(point);
+                ApplyStroke();
+            } finally {
+                preview.Hide();
+                pointer.Capture(null);
             }
-            curve[tick] = pitchCents;
-            lastTick = tick;
-        }
-
-        void RefreshPreview() {
-            var notesVm = vm.NotesViewModel;
-            var pts = new Points();
-            foreach (var (tick, pitchCents) in curve) {
-                pts.Add(notesVm.TickToneToPoint(tick, pitchCents / 100.0 - 0.5));
-            }
-            previewLine.Points = pts;
-        }
-
-        void HidePreview() {
-            previewLine.IsVisible = false;
-            previewLine.Points.Clear();
-            // Restore shared PitchPreviewLine defaults for line / S-curve / sine tools.
-            // ClearValue would wipe the XAML Stroke and leave later previews invisible.
-            PitchCurveState.ResetPreviewLineStyle(previewLine);
         }
 
         void ApplyStroke() {
             var notesVm = vm.NotesViewModel;
+            var curve = preview.Curve;
             if (notesVm.Part == null || curve.Count == 0) {
                 return;
             }
@@ -2194,8 +2198,7 @@ namespace OpenUtau.App.Views {
         }
 
         /// <summary>
-        /// Shared PitchPreviewLine defaults (dashed AccentBrush1). VPIT uses a solid
-        /// vocoder brush and must restore these so curve tools stay visible.
+        /// Restore the dashed preview for line, S-curve and sine tools after freehand drawing.
         /// </summary>
         public static void ResetPreviewLineStyle(Polyline previewLine) {
             previewLine.Stroke = ThemeManager.AccentBrush1;

@@ -1,45 +1,38 @@
-﻿using System;
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using OpenUtau.App.Updates;
 using OpenUtau.App.ViewModels;
+using OpenUtau.Core;
 using OpenUtau.Core.Util;
 using Serilog;
 
 namespace OpenUtau.App.Views {
     public partial class UpdaterDialog : Window {
         public readonly UpdaterViewModel ViewModel;
-        public UpdaterDialog() {
+        public UpdaterDialog() : this(null) { }
+        internal UpdaterDialog(UpdateOffer? available) {
             InitializeComponent();
-            DataContext = ViewModel = new UpdaterViewModel();
+            DataContext = ViewModel = new UpdaterViewModel(available);
         }
 
-        void OnClosing(object sender, WindowClosingEventArgs e) {
-            ViewModel.OnClosing();
-        }
-
-        /// <summary>Whether CheckForUpdate runs. UI tests turn it off to stay offline.</summary>
+        void OnClosing(object sender, WindowClosingEventArgs e) => ViewModel.OnClosing();
         public static bool CheckForUpdateEnabled { get; set; } = true;
 
-        public static void CheckForUpdate(Action<Window> showDialog, Action closeApplication, TaskScheduler scheduler) {
-            if (!CheckForUpdateEnabled) {
-                return;
+        internal static async Task CheckOnStartupAsync(Action<UpdateOffer> show, CancellationToken token) {
+            if (!CheckForUpdateEnabled || !OS.IsWindows() || !Preferences.Default.CheckForUpdatesOnStartup) return;
+            try {
+                await Task.Delay(TimeSpan.FromSeconds(3), token);
+                if (!Preferences.Default.CheckForUpdatesOnStartup) return;
+                var result = await Task.Run(() => UpdateChecks.CheckAsync(token), token);
+                if (result == null) Log.Information("No newer NEXTUTAU update was found.");
+                if (!token.IsCancellationRequested && result != null && Preferences.Default.CheckForUpdatesOnStartup
+                        && result.Version.ToString() != Preferences.Default.SkipUpdate) show(result);
+            } catch (OperationCanceledException) when (token.IsCancellationRequested) {
+            } catch (Exception ex) {
+                Log.Warning(ex, "Background update check failed");
             }
-            Task.Run(async () => await UpdaterViewModel.IsUpdateAvailableQuietlyAsync())
-                .ContinueWith(t => {
-                    if (t.IsCompletedSuccessfully && t.Result) {
-                        var dialog = new UpdaterDialog();
-                        dialog.ViewModel.CloseApplication = closeApplication;
-                        showDialog.Invoke(dialog);
-                    }
-                    if (t.IsFaulted) {
-                        Log.Error(t.Exception, "Failed to check for update");
-                    }
-                }, scheduler).ContinueWith((t2, _) => {
-                    if (t2.IsFaulted) {
-                        Log.Error(t2.Exception, "Failed to check for update");
-                    }
-                }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted);
         }
     }
 }

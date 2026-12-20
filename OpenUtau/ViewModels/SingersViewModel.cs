@@ -538,12 +538,16 @@ namespace OpenUtau.App.ViewModels {
         }
 
         public Task RegenFrq(string[] files, string? method, Action<int> progress) {
-            return Task.Run(() => {
+            return Task.Run(async () => {
+                if (files.Length == 0) {
+                    return;
+                }
                 double stepMs = Frq.kHopSize * 1000.0 / 44100;
                 int count = 0;
                 if (method == "crepe") {
+                    await ModelAssets.EnsureAsync(Core.Analysis.Crepe.Crepe.ModelPath, null, CancellationToken.None);
                     Parallel.For(0, files.Length, new ParallelOptions {
-                        MaxDegreeOfParallelism = Environment.ProcessorCount / 2
+                        MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2)
                     },
                     () => new Core.Analysis.Crepe.Crepe(),
                     (i, loop, crepe) => {

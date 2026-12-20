@@ -46,7 +46,15 @@ namespace OpenUtau.App.Views {
             var mode = original.AllowAnonymous ? Auth.Anonymous : original.KeyEnvironment.Length > 0 ? Auth.Environment : sources[0].Mode;
             KeyMode.ItemsSource = sources;
             KeyMode.SelectedItem = sources.First(source => source.Mode == mode);
+            if (YegouApi.IsManaged(original)) {
+                ChannelEndpointBox.IsReadOnly = true;
+                KeyMode.IsVisible = KeyEnvironmentBox.IsVisible = ChannelKeyBox.IsVisible = AddModelButton.IsVisible = false;
+                AuthLabel.Text = "野狗 API 账号授权";
+                KeyHint.Text = "使用此分组的临时密钥。登录或断开连接请返回模型服务，展开野狗 API。";
+            }
             DeleteChannelButton.IsVisible = existing;
+            var available = AgentModelSync.AvailableModels(original);
+            if (available.Count > 0) ChannelStatus.Text = $"启动时已同步 {available.Count} 个模型，可点击“获取模型列表”查看。";
             RefreshModels();
         }
 
@@ -67,6 +75,7 @@ namespace OpenUtau.App.Views {
             if (name.Length == 0 || !AgentModelCatalog.IsChannelEndpoint(endpoint))
                 throw new ArgumentException("请填写渠道名称和有效的 HTTP(S) Base URL（不含用户名、查询参数或片段）。");
             var draft = original with { Name = name, Endpoint = endpoint, Enabled = ChannelEnabled.IsChecked == true };
+            if (YegouApi.IsManaged(original)) return draft;
             if (KeyMode.SelectedItem is AuthOption { Mode: Auth.Anonymous })
                 return draft with { AllowAnonymous = true, ProtectedKey = "", KeyEnvironment = "" };
             if (KeyMode.SelectedItem is AuthOption { Mode: Auth.Environment }) {
@@ -85,8 +94,10 @@ namespace OpenUtau.App.Views {
             ModelsHeading.Text = $"模型列表（{models.Count}）";
             EmptyModels.IsVisible = models.Count == 0;
             ChannelModelList.ItemsSource = models.Select(model => new ModelRow(model.Id, model.Name,
-                model.Model + (model.ContextWindow > 0 ? $" · {model.ContextWindow:N0} tokens" : "")
-                    + (model.ReasoningEfforts.Count > 0 ? " · 可调思考强度" : "") + (model.Enabled ? "" : " · 已禁用"))).ToArray();
+                model.Model + (model.ContextWindow > 0 ? $" · 上下文 {model.ContextWindow:N0}" : "")
+                    + (model.MaxOutputTokens > 0 ? $" · 输出 {model.MaxOutputTokens:N0}" : "")
+                    + (model.ReasoningEfforts.Count > 0 ? $" · 思考 {AgentModelCatalog.EffortLabel(model.ReasoningEffort)}" : "")
+                    + (model.Enabled ? "" : " · 已禁用"))).ToArray();
         }
         async void OnAddModel(object? sender, RoutedEventArgs e) => await EditModel(null);
         async void OnEditModel(object? sender, RoutedEventArgs e) {
@@ -135,18 +146,25 @@ namespace OpenUtau.App.Views {
             FetchModelsButton.IsEnabled = false;
             try {
                 var channel = ReadChannel(protectKey: false);
-                string key = KeyFor(channel);
-                if (!channel.AllowAnonymous && key.Length == 0) throw new ArgumentException("请先提供该渠道的 API Key，或选择无需密钥。");
-                string baseUrl = channel.Endpoint.TrimEnd('/');
-                const string completion = "/chat/completions";
-                if (baseUrl.EndsWith(completion, StringComparison.OrdinalIgnoreCase)) baseUrl = baseUrl[..^completion.Length];
-                using var request = new HttpRequestMessage(HttpMethod.Get, baseUrl + "/models");
-                if (key.Length > 0) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-                ChannelStatus.Text = "正在获取模型列表…";
-                using var response = await discovery.SendAsync(request, cts.Token);
-                if (!response.IsSuccessStatusCode) { ChannelStatus.Text = $"获取失败：HTTP {(int)response.StatusCode}。也可手动添加模型。"; return; }
-                string json = await response.Content.ReadAsStringAsync(cts.Token);
-                string[] ids = AgentModelDiscovery.Parse(json).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+                string[] ids;
+                if (YegouApi.IsManaged(channel)) {
+                    var groups = await YegouApi.GetGroupsAsync(cts.Token);
+                    var group = groups.FirstOrDefault(g => g.Id == channel.YegouGroupId);
+                    if (group == null || !YegouApi.IsConnectedChannel(channel))
+                        throw new ArgumentException("请检查登录账号和当前分组。");
+                    ids = [.. group.Models.Order(StringComparer.OrdinalIgnoreCase)];
+                } else {
+                    string key = KeyFor(channel);
+                    if (!channel.AllowAnonymous && key.Length == 0) throw new ArgumentException("请先提供该渠道的 API Key，或选择无需密钥。");
+                    string baseUrl = AgentModelConfiguration.BaseEndpoint(channel.Endpoint);
+                    using var request = new HttpRequestMessage(HttpMethod.Get, baseUrl + "/models");
+                    if (key.Length > 0) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+                    ChannelStatus.Text = "正在获取模型列表…";
+                    using var response = await discovery.SendAsync(request, cts.Token);
+                    if (!response.IsSuccessStatusCode) { ChannelStatus.Text = $"获取失败：HTTP {(int)response.StatusCode}。也可手动添加模型。"; return; }
+                    string json = await response.Content.ReadAsStringAsync(cts.Token);
+                    ids = AgentModelDiscovery.Parse(json).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+                }
                 if (closed) return;
                 if (ids.Length == 0) { ChannelStatus.Text = "供应商没有返回可识别的模型 ID。也可手动添加模型。"; return; }
                 var added = models.Select(model => model.Model).OfType<string>().ToHashSet(StringComparer.Ordinal);

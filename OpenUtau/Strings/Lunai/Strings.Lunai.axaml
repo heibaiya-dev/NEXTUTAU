@@ -485,4 +485,15 @@ You can still open it. Unknown fields from the newer format may be ignored, and 
   <system:String x:Key="transport.play">Play</system:String>
   <system:String x:Key="transport.pause">Pause</system:String>
   <system:String x:Key="context.part.openpianorollwindow">Open in Piano Roll Window</system:String>
+  <system:String x:Key="updater.desktop.description">NEXTUTAU will choose the fastest responding download source and verify the package before installation.</system:String>
+  <system:String x:Key="updater.auto">Check for updates on startup</system:String>
+  <system:String x:Key="updater.skip">Skip this version on startup</system:String>
+  <system:String x:Key="updater.setup">Download installer</system:String>
+  <system:String x:Key="updater.restart">Update and restart</system:String>
+  <system:String x:Key="updater.probing">Testing download speed…</system:String>
+  <system:String x:Key="updater.source">Download source · {0}</system:String>
+  <system:String x:Key="updater.nodigest">No trusted checksum is available. See the release page.</system:String>
+  <system:String x:Key="updater.savefirst">Save the project before updating.</system:String>
+  <system:String x:Key="updater.downloaded">Installer verified. Open it in the folder to install.</system:String>
+  <system:String x:Key="updater.failed">The download or verification failed. Try again or visit GitHub.</system:String>
 </ResourceDictionary>

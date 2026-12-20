@@ -1,7 +1,3 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using Microsoft.ML.OnnxRuntime;
 using OpenUtau.Api;
 
 namespace OpenUtau.Core.G2p {
@@ -21,29 +17,8 @@ namespace OpenUtau.Core.G2p {
             "t", "h", "b", "d", "g", "l", "m", "n", "r", "v", "z", "j", "ng", "q",
         };
 
-        private static object lockObj = new object();
-        private static Dictionary<string, int> graphemeIndexes;
-        private static IG2p dict;
-        private static InferenceSession session;
-        private static Dictionary<string, string[]> predCache = new Dictionary<string, string[]>();
+        private static readonly BuiltInPack pack = new("g2p-fr-millefeuille.zip");
 
-        public FrenchMillefeuilleG2p() {
-            lock (lockObj) {
-                if (graphemeIndexes == null) {
-                    graphemeIndexes = graphemes
-                        .Skip(4)
-                        .Select((g, i) => Tuple.Create(g, i))
-                        .ToDictionary(t => t.Item1, t => t.Item2 + 4);
-                    var tuple = LoadPack(Data.Resources.g2p_fr_millefeuille);
-                    dict = tuple.Item1;
-                    session = tuple.Item2;
-                }
-            }
-            GraphemeIndexes = graphemeIndexes;
-            Phonemes = phonemes;
-            Dict = dict;
-            Session = session;
-            PredCache = predCache;
-        }
+        public FrenchMillefeuilleG2p() : base(pack, graphemes, phonemes) { }
     }
 }

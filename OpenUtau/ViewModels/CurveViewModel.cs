@@ -29,7 +29,8 @@ namespace OpenUtau.ViewModels {
         CurveHorizontalShiftTool
     }
 
-    public partial class CurveViewModel : ViewModelBase, ICmdSubscriber {
+    public partial class CurveViewModel : ViewModelBase, ICmdSubscriber, IDisposable {
+        readonly IDisposable selectionSubscription;
         internal NotesViewModel? Notes { get; set; }
         [Reactive] public partial int CurveToolIndex { get; set; } = 1;
 
@@ -39,12 +40,18 @@ namespace OpenUtau.ViewModels {
 
         public CurveViewModel() {
             DocManager.Inst.AddSubscriber(this);
-            MessageBus.Current.Listen<NotesSelectionEvent>()
+            selectionSubscription = MessageBus.Current.Listen<NotesSelectionEvent>()
                 .Subscribe(e => {
                     if ((Notes == null || ReferenceEquals(e.source, Notes.Selection)) && e.selectedNotes.Length > 0) {
                         ClearSelect();
                     }
                 });
+        }
+
+        public void Dispose() {
+            DocManager.Inst.RemoveSubscriber(this);
+            selectionSubscription.Dispose();
+            Notes = null;
         }
 
         public void Select(UExpressionDescriptor descriptor, int startTick, int endTick, UCurve? curve) {

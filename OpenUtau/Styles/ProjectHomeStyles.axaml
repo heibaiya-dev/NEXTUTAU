@@ -1,50 +1,111 @@
 <Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Style Selector="ScrollViewer.homeRail">
-    <Setter Property="Width" Value="224"/>
-    <Setter Property="Padding" Value="12,16,12,8"/>
+    <Setter Property="Width" Value="228"/>
+    <Setter Property="Padding" Value="14,20,14,8"/>
+  </Style>
+  <Style Selector="Grid.libraryBrand">
+    <Setter Property="Margin" Value="6,1,0,24"/>
   </Style>
   <Style Selector="Border.homeSurface">
     <Setter Property="Background" Value="{DynamicResource WorkspaceCardBrush}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/>
-    <Setter Property="BorderThickness" Value="1,1,0,0"/>
-    <Setter Property="CornerRadius" Value="8,0,0,0"/>
-    <Setter Property="Padding" Value="28,24,24,12"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="CornerRadius" Value="16"/>
+    <Setter Property="Margin" Value="0,10,12,12"/>
+    <Setter Property="Padding" Value="26,22,26,12"/>
   </Style>
   <Style Selector="TextBlock.pageHeading">
-    <Setter Property="FontSize" Value="26"/>
+    <Setter Property="FontSize" Value="24"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="TextWrapping" Value="Wrap"/>
   </Style>
-  <Style Selector="TextBlock.secondary, TextBlock.emptyText">
+  <Style Selector="TextBlock.secondary">
     <Setter Property="FontSize" Value="12"/>
     <Setter Property="Foreground" Value="{DynamicResource MutedIconBrush}"/>
   </Style>
   <Style Selector="TextBlock.emptyText">
-    <Setter Property="FontSize" Value="14"/>
+    <Setter Property="FontSize" Value="17"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="TextAlignment" Value="Center"/>
     <Setter Property="TextWrapping" Value="Wrap"/>
   </Style>
-  <Style Selector="PathIcon.emptyGlyph">
-    <Setter Property="Width" Value="28"/>
-    <Setter Property="Height" Value="28"/>
-    <Setter Property="Foreground" Value="{DynamicResource MutedIconBrush}"/>
+  <Style Selector="Border.libraryCount">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+    <Setter Property="CornerRadius" Value="11"/>
+    <Setter Property="Padding" Value="8,2"/>
+  </Style>
+  <Style Selector="Border.libraryCount TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="LineHeight" Value="18"/>
+  </Style>
+  <Style Selector="StackPanel.libraryEmpty">
+    <Setter Property="IsVisible" Value="False"/>
+  </Style>
+  <Style Selector="Grid.homeRecent.noRecents StackPanel.libraryEmpty, Grid.homeTemplates.noTemplates StackPanel.libraryEmpty">
+    <Setter Property="IsVisible" Value="True"/>
+  </Style>
+  <Style Selector="Grid.homeRecent.noRecents Border.libraryColumns, Grid.homeTemplates.noTemplates Border.libraryColumns">
+    <Setter Property="IsVisible" Value="False"/>
+  </Style>
+  <Style Selector="Border.libraryKey">
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/>
+    <Setter Property="Background" Value="{DynamicResource WorkspaceElevatedSurfaceBrush}"/>
+    <Setter Property="CornerRadius" Value="6"/>
+    <Setter Property="Padding" Value="7,2"/>
+  </Style>
+  <Style Selector="Border.libraryKey TextBlock">
+    <Setter Property="FontSize" Value="11"/>
+    <Setter Property="TextAlignment" Value="Center"/>
+  </Style>
+  <Style Selector="Path.libraryIcon">
+    <Setter Property="Width" Value="16"/>
+    <Setter Property="Height" Value="16"/>
+    <Setter Property="Stretch" Value="Uniform"/>
+    <Setter Property="Stroke" Value="{DynamicResource MutedIconBrush}"/>
+    <Setter Property="StrokeThickness" Value="1.5"/>
+    <Setter Property="StrokeLineCap" Value="Round"/>
+    <Setter Property="StrokeJoin" Value="Round"/>
     <Setter Property="HorizontalAlignment" Value="Center"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
   </Style>
   <Style Selector="Button.homeAction, Button.libraryFile">
     <Setter Property="Focusable" Value="True"/>
     <Setter Property="HorizontalAlignment" Value="Stretch"/>
     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-    <Setter Property="MinHeight" Value="36"/>
+    <Setter Property="MinHeight" Value="40"/>
+    <Setter Property="CornerRadius" Value="10"/>
     <Setter Property="FontSize" Value="14"/>
-    <Setter Property="Padding" Value="12,6"/>
+    <Setter Property="Padding" Value="13,6"/>
   </Style>
-  <Style Selector="Button.homeAction PathIcon, ListBox.libraryNav PathIcon">
-    <Setter Property="Width" Value="16"/>
-    <Setter Property="Height" Value="16"/>
+  <Style Selector="Button.homeAction">
+    <Setter Property="Background" Value="{DynamicResource WorkspaceElevatedSurfaceBrush}"/>
+  </Style>
+  <Style Selector="Button.homeAction TextBlock">
+    <Setter Property="FontSize" Value="14"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+  <Style Selector="Button.homeAction Path.libraryIcon">
+    <Setter Property="Stroke" Value="{Binding $parent[Button].Foreground}"/>
+    <Setter Property="RenderTransform" Value="scale(1)"/>
+    <Setter Property="Transitions">
+      <Transitions>
+        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.13" Easing="CubicEaseOut"/>
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Button.homeAction:pointerover Path.libraryIcon">
+    <Setter Property="RenderTransform" Value="scale(1.08)"/>
+  </Style>
+  <Style Selector="Button.homeAction:pressed Path.libraryIcon">
+    <Setter Property="RenderTransform" Value="scale(0.88)"/>
   </Style>
   <Style Selector="Button.homeAction.primary">
     <Setter Property="Background" Value="{DynamicResource FluentAccentBrush}"/>
     <Setter Property="Foreground" Value="{DynamicResource WorkspaceCanvasBrush}"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
   </Style>
   <Style Selector="Button.homeAction.primary:pointerover">
     <Setter Property="Background" Value="{DynamicResource FluentAccentHoverBrush}"/>
@@ -54,12 +115,38 @@
   </Style>
   <Style Selector="Button.libraryFile">
     <Setter Property="Height" Value="NaN"/>
-    <Setter Property="Margin" Value="0,1"/>
-    <Setter Property="MinHeight" Value="56"/>
-    <Setter Property="Padding" Value="12,7"/>
+    <Setter Property="Margin" Value="0,2"/>
+    <Setter Property="MinHeight" Value="60"/>
+    <Setter Property="Padding" Value="11,7"/>
+    <Setter Property="BorderThickness" Value="2"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
   </Style>
-  <Style Selector="Button.libraryFile:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource FluentControlHoverBrush}"/>
+  <Style Selector="Button.libraryFile /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Transitions">
+      <Transitions><BrushTransition Property="Background" Duration="0:0:0.12"/></Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Button.libraryFile:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   Button.libraryFile:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+  </Style>
+  <Style Selector="Button.libraryFile:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FluentControlPressedBrush}"/>
+  </Style>
+  <Style Selector="Path.fileChevron">
+    <Setter Property="Opacity" Value="0.52"/>
+    <Setter Property="RenderTransform" Value="translateX(0px)"/>
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Opacity" Duration="0:0:0.12"/>
+        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.14" Easing="CubicEaseOut"/>
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Button.libraryFile:pointerover Path.fileChevron, Button.libraryFile:focus-visible Path.fileChevron">
+    <Setter Property="Opacity" Value="1"/>
+    <Setter Property="Stroke" Value="{DynamicResource FluentAccentBrush}"/>
+    <Setter Property="RenderTransform" Value="translateX(2px)"/>
   </Style>
   <Style Selector="Button.libraryFile:focus-visible /template/ ContentPresenter#PART_ContentPresenter, Button.homeAction:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="BorderBrush" Value="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
@@ -71,35 +158,56 @@
     <Setter Property="BorderThickness" Value="0"/>
   </Style>
   <Style Selector="ListBox.libraryNav ListBoxItem">
-    <Setter Property="Padding" Value="12,6"/>
-    <Setter Property="Margin" Value="0,1"/>
-    <Setter Property="MinHeight" Value="36"/>
+    <Setter Property="Padding" Value="14,6"/>
+    <Setter Property="Margin" Value="0,2"/>
+    <Setter Property="MinHeight" Value="38"/>
+    <Setter Property="CornerRadius" Value="10"/>
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     <Setter Property="VerticalContentAlignment" Value="Center"/>
     <Setter Property="AutomationProperties.Name" Value="{Binding $self.Content}"/>
     <Setter Property="ToolTip.Tip" Value="{Binding $self.Content}"/>
     <Setter Property="ContentTemplate">
       <DataTemplate>
-        <Grid ColumnDefinitions="Auto,Auto">
-          <Border Width="3" Height="16" CornerRadius="2" HorizontalAlignment="Left" Margin="-11,0,0,0"
-                  Background="{DynamicResource FluentAccentBrush}" IsVisible="{Binding $parent[ListBoxItem].IsSelected}"/>
-          <PathIcon Data="{Binding $parent[ListBoxItem].Tag}"/>
-          <TextBlock Grid.Column="1" Classes="railLabel" Margin="10,0,0,0" FontSize="14" Text="{Binding}"/>
+        <Grid ColumnDefinitions="Auto,*">
+          <Path Classes="libraryIcon" Data="{Binding $parent[ListBoxItem].Tag}"/>
+          <TextBlock Grid.Column="1" Classes="railLabel" Margin="11,0,0,0" FontSize="14" Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
         </Grid>
       </DataTemplate>
     </Setter>
   </Style>
-  <Style Selector="ListBox.libraryNav ListBoxItem:selected">
+  <Style Selector="ListBox.libraryNav ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="10"/>
+    <Setter Property="Transitions">
+      <Transitions><BrushTransition Property="Background" Duration="0:0:0.12"/></Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="ListBox.libraryNav ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
   </Style>
-  <Style Selector="ListBox.libraryNav ListBoxItem:selected PathIcon">
+  <Style Selector="ListBox.libraryNav ListBoxItem:selected Path.libraryIcon">
+    <Setter Property="Stroke" Value="{DynamicResource FluentAccentBrush}"/>
+  </Style>
+  <Style Selector="ListBox.libraryNav ListBoxItem:selected TextBlock.railLabel">
     <Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
   </Style>
   <Style Selector="Grid.compact ScrollViewer.homeRail">
-    <Setter Property="Width" Value="56"/>
-    <Setter Property="Padding" Value="6,12,6,6"/>
+    <Setter Property="Width" Value="60"/>
+    <Setter Property="Padding" Value="9,16,9,6"/>
+  </Style>
+  <Style Selector="Grid.compact Grid.libraryBrand">
+    <Setter Property="Margin" Value="4,0,0,20"/>
+  </Style>
+  <Style Selector="Grid.compact Button.homeAction, Grid.compact ListBox.libraryNav ListBoxItem">
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="HorizontalContentAlignment" Value="Center"/>
+  </Style>
+  <Style Selector="Grid.compact TextBlock.pageHeading">
+    <Setter Property="FontSize" Value="21"/>
   </Style>
   <Style Selector="Grid.compact Border.homeSurface">
     <Setter Property="Padding" Value="14,16,12,8"/>
+    <Setter Property="Margin" Value="0,8,8,8"/>
   </Style>
   <Style Selector="Grid.compact TextBlock.railLabel, Grid.compact TextBlock.fileDate">
     <Setter Property="IsVisible" Value="False"/>

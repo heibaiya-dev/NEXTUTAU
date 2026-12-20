@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.ML.OnnxRuntime;
@@ -101,11 +101,11 @@ namespace OpenUtau.Core.G2p {
         public JapaneseMonophoneG2p() {
             lock (lockObj) {
                 if (graphemeIndexes == null) {
+                    var tuple = LoadPack(ReadDictionaryArchive("g2p-ja-mono.zip"));
                     graphemeIndexes = graphemes
                         .Skip(4)
                         .Select((g, i) => Tuple.Create(g, i))
                         .ToDictionary(t => t.Item1, t => t.Item2 + 4);
-                    var tuple = LoadPack(Data.Resources.g2p_ja_mono);
                     hiragana = tuple.Item1;
                     katakana = tuple.Item1;
                     romaji = tuple.Item1;

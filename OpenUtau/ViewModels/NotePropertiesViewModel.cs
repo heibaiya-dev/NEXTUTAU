@@ -20,8 +20,10 @@ using SharpCompress;
 using OpenUtau.Api;
 
 namespace OpenUtau.App.ViewModels {
-    public partial class NotePropertiesViewModel : ViewModelBase, ICmdSubscriber {
+    public partial class NotePropertiesViewModel : ViewModelBase, ICmdSubscriber, IDisposable {
+        readonly IDisposable selectionSubscription;
         public string Title { get => ThemeManager.GetString("noteproperty") + " (" + selectedNotes.Count + " notes)"; }
+        public int SelectedNoteCount => selectedNotes.Count;
         [Reactive] public partial string Lyric { get; set; } = string.Empty;
         [Reactive] public partial string Tone { get; set; } = string.Empty;
         [Reactive] public partial int Tuning { get; set; }
@@ -99,6 +101,7 @@ namespace OpenUtau.App.ViewModels {
             VibratoPresets = new ObservableCollection<NotePresets.VibratoPreset>(NotePresets.Default.VibratoPresets);
 
             this.WhenAnyValue(vm => vm.ApplyPortamentoPreset)
+                .Skip(1)
                 .WhereNotNull()
                 .Subscribe(portamentoPreset => {
                     if (portamentoPreset != null) {
@@ -115,6 +118,7 @@ namespace OpenUtau.App.ViewModels {
                     }
                 });
             this.WhenAnyValue(vm => vm.ApplyVibratoPreset)
+                .Skip(1)
                 .WhereNotNull()
                 .Subscribe(vibratoPreset => {
                     if (vibratoPreset != null) {
@@ -151,7 +155,7 @@ namespace OpenUtau.App.ViewModels {
                 DocManager.Inst.EndUndoGroup();
             });
 
-            MessageBus.Current.Listen<NotesSelectionEvent>()
+            selectionSubscription = MessageBus.Current.Listen<NotesSelectionEvent>()
                 .Subscribe(e => {
                     if (Notes != null && !ReferenceEquals(e.source, Notes.Selection)) return;
                     if (PanelControlPressed) {
@@ -171,9 +175,19 @@ namespace OpenUtau.App.ViewModels {
             DocManager.Inst.AddSubscriber(this);
         }
 
+        public void Dispose() {
+            DocManager.Inst.RemoveSubscriber(this);
+            selectionSubscription.Dispose();
+            selectedNotes.Clear();
+            Expressions.Clear();
+            Part = null;
+            Notes = null;
+        }
+
         // note -> panel
         private void OnSelectNotes() {
             this.RaisePropertyChanged(nameof(Title));
+            this.RaisePropertyChanged(nameof(SelectedNoteCount));
             ApplyPortamentoPreset = null;
             ApplyVibratoPreset = null;
             PitchCurveShape = -1;
@@ -260,6 +274,7 @@ namespace OpenUtau.App.ViewModels {
                 RefreshPhonemizers();
             } else {
                 this.Part = null;
+                PhonemizerMenuItems = null;
             }
         }
 
@@ -446,11 +461,13 @@ namespace OpenUtau.App.ViewModels {
 
         #region ICmdSubscriber
         public void OnNext(UCommand cmd, bool isUndo) {
-            var note = selectedNotes.FirstOrDefault();
-            if (cmd is TrackChangePhonemizerCommand) {
+            if (cmd is TrackChangePhonemizerCommand change && change.track.TrackNo == Part?.trackNo) {
                 RefreshPhonemizers();
                 this.RaisePropertyChanged(nameof(PhonemizerOverrideText));
             }
+            if (selectedNotes.Count == 0 || cmd is not (NoteCommand or ExpCommand or NotePresetChangedNotification)) return;
+            if (cmd is NoteCommand noteCmd && noteCmd.Part != Part || cmd is ExpCommand expCmd && expCmd.Part != Part) return;
+            var note = selectedNotes.FirstOrDefault();
             if (note == null) { return; }
 
             if (cmd is NoteCommand) {

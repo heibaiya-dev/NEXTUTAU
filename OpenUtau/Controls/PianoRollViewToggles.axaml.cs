@@ -10,6 +10,9 @@ namespace OpenUtau.App.Controls {
 
         public PianoRollViewToggles() {
             InitializeComponent();
+            MainTogglesScroll.ScrollChanged += (_, _) => SyncScrollBarFromViewer();
+            MainTogglesScroll.SizeChanged += (_, _) => SyncScrollBarFromViewer();
+            MainTogglesVScroll.Scroll += OnScrollBarScroll;
             Loaded += OnLoaded;
         }
 
@@ -17,10 +20,6 @@ namespace OpenUtau.App.Controls {
             if (MainTogglesScroll == null || MainTogglesVScroll == null) {
                 return;
             }
-            MainTogglesScroll.ScrollChanged += (_, _) => SyncScrollBarFromViewer();
-            MainTogglesScroll.SizeChanged += (_, _) => SyncScrollBarFromViewer();
-            MainTogglesScroll.LayoutUpdated += (_, _) => SyncScrollBarFromViewer();
-            MainTogglesVScroll.Scroll += OnScrollBarScroll;
             // Content size can settle after first layout (DiffSinger toggles, etc.).
             Dispatcher.UIThread.Post(SyncScrollBarFromViewer, DispatcherPriority.Loaded);
             Dispatcher.UIThread.Post(SyncScrollBarFromViewer, DispatcherPriority.Background);

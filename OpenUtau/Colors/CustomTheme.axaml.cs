@@ -34,8 +34,8 @@ public class CustomTheme {
     }
 
     static CustomTheme() {
+        // App.InitializeTheme lists local and hub themes before loading packages.
         Default = BuiltInThemeLoader.CreateFromBuiltIn("Light", "Custom YAML");
-        ListThemes();
     }
 
     public static void Load(string themeName) {

@@ -10,10 +10,13 @@ using OpenUtau.Core.Ustx;
 namespace OpenUtau.App.Controls {
     public partial class SearchBar : UserControl {
         SearchNoteViewModel? viewModel;
-        private DispatcherTimer? focusTimer;
+        private IDisposable? focusTimer;
         private bool noteMode = true;
 
         public SearchBar() {
+            // The search view model only exists while searching. Never inherit the parent
+            // piano roll's data context while creating or reparenting a hidden search bar.
+            DataContext = null;
             InitializeComponent();
             IsVisible = false;
         }
@@ -35,27 +38,14 @@ namespace OpenUtau.App.Controls {
             }
             IsVisible = true;
             box.SelectAll();
-            focusTimer = new DispatcherTimer(
-                TimeSpan.FromMilliseconds(15),
-                DispatcherPriority.Normal,
-                FocusTimer_Tick);
-            focusTimer.Start();
-        }
-
-        private void FocusTimer_Tick(object? sender, EventArgs e) {
-            box.Focus();
-            if (focusTimer != null) {
-                focusTimer.Tick -= FocusTimer_Tick;
-                focusTimer.Stop();
-                focusTimer = null;
-            }
+            focusTimer = DispatcherTimer.RunOnce(() => box.Focus(), TimeSpan.FromMilliseconds(15), DispatcherPriority.Normal);
         }
 
         public void OnClose(object sender, RoutedEventArgs args) {
             Hide();
         }
 
-        void Hide() {
+        internal void Hide() {
             IsVisible = false;
             if (viewModel != null) {
                 noteMode = viewModel.NoteMode;
@@ -66,8 +56,12 @@ namespace OpenUtau.App.Controls {
         // Each Show() creates a new view model that subscribes to DocManager;
         // a hidden one must stop reacting to part loads.
         void Unsubscribe() {
+            focusTimer?.Dispose();
+            focusTimer = null;
             if (viewModel != null) {
                 DocManager.Inst.RemoveSubscriber(viewModel);
+                viewModel = null;
+                DataContext = null;
             }
         }
 

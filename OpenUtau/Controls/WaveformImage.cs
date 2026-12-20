@@ -62,19 +62,36 @@ namespace OpenUtau.App.Controls {
         private bool bitmapPixelsValid;
         private long lastPaintKey;
         private bool lastNeedsAnotherFrame;
+        private bool editorVisible;
+        private IDisposable? renderSubscription;
+        private IDisposable? themeSubscription;
 
-        public WaveformImage() {
+        internal void SetEditorVisible(bool visible) {
+            editorVisible = visible;
+            UpdateSubscriptions();
+        }
+
+        void UpdateSubscriptions() {
+            bool active = editorVisible && ShowWaveform && TickWidth > ViewConstants.PianoRollTickWidthShowDetails;
+            if (active == (renderSubscription != null)) return;
+            if (!active) {
+                PhraseWaveformCache.Changed -= OnPhraseWaveformCacheChanged;
+                renderSubscription?.Dispose();
+                renderSubscription = null;
+                themeSubscription?.Dispose();
+                themeSubscription = null;
+                bitmap?.Dispose();
+                bitmap = null;
+                bitmapPixelsValid = lastNeedsAnotherFrame = wasRendering = false;
+                bitmapData = Array.Empty<int>();
+                sampleData = Array.Empty<float>();
+                return;
+            }
             PhraseWaveformCache.Changed += OnPhraseWaveformCacheChanged;
-            // The projection payload is not read here; deliveries are repaint signals.
-            RenderView.Inst.Observe(_ => {
-                bitmapPixelsValid = false;
-                RequestRedraw();
-            });
-            MessageBus.Current.Listen<ThemeChangedEvent>()
-                .Subscribe(_ => {
-                    bitmapPixelsValid = false;
-                    RequestRedraw();
-                });
+            renderSubscription = RenderView.Inst.Observe(_ => OnPhraseWaveformCacheChanged());
+            themeSubscription = MessageBus.Current.Listen<ThemeChangedEvent>()
+                .Subscribe(_ => OnPhraseWaveformCacheChanged());
+            CoalescedInvalidate.Request(this);
         }
 
         void OnPhraseWaveformCacheChanged() {
@@ -90,6 +107,9 @@ namespace OpenUtau.App.Controls {
 
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
             base.OnPropertyChanged(change);
+            if (change.Property == ShowWaveformProperty || change.Property == TickWidthProperty) {
+                UpdateSubscriptions();
+            }
             if (change.Property == DataContextProperty ||
                 change.Property == TickWidthProperty ||
                 change.Property == TickOffsetProperty ||
@@ -120,7 +140,7 @@ namespace OpenUtau.App.Controls {
         }
 
         public override void Render(DrawingContext context) {
-            if (DataContext == null || double.IsNaN(((NotesViewModel)DataContext).TickOffset)) {
+            if (renderSubscription == null || DataContext is not NotesViewModel { Part: not null } notes || double.IsNaN(notes.TickOffset)) {
                 return;
             }
             var bitmap = GetBitmap();
@@ -164,7 +184,7 @@ namespace OpenUtau.App.Controls {
                             if (sampleData.Length < sampleCount) {
                                 Array.Resize(ref sampleData, sampleCount);
                             }
-                            Array.Clear(sampleData, 0, sampleData.Length);
+                            Array.Clear(sampleData, 0, sampleCount);
 
                             var planner = PlaybackManager.Inst.MixPlanner;
                             var projection = RenderView.Inst.Current(part);
@@ -233,18 +253,6 @@ namespace OpenUtau.App.Controls {
                             lastPaintKey = paintKey;
                             bitmapPixelsValid = true;
                         }
-                    }
-                } else {
-                    // Zoomed out / waveform off: never keep a stale peaks bitmap from a
-                    // previous close zoom — it freezes relative to the notes.
-                    if (bitmapPixelsValid || lastPaintKey != 0) {
-                        Array.Clear(bitmapData, 0, bitmapData.Length);
-                        using (var frameBuffer = bitmap.Lock()) {
-                            Marshal.Copy(bitmapData, 0, frameBuffer.Address, bitmapData.Length);
-                        }
-                        bitmapPixelsValid = false;
-                        lastPaintKey = 0;
-                        needsAnotherFrame = false;
                     }
                 }
 

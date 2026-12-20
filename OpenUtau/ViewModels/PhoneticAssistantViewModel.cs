@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reactive.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using OpenUtau.Core;
 using OpenUtau.Core.G2p;
 using OpenUtau.Core.Util;
 using ReactiveUI;
@@ -42,7 +45,8 @@ namespace OpenUtau.App.ViewModels {
             new G2pOption(typeof(UkrainianG2p)),
         };
 
-        private Api.G2pPack? g2p;
+        private Lazy<Api.G2pPack>? g2p;
+        private int revision;
 
         public PhoneticAssistantViewModel() {
             G2p = g2ps.FirstOrDefault(x=>x.name == Preferences.Default.PhoneticAssistant) ?? g2ps.First();
@@ -52,27 +56,51 @@ namespace OpenUtau.App.ViewModels {
                 .Subscribe(option => {
                     g2p = null;
                     if (option != null) {
-                        g2p = Activator.CreateInstance(option.klass) as Api.G2pPack;
+                        g2p = new Lazy<Api.G2pPack>(() => (Api.G2pPack)Activator.CreateInstance(option.klass)!);
                         Preferences.Default.PhoneticAssistant = option.name;
                         Preferences.Save();
-                        Refresh();
                     }
+                    _ = RefreshAsync();
                 });
             this.WhenAnyValue(x => x.Grapheme)
-                .Subscribe(_ => Refresh());
+                .Subscribe(text => _ = RefreshAsync());
         }
 
-        private void Refresh() {
-            if (Grapheme == null || g2p == null) {
-                Phonemes = string.Empty;
+        private async Task RefreshAsync() {
+            int request = ++revision;
+            var pack = g2p;
+            var text = Grapheme;
+            Phonemes = string.Empty;
+            if (pack == null || string.IsNullOrWhiteSpace(text)) {
                 return;
             }
-            string[] phonemes = g2p.Query(Grapheme);
-            if (phonemes == null) {
-                Phonemes = string.Empty;
-                return;
+            try {
+                // Avoid downloading a model for a transient prefix while the user is typing.
+                await Task.Delay(180);
+                if (request != revision) {
+                    return;
+                }
+                string[]? phonemes;
+                try {
+                    phonemes = await Task.Run(() => pack.Value.Query(text));
+                } catch (ModelAssetMissingException e) {
+                    if (request != revision) {
+                        return;
+                    }
+                    await ModelAssets.EnsureAsync(e.AssetPath, null, CancellationToken.None);
+                    if (request != revision) {
+                        return;
+                    }
+                    phonemes = await Task.Run(() => pack.Value.Query(text));
+                }
+                if (request == revision && phonemes != null) {
+                    Phonemes = string.Join(' ', phonemes);
+                }
+            } catch (Exception e) {
+                if (request == revision) {
+                    DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(e));
+                }
             }
-            Phonemes = string.Join(' ', phonemes);
         }
     }
 }

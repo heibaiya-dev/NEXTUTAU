@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using OpenUtau.Api;
@@ -86,7 +86,7 @@ namespace OpenUtau.Core.Util {
             if (result == null || result.Length == 0) {
                 return String.Empty;
             }
-            return string.Join(" ", pack.Query(lyric));
+            return string.Join(" ", result);
         }
     }
 
@@ -147,4 +147,3 @@ namespace OpenUtau.Core.Util {
         public UkrainianG2pLyricsHelper() : base(new UkrainianG2p()) { }
     }
 }
-

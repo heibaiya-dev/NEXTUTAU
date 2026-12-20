@@ -71,6 +71,10 @@ namespace OpenUtau.Api {
             /// </summary>
             public PhonemeAttributes[] phonemeAttributes;
 
+            // 从工程快照读取，后台不再遍历编辑器中的音符。
+            internal bool hasManualAlias;
+            internal bool hasWrittenTail;
+
             public override string ToString() => $"\"{lyric}\" pos:{position}";
         }
 

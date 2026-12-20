@@ -256,9 +256,10 @@ namespace OpenUtau.Core.Render {
                 uNotes.Add(notesOf[uNotes.Last()].Next);
             }
 
-            singer = source.Singer;
-            renderer = source.Renderer;
-            wavtool = source.Wavtool;
+            var member = source.MemberVoices?[phraseStart];
+            singer = member?.Singer ?? source.Singer;
+            renderer = member?.Renderer ?? source.Renderer;
+            wavtool = member == null ? source.Wavtool : member.Wavtool;
             timeAxis = source.Axis;
 
             position = source.PartPosition + phrasePhonemes.First().Position;
@@ -383,8 +384,7 @@ namespace OpenUtau.Core.Render {
             // Notes, pitch bends and vibrato, for expression graphs.
             float[]? parametricPitches = source.ExpressionGraph != null ? pitches.ToArray() : null;
             // Mod plus
-            if (source.ModpSupported && source.ClassicSinger != null) {
-                var cSinger = source.ClassicSinger;
+            if ((member?.ModpSupported ?? source.ModpSupported) && singer is ClassicSinger cSinger) {
                 foreach (var phoneme in phrasePhonemes) {
                     var phonemeModp = phoneme.ModpRaw;
                     if (phonemeModp == 0) {
@@ -461,8 +461,10 @@ namespace OpenUtau.Core.Render {
             pitchesBeforeDeviation = pitches.ToArray();
             var pitchCurve = source.Curves.FirstOrDefault(c => c.Abbr == Format.Ustx.PITD);
             if (pitchCurve != null && !pitchCurve.IsEmpty) {
+                var reader = new OpenUtau.Core.Util.PitchCurveReader(pitchCurve.Xs, pitchCurve.Ys,
+                    pitchCurve.Breaks, pitchCurve.DefaultY, pitchStart);
                 for (int i = 0; i < pitches.Length; ++i) {
-                    pitches[i] += pitchCurve.Sample(pitchStart + i * pitchInterval);
+                    pitches[i] += reader.Sample(pitchStart + i * pitchInterval);
                 }
             }
 
@@ -494,6 +496,7 @@ namespace OpenUtau.Core.Render {
 
             for (int d = 0; d < source.CurveDescriptors.Length; ++d) {
                 var descriptor = source.CurveDescriptors[d];
+                if (member != null && !renderer.SupportsExpression(descriptor)) continue;
                 var curve = source.Curves.FirstOrDefault(c => c.Abbr == descriptor.abbr)
                     ?? Pipeline.CurveSource.Empty(
                         descriptor.abbr, source.CurveDescriptorDefaults[d], (float)descriptor.min);

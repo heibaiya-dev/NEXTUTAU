@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Threading;
 using Avalonia;
@@ -18,11 +17,8 @@ namespace OpenUtau.App.Views {
     }
 
     sealed class AssistantChannelModelEditor : Window {
-        readonly TextBox model = new() { PlaceholderText = "例如 deepseek-chat" };
-        readonly TextBox name = new() { PlaceholderText = "留空则使用 API 模型名" };
-        readonly TextBox context = new() { PlaceholderText = "0（未指定）" };
-        readonly TextBox efforts = new() { PlaceholderText = "例如 low, medium, high" };
-        readonly TextBox defaultEffort = new() { PlaceholderText = "留空跟随服务默认" };
+        readonly TextBox model = new() { PlaceholderText = "输入或粘贴模型 ID，自动匹配参数" };
+        readonly ModelProfileFields profile = new();
         readonly TextBox extra = new() { AcceptsReturn = true, MinHeight = 64, MaxHeight = 140, TextWrapping = TextWrapping.Wrap, PlaceholderText = "{}" };
         readonly CheckBox enabled = new() { Content = "启用此模型" };
         readonly CheckBox demote = new() { Content = new TextBlock { Text = "将非首位系统消息转为普通消息", TextWrapping = TextWrapping.Wrap } };
@@ -40,14 +36,12 @@ namespace OpenUtau.App.Views {
             Title = source == null ? "添加模型" : "编辑模型";
             source ??= defaults;
             Width = 502; Height = 580; MinWidth = 390; MinHeight = 345; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            model.Text = source?.Model; name.Text = source?.DisplayName;
-            context.Text = source?.ContextWindow > 0 ? source.ContextWindow.ToString(CultureInfo.InvariantCulture) : "";
-            efforts.Text = source == null ? "" : string.Join(", ", source.ReasoningEfforts);
-            defaultEffort.Text = source?.ReasoningEffort; extra.Text = source?.ExtraBodyJson;
+            model.Text = source?.Model;
+            profile.Bind(model, source ?? new("", "", "", true));
+            extra.Text = source?.ExtraBodyJson;
             enabled.IsChecked = source?.Enabled ?? true; demote.IsChecked = source?.DemoteNonLeadingSystem ?? false;
             var fields = new StackPanel { Spacing = 10, Margin = new Thickness(0,0,5,0), Children = {
-                Field("API 模型名", model), Field("展示名（可选）", name), Field("上下文窗口（tokens）", context),
-                Field("可选思考档位（逗号分隔）", efforts), Field("默认思考档位", defaultEffort), enabled,
+                Field("API 模型名", model), profile, enabled,
                 new Expander { Header = "高级请求设置", Content = new StackPanel { Spacing = 7, Children = { Field("请求体额外 JSON 参数", extra), demote } } },
                 status,
             } };
@@ -86,18 +80,12 @@ namespace OpenUtau.App.Views {
         AgentModelConfiguration Read() {
             string api = model.Text?.Trim() ?? "";
             if (api.Length == 0 || used.Contains(api)) throw new ArgumentException("请填写未在本渠道重复的 API 模型名。");
-            var effortList = AgentModelCatalog.NormalizeEfforts(efforts.Text).Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            var choice = defaultEffort.Text?.Trim();
-            if (!string.IsNullOrEmpty(choice) && !effortList.Contains(choice)) throw new ArgumentException("默认档位必须是模型声明的可选档位之一。");
-            int window = 0;
-            if (!string.IsNullOrWhiteSpace(context.Text) && !int.TryParse(context.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out window))
-                throw new ArgumentException("上下文窗口须为非负整数。");
-            var config = new AgentModelConfiguration("", api, "", enabled.IsChecked == true, string.IsNullOrEmpty(choice) ? null : choice) {
-                Id = id, DisplayName = name.Text?.Trim() ?? "", ContextWindow = window, ReasoningEfforts = effortList,
+            var config = new AgentModelConfiguration("", api, "", enabled.IsChecked == true) {
+                Id = id,
                 ExtraBodyJson = extra.Text?.Trim(), DemoteNonLeadingSystem = demote.IsChecked == true,
             };
             if (!config.HasValidExtraBody) throw new ArgumentException("额外请求参数须为 JSON 对象。");
-            return config;
+            return profile.Apply(config);
         }
         protected override void OnClosed(EventArgs e) { closed = true; cancelTest?.Cancel(); base.OnClosed(e); }
     }

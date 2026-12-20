@@ -1,0 +1,135 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Scope the transport to the main toolbar. A docked editor owns its own controls. -->
+  <Style Selector="Grid#IntegratedToolbar Menu > MenuItem">
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="Padding" Value="7,0"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Menu > MenuItem:selected /template/ Border#PART_LayoutRoot">
+    <Setter Property="CornerRadius" Value="7"/>
+    <Setter Property="Background" Value="{DynamicResource TransportToolbarOffHoverBrush}"/>
+  </Style>
+  <Style Selector="Button#AssistantToggleButton /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="14"/>
+    <Setter Property="Background" Value="{DynamicResource WorkspaceElevatedSurfaceBrush}"/>
+  </Style>
+  <Style Selector="Button#AssistantToggleButton.active TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/>
+  </Style>
+  <Style Selector="Button#AssistantToggleButton.active /template/ ContentPresenter#PART_ContentPresenter,
+                   Button#AssistantToggleButton:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+  </Style>
+
+  <!-- Animate the glyph inside each button, leaving its hit target and focus bounds fixed. -->
+  <Style Selector="Grid#IntegratedToolbar Viewbox, Button.trackAdderChip PathIcon">
+    <Setter Property="RenderTransform" Value="scale(1)"/>
+    <Setter Property="Transitions">
+      <Transitions>
+        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.13" Easing="CubicEaseOut"/>
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Button:pointerover Viewbox, Grid#IntegratedToolbar ToggleButton:pointerover Viewbox,
+                   Button.trackAdderChip:pointerover PathIcon">
+    <Setter Property="RenderTransform" Value="scale(1.08)"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Button:pressed Viewbox, Grid#IntegratedToolbar ToggleButton:pressed Viewbox,
+                   Button.trackAdderChip:pressed PathIcon">
+    <Setter Property="RenderTransform" Value="scale(0.88)"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Button.transportChip /template/ ContentPresenter#PART_ContentPresenter,
+                   Grid#IntegratedToolbar ToggleButton.transportChip /template/ ContentPresenter#PART_ContentPresenter,
+                   Button#AssistantToggleButton /template/ ContentPresenter#PART_ContentPresenter,
+                   Button.trackAdderChip /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.12"/>
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Button.transportChip /template/ ContentPresenter#PART_ContentPresenter,
+                   Grid#IntegratedToolbar ToggleButton.transportChip /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="16"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Button.transportChip:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   Grid#IntegratedToolbar ToggleButton.transportChip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource TransportToolbarOffHoverBrush}"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Button.transportChip:pointerover Path.filled">
+    <Setter Property="Fill" Value="{DynamicResource FluentAccentBrush}"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Button.playPauseChip /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentBrush}"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Button.playPauseChip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentHoverBrush}"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Button.playPauseChip:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SystemAccentColorDark1Brush}"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Button.playPauseChip Path.filled">
+    <Setter Property="Fill" Value="{DynamicResource WorkspaceCardBrush}"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Path.metronomeOutline, Grid#IntegratedToolbar Path.playbackClock">
+    <Setter Property="Stroke" Value="{DynamicResource MutedIconBrush}"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar ToggleButton.metronomeChip:checked /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar ToggleButton.metronomeChip:checked Path.metronomeOutline,
+                   Grid#IntegratedToolbar ToggleButton.metronomeChip:pointerover Path.metronomeOutline,
+                   Grid#IntegratedToolbar Border.appTopBarTimerStrip.playing Path.playbackClock">
+    <Setter Property="Stroke" Value="{DynamicResource FluentAccentBrush}"/>
+  </Style>
+
+  <Style Selector="Grid#IntegratedToolbar Border.appTopBarValueStrip">
+    <Setter Property="CornerRadius" Value="9"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Border.transportStripCell">
+    <Setter Property="Padding" Value="8,0"/>
+    <Setter Property="MinHeight" Value="0"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar TextBlock.appTopBarLabel">
+    <Setter Property="FontSize" Value="14"/>
+    <Setter Property="FontWeight" Value="Medium"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Border.appTopBarTimerStrip">
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Background" Value="Transparent"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Border.transportStripCell, Grid#IntegratedToolbar Border.appTopBarTimerStrip">
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.12"/>
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Border.transportStripCell:pointerover,
+                   Grid#IntegratedToolbar Border.appTopBarTimerStrip.playing">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+  </Style>
+  <Style Selector="Grid#IntegratedToolbar Border.appTopBarTimerStrip.playing TextBlock,
+                   Grid#IntegratedToolbar Border.transportStripCell:pointerover TextBlock.appTopBarLabel">
+    <Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/>
+  </Style>
+
+  <!-- Align with the track heading so the action remains readable beside the narrow-window overlay. -->
+  <Style Selector="Button.trackAdderChip /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="HorizontalContentAlignment" Value="Left"/>
+    <Setter Property="Padding" Value="4,0"/>
+    <Setter Property="CornerRadius" Value="8"/>
+    <Setter Property="Background" Value="{DynamicResource WorkspaceCardBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+  </Style>
+  <Style Selector="Button.trackAdderChip PathIcon">
+    <Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/>
+  </Style>
+  <Style Selector="Button.trackAdderChip:pointerover TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/>
+  </Style>
+  <Style Selector="Button.trackAdderChip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+  </Style>
+</Styles>

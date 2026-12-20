@@ -384,21 +384,9 @@ namespace OpenUtau.App.ViewModels.Assistant {
             token.ThrowIfCancellationRequested();
             StatusText = "正在下载 RMVPE 模型…";
             try {
-                List<OpenUtau.Core.RegistrySoftware> registry;
-                try {
-                    registry = await OpenUtau.Core.PackageManager.Inst.FetchRegistryAsync(token);
-                } catch (OperationCanceledException) {
-                    throw;
-                } catch (Exception e) {
-                    // The registry is on GitHub Pages, which isn't reachable from every network:
-                    // RMVPE has a built-in entry, so the download doesn't depend on it.
-                    Serilog.Log.Warning(e, "RMVPE: package registry unreachable, using the built-in entry");
-                    registry = new List<OpenUtau.Core.RegistrySoftware>();
-                }
-                var package = registry.FirstOrDefault(s => s.id == "rmvpe") ?? OpenUtau.Core.PackageManager.BuiltinRmvpe;
-                await OpenUtau.Core.PackageManager.Inst.InstallAsync(package, new System.Progress<int>(p => {
-                    Progress = p;
-                    if (p == 100 && !token.IsCancellationRequested && StatusText == "正在下载 RMVPE 模型…") {
+                await OpenUtau.Core.ModelAssets.EnsureAsync("rmvpe", new System.Progress<double>(p => {
+                    Progress = p * 100;
+                    if (p >= .97 && !token.IsCancellationRequested && StatusText == "正在下载 RMVPE 模型…") {
                         StatusText = "正在校验并安装 RMVPE 模型…";
                     }
                 }), token);
@@ -413,8 +401,9 @@ namespace OpenUtau.App.ViewModels.Assistant {
             return true;
         }
 
-        void RefreshEngineStatus() {
+        internal void RefreshEngineStatus() {
             engineReady = RmvpeTranscriber.IsInstalled();
+            this.RaisePropertyChanged(nameof(SeparationEngineText));
             this.RaisePropertyChanged(nameof(EngineText));
             this.RaisePropertyChanged(nameof(IsEngineReady));
             this.RaisePropertyChanged(nameof(IsEngineMissing));

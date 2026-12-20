@@ -123,11 +123,16 @@ namespace OpenUtau.Core.Ustx {
         static List<Phonemizer.PhonemeAttributes> attributesBuffer = new List<Phonemizer.PhonemeAttributes>();
         internal Phonemizer.Note ToPhonemizerNote(UTrack track, UPart part) {
             string lrc = lyric;
-            string phoneticHint = null;
-            lrc = phoneticHintPattern.Replace(lrc, match => {
-                phoneticHint = match.Groups[1].Value;
-                return "";
-            });
+            string? phoneticHint = null;
+            if (lrc.Contains('[')) {
+                // Avoid allocating a regex callback for ordinary lyrics.
+                string? hint = null;
+                lrc = phoneticHintPattern.Replace(lrc, match => {
+                    hint = match.Groups[1].Value;
+                    return "";
+                });
+                phoneticHint = hint;
+            }
             attributesBuffer.Clear();
             foreach (var exp in phonemeExpressions) {
                 if (exp.abbr != Format.Ustx.VEL &&
@@ -166,6 +171,7 @@ namespace OpenUtau.Core.Ustx {
                 position = part.position + position,
                 duration = duration,
                 phonemeAttributes = attributes,
+                hasManualAlias = phonemeOverrides.Any(o => !string.IsNullOrWhiteSpace(o.phoneme)),
             };
         }
 

@@ -9,7 +9,7 @@
         x:Class="OpenUtau.App.Views.PreferencesDialog"
         Title="{DynamicResource prefs.caption}"
         WindowStartupLocation="CenterScreen"
-        Width="820" Height="560" Background="{DynamicResource WorkspaceCanvasBrush}">
+        Width="880" Height="640" MinWidth="640" MinHeight="410" Background="{DynamicResource WorkspaceCanvasBrush}">
   <Window.Resources>
     <vm:CultureNameConverter x:Key="cultureNameConverter"/>
     <vm:AutosaveIntervalConverter x:Key="autosaveIntervalConverter"/>
@@ -58,9 +58,10 @@
       <Setter Property="Padding" Value="0"/>
     </Style>
     <Style Selector="ListBox.prefsDrawer ListBoxItem">
-      <Setter Property="Height" Value="40"/>
-      <Setter Property="MinHeight" Value="40"/>
-      <Setter Property="Padding" Value="12,0"/>
+      <Setter Property="Height" Value="37"/>
+      <Setter Property="MinHeight" Value="37"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Padding" Value="14,0"/>
       <Setter Property="Margin" Value="4,2"/>
       <Setter Property="CornerRadius" Value="6"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
@@ -73,7 +74,9 @@
       <Setter Property="Background" Value="{DynamicResource MenuFlyoutItemBackgroundPressed}"/>
     </Style>
     <Style Selector="ListBox.prefsDrawer ListBoxItem:selected">
-      <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListAccentLowBrush}"/>
+      <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/>
     </Style>
     <Style Selector="ListBox.prefsDrawer ListBoxItem:selected:pointerover,
                      ListBox.prefsDrawer ListBoxItem:selected:pressed">
@@ -91,6 +94,8 @@
              ScrollViewer.VerticalScrollBarVisibility="Auto">
       <ListBoxItem Content="{DynamicResource prefs.general}"/>
       <ListBoxItem x:Name="AgentsPageItem" Content="Agents"/>
+      <ListBoxItem x:Name="PhonemizerExtensionItem" Content="音素器扩展"/>
+      <ListBoxItem x:Name="NuSingerItem" Content="NU 聚合声库"/>
       <ListBoxItem Content="{DynamicResource prefs.shortcuts}"/>
       <ListBoxItem Content="{DynamicResource prefs.playback}"/>
       <ListBoxItem Content="{DynamicResource prefs.paths}"/>
@@ -163,14 +168,38 @@
         </StackPanel>
 
         <!-- Agents -->
-        <StackPanel Spacing="10">
-          <TextBlock Text="模型服务" FontWeight="SemiBold" Margin="0,6,0,0"/>
-          <TextBlock Text="管理供应商、模型和默认思考强度。" TextWrapping="Wrap"/>
-          <Button x:Name="AgentModelsButton" Content="管理模型…" MinHeight="40" Click="OpenAgentModels"/>
-          <TextBlock Text="技能与 MCP" FontWeight="SemiBold" Margin="0,12,0,0"/>
-          <TextBlock Text="编辑本机技能、连接 MCP 服务，或设置网络搜索和网页读取权限。" TextWrapping="Wrap"/>
-          <Button x:Name="AgentExtensionsButton" Content="管理技能与 MCP…" MinHeight="40" Click="OpenAgentExtensions"/>
+        <StackPanel Spacing="12">
+          <StackPanel.Styles>
+            <Style Selector="Button">
+              <Setter Property="Height" Value="NaN"/><Setter Property="HorizontalAlignment" Value="Stretch"/>
+              <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="16,15"/>
+              <Setter Property="CornerRadius" Value="12"/>
+            </Style>
+          </StackPanel.Styles>
+          <Button x:Name="AgentModelsButton" Click="OpenAgentModels" AutomationProperties.Name="管理模型">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+              <PathIcon Data="M0 3H6V1H8V3H18V5H8V7H6V5H0Z M0 12H11V10H13V12H18V14H13V16H11V14H0Z" Width="18" Height="18" Foreground="{DynamicResource FluentAccentBrush}"/>
+              <StackPanel Grid.Column="1" Spacing="4">
+                <TextBlock Text="模型服务" FontWeight="SemiBold" FontSize="15"/>
+                <TextBlock Text="管理供应商、模型和默认思考强度。" TextWrapping="Wrap" Opacity="0.75"/>
+              </StackPanel>
+              <PathIcon Grid.Column="2" Width="9" Height="13" Data="M1 0L8 7L1 14L0 13L6 7L0 1Z"/>
+            </Grid>
+          </Button>
+          <Button x:Name="AgentExtensionsButton" Click="OpenAgentExtensions" AutomationProperties.Name="管理技能与 MCP">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+              <PathIcon Data="M0 0H8V8H0Z M11 0H19V8H11Z M0 11H8V19H0Z M14 11H16V14H19V16H16V19H14V16H11V14H14Z" Width="18" Height="18" Foreground="{DynamicResource FluentAccentBrush}"/>
+              <StackPanel Grid.Column="1" Spacing="4">
+                <TextBlock Text="技能与 MCP" FontWeight="SemiBold" FontSize="15"/>
+                <TextBlock Text="编辑本机技能、连接 MCP 服务，管理搜索和网页读取权限。" TextWrapping="Wrap" Opacity="0.75"/>
+              </StackPanel>
+              <PathIcon Grid.Column="2" Width="9" Height="13" Data="M1 0L8 7L1 14L0 13L6 7L0 1Z"/>
+            </Grid>
+          </Button>
         </StackPanel>
+
+        <views:PhonemizerExtensionPage/>
+        <views:NuSingerPage/>
 
         <!-- Shortcuts -->
         <Grid RowDefinitions="Auto, Auto, Auto, *">

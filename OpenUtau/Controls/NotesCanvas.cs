@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reactive.Disposables;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Avalonia;
@@ -22,6 +23,24 @@ using ReactiveUI;
 namespace OpenUtau.App.Controls {
     class NotesCanvas : Control {
         internal NotesViewModel? EditorNotes { get; set; }
+        // Recent Agent edits are a view-local overlay. They never set UNote.Selected, change
+        // the playback highlight or mark notes from another part drawn in the same viewport.
+        readonly HashSet<UNote> trackedNotes = new(ReferenceEqualityComparer.Instance);
+        readonly List<Rect> trackedRects = new();
+        UVoicePart? trackedPart;
+        static readonly IPen trackedOutline = new Pen(new ImmutableSolidColorBrush(Color.Parse("#DA6500")), 2.2);
+        static readonly IPen trackedOutlineDark = new Pen(new ImmutableSolidColorBrush(Color.Parse("#FFCE60")), 2.2);
+        static readonly IPen trackedHalo = new Pen(new ImmutableSolidColorBrush(Color.Parse("#50FFB021")), 5);
+        static readonly IBrush trackedTint = new ImmutableSolidColorBrush(Color.Parse("#34FFB42C"));
+
+        internal bool IsTrackedNote(UNote note) => Part != null && ReferenceEquals(Part, trackedPart) && trackedNotes.Contains(note);
+
+        internal void HighlightEdits(UVoicePart? part, IEnumerable<UNote> notes) {
+            trackedPart = part;
+            trackedNotes.Clear();
+            trackedNotes.UnionWith(notes);
+            InvalidateVisual();
+        }
         /// <summary>Recognized 2–4 letter codes in phonemizer tags (e.g. "EN VCCV") or as standalone tokens.</summary>
         static readonly HashSet<string> KnownLangCodes = new(StringComparer.OrdinalIgnoreCase) {
             "EN", "JA", "ZH", "KO", "ES", "IT", "FR", "DE", "PT", "RU", "UA", "UK",
@@ -178,7 +197,7 @@ namespace OpenUtau.App.Controls {
             AvaloniaProperty.Register<NotesCanvas, bool>(nameof(PitchFocusDim));
 
         const double PitchFocusNoteOpacity = 0.2;
-        const double PitchFocusFinalPitchThickness = 1.5;
+        const double PitchFocusFinalPitchThickness = 1.8;
         const double PitchFocusPhonemeGuideOpacity = 0.2;
         const double PitchFocusCenterLineOpacity = 0.5;
 
@@ -281,6 +300,8 @@ namespace OpenUtau.App.Controls {
 
         private bool showGhostNotes = true;
         private List<UPart> partsOnOtherTracks = new List<UPart>();
+        private readonly CompositeDisposable subscriptions = new();
+        private bool editorVisible;
 
         public NotesCanvas() {
             ClipToBounds = true;
@@ -291,38 +312,61 @@ namespace OpenUtau.App.Controls {
             hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000.0 / 60.0) };
             hoverTimer.Tick += (_, _) => UpdateHoverGlow();
 
-            MessageBus.Current.Listen<NotesRefreshEvent>()
-                .Subscribe(_ => CoalescedInvalidate.Request(this));
+            this.WhenAnyValue(x => x.Part).Subscribe(_ => {
+                if (trackedPart != null && trackedPart != Part) HighlightEdits(null, []);
+                ResetAnimations();
+                RefreshGhostNotes();
+            });
+        }
+
+        internal void SetEditorVisible(bool visible) {
+            if (editorVisible == visible) return;
+            editorVisible = visible;
+            if (!visible) {
+                subscriptions.Clear();
+                ResetAnimations();
+                partsOnOtherTracks.Clear();
+                selectedNotes.Clear();
+                return;
+            }
+            if (EditorNotes != null) {
+                selectedNotes.UnionWith(EditorNotes.Selection);
+                selectedNotes.UnionWith(EditorNotes.Selection.TempSelectedNotes);
+            }
+            RefreshGhostNotes();
+            subscriptions.Add(MessageBus.Current.Listen<NotesRefreshEvent>()
+                .Subscribe(_ => CoalescedInvalidate.Request(this)));
             // Phrase rebuilds land after the refresh events, so also repaint when
             // fresh render projections are delivered (the final pitch polyline
             // follows phrase grouping).
-            OpenUtau.Core.Render.RenderView.Inst.Observe(_ => CoalescedInvalidate.Request(this));
-            MessageBus.Current.Listen<NotesSelectionEvent>()
+            subscriptions.Add(RenderView.Inst.Observe(_ => CoalescedInvalidate.Request(this)));
+            subscriptions.Add(MessageBus.Current.Listen<NotesSelectionEvent>()
                 .Subscribe(e => {
                     if (EditorNotes != null && !ReferenceEquals(e.source, EditorNotes.Selection)) return;
                     selectedNotes.Clear();
                     selectedNotes.UnionWith(e.selectedNotes);
                     selectedNotes.UnionWith(e.tempSelectedNotes);
                     CoalescedInvalidate.Request(this);
-                });
-            MessageBus.Current.Listen<PartRefreshEvent>()
-                .Subscribe(_ => RefreshGhostNotes());
-            MessageBus.Current.Listen<ThemeChangedEvent>()
-                .Subscribe(_ => CoalescedInvalidate.Request(this));
-            this.WhenAnyValue(x => x.Part)
-                .Subscribe(_ => {
-                    RefreshGhostNotes();
-                    hoverNote = null;
-                    fadingHoverNote = null;
-                    hoverGlow = 0;
-                    hoverFadeGlow = 0;
-                    hoverTimer.Stop();
-                });
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<PartRefreshEvent>()
+                .Subscribe(_ => RefreshGhostNotes()));
+            subscriptions.Add(MessageBus.Current.Listen<ThemeChangedEvent>()
+                .Subscribe(_ => CoalescedInvalidate.Request(this)));
+        }
+
+        void ResetAnimations() {
+            hoverTimer.Stop();
+            highlightTimer.Stop();
+            hoverNote = fadingHoverNote = activePlaybackNote = fadingPlaybackNote = null;
+            hoverGlow = hoverFadeGlow = activeHighlight = fadingHighlight = 0;
+            playbackSeekPending = true;
         }
 
         void RefreshGhostNotes() {
+            if (!editorVisible) return;
             showGhostNotes = Convert.ToBoolean(Preferences.Default.ShowGhostNotes);
             if (Part == null || !showGhostNotes) {
+                partsOnOtherTracks.Clear();
                 CoalescedInvalidate.Request(this);
                 return;
             }
@@ -487,6 +531,7 @@ namespace OpenUtau.App.Controls {
             new Rect(leftTop.X - d, leftTop.Y - d, size.Width + d * 2, size.Height + d * 2);
 
         private void UpdatePlaybackHighlight(bool seek) {
+            if (!editorVisible) return;
             var now = DateTime.UtcNow;
             float dt = (float)Math.Clamp((now - highlightLastFrame).TotalSeconds, 0, 0.1);
             highlightLastFrame = now;
@@ -597,6 +642,7 @@ namespace OpenUtau.App.Controls {
             }
             renderPassActive = true;
             try {
+                trackedRects.Clear();
                 double leftTick = TickOffset - 480;
                 double rightTick = TickOffset + Bounds.Width / TickWidth + 480;
                 bool hidePitch = viewModel.TickWidth <= ViewConstants.PianoRollTickWidthShowDetails * 0.5;
@@ -702,6 +748,16 @@ namespace OpenUtau.App.Controls {
                         }
                     }
                 }
+                // Draw last so pitch editing's dimmed layer cannot hide the edited block.
+                // Use the actual body bounds, including microtones and playback bounce.
+                if (trackedRects.Count > 0) {
+                    var outline = ThemeManager.IsDarkMode ? trackedOutlineDark : trackedOutline;
+                    foreach (var body in trackedRects) {
+                        double radius = Math.Min(noteCornerRadius + 1, body.Height / 2);
+                        context.DrawRectangle(null, trackedHalo, body.Inflate(1.5), radius, radius);
+                        context.DrawRectangle(trackedTint, outline, body, radius, radius);
+                    }
+                }
             } finally {
                 renderPassActive = false;
             }
@@ -759,6 +815,9 @@ namespace OpenUtau.App.Controls {
             size = size.WithWidth(size.Width - 1).WithHeight(Math.Floor(size.Height));
             leftTop += GetPlaybackBounceOffset(note);
             Point rightBottom = new Point(leftTop.X + size.Width, leftTop.Y + size.Height);
+            if (trackedNotes.Count != 0 && ReferenceEquals(part, Part) && IsTrackedNote(note)) {
+                trackedRects.Add(new Rect(leftTop, new Size(Math.Max(2, size.Width), size.Height)));
+            }
             bool hasError = note.Error;
             if (!hasError && part.phonemes != null) {
                 int phonemeCount = 0;
@@ -1236,32 +1295,42 @@ namespace OpenUtau.App.Controls {
             double? thickness = null) {
             IPen pen = ThemeManager.FinalPitchPen!;
             if (thickness.HasValue && pen.Brush != null) {
-                pen = new Pen(pen.Brush, thickness.Value);
+                pen = new Pen(pen.Brush, thickness.Value) { LineJoin = PenLineJoin.Round };
             }
-            lock (Part!) {
-                foreach (var phrase in Part!.renderPhrases) {
+            if (Part == null) return;
+            bool hasPitch = false;
+            var geometry = new StreamGeometry();
+            lock (Part) {
+                using var path = geometry.Open();
+                foreach (var phrase in Part.renderPhrases) {
                     if (phrase.position - Part.position > rightTick || phrase.end - Part.position < leftTick) {
                         continue;
                     }
                     int pitchStart = phrase.position - phrase.leading - Part.position;
-                    int startIdx = (int)Math.Max(0, (leftTick - pitchStart) / 5);
-                    int endIdx = (int)Math.Min(phrase.pitches.Length, (rightTick - pitchStart) / 5 + 1);
-                    if (endIdx <= startIdx) {
-                        continue;
-                    }
-                    points.Clear();
-                    for (int i = startIdx; i < endIdx; ++i) {
-                        int t = pitchStart + i * 5;
-                        float p = phrase.pitches[i];
-                        points.Add(viewModel.TickToneToPoint(t, p / 100 - 0.5));
-                    }
-                    if (points.Count < 2) {
-                        continue;
-                    }
-                    var polyline = new PolylineGeometry(points.ToArray(), false);
-                    context.DrawGeometry(null, pen, polyline);
+                    int startIdx = (int)Math.Max(0, (leftTick - pitchStart) / UCurve.interval);
+                    int endIdx = (int)Math.Min(phrase.pitches.Length, (rightTick - pitchStart) / UCurve.interval + 2);
+                    if (endIdx - startIdx < 2) continue;
+                    AppendPitch(path, viewModel, phrase.pitches, null, pitchStart, startIdx, endIdx);
+                    hasPitch = true;
                 }
             }
+            if (hasPitch) context.DrawGeometry(null, pen, geometry);
+        }
+
+        // One figure per continuous run. Flat interiors need no intermediate vertices.
+        static void AppendPitch(StreamGeometryContext path, NotesViewModel vm, float[] pitch, float[]? vocoder,
+                int start, int from, int to) {
+            float Cents(int i) => pitch[i] + (vocoder == null ? 0 : vocoder[i]);
+            Point At(int i, float cents) => vm.TickToneToPoint(start + i * UCurve.interval, cents / 100 - .5);
+            float previous = Cents(from);
+            path.BeginFigure(At(from, previous), false);
+            for (int i = from + 1; i < to; i++) {
+                float cents = Cents(i);
+                if (cents == previous && i + 1 < to && Cents(i + 1) == cents) continue;
+                path.LineTo(At(i, cents));
+                previous = cents;
+            }
+            path.EndFigure(false);
         }
 
         /// <summary>
@@ -1288,7 +1357,10 @@ namespace OpenUtau.App.Controls {
             double w = thickness ?? 1.5;
             var pen = new Pen(brush, w) { LineJoin = PenLineJoin.Round };
             const float eps = 0.5f; // half a cent — ignore empty/default samples
+            bool hasPitch = false;
+            var geometry = new StreamGeometry();
             lock (Part) {
+                using var path = geometry.Open();
                 foreach (var phrase in Part.renderPhrases) {
                     if (phrase.vocoderPitch == null || phrase.vocoderPitch.Length == 0) {
                         continue;
@@ -1304,7 +1376,6 @@ namespace OpenUtau.App.Controls {
                     if (endIdx <= startIdx) {
                         continue;
                     }
-                    points.Clear();
                     int runStart = -1;
                     void FlushSegment(int runEndExclusive) {
                         // Drop first/last samples of each non-zero run — those are
@@ -1314,21 +1385,10 @@ namespace OpenUtau.App.Controls {
                         }
                         int drawStart = runStart + 1;
                         int drawEnd = runEndExclusive - 1; // exclusive → last interior is drawEnd-1
-                        if (drawEnd - drawStart < 2) {
-                            runStart = -1;
-                            points.Clear();
-                            return;
+                        if (drawEnd - drawStart >= 2) {
+                            AppendPitch(path, viewModel, phrase.pitches, phrase.vocoderPitch, pitchStart, drawStart, drawEnd);
+                            hasPitch = true;
                         }
-                        points.Clear();
-                        for (int i = drawStart; i < drawEnd; ++i) {
-                            int t = pitchStart + i * 5;
-                            float p = phrase.pitches[i] + phrase.vocoderPitch[i];
-                            points.Add(viewModel.TickToneToPoint(t, p / 100 - 0.5));
-                        }
-                        if (points.Count >= 2) {
-                            context.DrawGeometry(null, pen, new PolylineGeometry(points.ToArray(), false));
-                        }
-                        points.Clear();
                         runStart = -1;
                     }
                     for (int i = startIdx; i < endIdx; ++i) {
@@ -1344,6 +1404,7 @@ namespace OpenUtau.App.Controls {
                     FlushSegment(endIdx);
                 }
             }
+            if (hasPitch) context.DrawGeometry(null, pen, geometry);
         }
     }
 }

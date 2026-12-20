@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reactive.Disposables;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -79,35 +80,52 @@ namespace OpenUtau.App.Controls {
         private Geometry circleGeometry;
         private string? cachedFillBrushKey;
         private IBrush? cachedFillBrush;
+        private readonly CompositeDisposable subscriptions = new();
 
         public ExpressionCanvas() {
             ClipToBounds = true;
             pointGeometry = new EllipseGeometry(new Rect(-2.5, -2.5, 5, 5));
             circleGeometry = new EllipseGeometry(new Rect(-4.5, -4.5, 9, 9));
-            MessageBus.Current.Listen<NotesRefreshEvent>()
-                .Subscribe(_ => CoalescedInvalidate.Request(this));
-            MessageBus.Current.Listen<NotesSelectionEvent>()
+        }
+
+        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
+            base.OnAttachedToVisualTree(e);
+            if (EditorNotes != null) {
+                selectedNotes.UnionWith(EditorNotes.Selection);
+                selectedNotes.UnionWith(EditorNotes.Selection.TempSelectedNotes);
+            }
+            subscriptions.Add(MessageBus.Current.Listen<NotesRefreshEvent>()
+                .Subscribe(_ => { if (IsEffectivelyVisible) CoalescedInvalidate.Request(this); }));
+            subscriptions.Add(MessageBus.Current.Listen<NotesSelectionEvent>()
                 .Subscribe(e => {
                     if (EditorNotes != null && !ReferenceEquals(e.source, EditorNotes.Selection)) return;
                     selectedNotes.Clear();
                     selectedNotes.UnionWith(e.selectedNotes);
                     selectedNotes.UnionWith(e.tempSelectedNotes);
                     CoalescedInvalidate.Request(this);
-                });
-            MessageBus.Current.Listen<CurveSelectionEvent>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<CurveSelectionEvent>()
                 .Subscribe(e => {
                     if (!ReferenceEquals(e.Editor, EditorNotes?.Editor)) return;
                     curveSelection = e.selection;
                     CoalescedInvalidate.Request(this);
-                });
-            MessageBus.Current.Listen<ThemeChangedEvent>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<ThemeChangedEvent>()
                 .Subscribe(_ => {
                     cachedFillBrush = null;
                     cachedFillBrushKey = null;
                     CoalescedInvalidate.Request(this);
-                });
-            MessageBus.Current.Listen<ExpressionCurveStyleChangedEvent>()
-                .Subscribe(_ => CoalescedInvalidate.Request(this));
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<ExpressionCurveStyleChangedEvent>()
+                .Subscribe(_ => CoalescedInvalidate.Request(this)));
+        }
+
+        protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) {
+            subscriptions.Clear();
+            selectedNotes.Clear();
+            cachedFillBrush = null;
+            cachedFillBrushKey = null;
+            base.OnDetachedFromVisualTree(e);
         }
 
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {

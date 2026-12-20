@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -196,6 +198,8 @@ namespace OpenUtau.App.Controls {
         }
 
         void TrackNoBadgePointerPressed(object? sender, PointerPressedEventArgs args) {
+            // Leave right-clicks on the track number available to the track menu.
+            if (!args.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
             SelectTrackFromPointer(args);
             if (track != null && canvas != null) {
                 canvas.BeginTrackReorder(track, this, args);
@@ -206,6 +210,19 @@ namespace OpenUtau.App.Controls {
         void TrackNameButtonClicked(object sender, RoutedEventArgs args) {
             ViewModel?.Rename();
             args.Handled = true;
+        }
+
+        void TrackMenuOpening(object? sender, CancelEventArgs args) {
+            var project = DocManager.Inst.Project;
+            bool hasAudio = track is { } target && project.tracks.ElementAtOrDefault(target.TrackNo) == target &&
+                project.parts.Any(part => part is UWavePart && part.trackNo == target.TrackNo);
+            RemoveVocalsItem.IsVisible = RemoveAccompanimentItem.IsVisible = hasAudio;
+        }
+
+        async void SeparateTrackClicked(object sender, RoutedEventArgs args) {
+            if (track != null && TopLevel.GetTopLevel(this) is Views.MainWindow window) {
+                await window.SeparateAudioAsync(track, vocalsOnly: sender == RemoveAccompanimentItem);
+            }
         }
 
         void SingerButtonClicked(object sender, RoutedEventArgs args) {
@@ -370,6 +387,7 @@ namespace OpenUtau.App.Controls {
         public void Dispose() {
             unbinds.ForEach(u => u.Dispose());
             unbinds.Clear();
+            ViewModel?.Dispose();
         }
     }
 }

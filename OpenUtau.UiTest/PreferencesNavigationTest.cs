@@ -28,6 +28,18 @@ namespace OpenUtau.UiTest {
                 drawer.SelectedIndex = 1;
                 CheckPage();
                 Assert.True(window.FindControl<Button>("AgentModelsButton")!.IsEffectivelyVisible);
+                drawer.SelectedItem = window.FindControl<ListBoxItem>("PhonemizerExtensionItem")!;
+                CheckPage();
+                var extension = Assert.IsType<PhonemizerExtensionPage>(pages.SelectedItem);
+                Assert.Equal(3, extension.FindControl<ComboBox>("ModeBox")!.ItemCount);
+                Assert.True(extension.FindControl<ComboBox>("ModelBox")!.IsEffectivelyVisible);
+                HeadlessUi.SaveScreenshot(window, "PhonemizerExtensionPreferences");
+                drawer.SelectedItem = window.FindControl<ListBoxItem>("NuSingerItem")!;
+                CheckPage();
+                var nu = Assert.IsType<NuSingerPage>(pages.SelectedItem);
+                Assert.True(nu.FindControl<Button>("AddMemberButton")!.IsEffectivelyVisible);
+                Assert.True(nu.FindControl<Button>("ExportButton")!.IsEffectivelyVisible);
+                HeadlessUi.SaveScreenshot(window, "NuSingerPreferences");
             } finally { window.Close(); }
         });
     }

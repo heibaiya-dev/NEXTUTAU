@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
@@ -32,7 +32,7 @@ namespace OpenUtau.Core.DiffSinger {
         public Dictionary<string, string[]> phoneDict;
         public List<string> phonemes = new List<string>();
         //Default rhythmizer package name
-        public static string DefaultRhythmizer = "rhythmizer_zh_opencpop_strict";
+        public static string DefaultRhythmizer = ModelCatalog.Rhythmizer;
 
         public static Dictionary<string, string[]> LoadPhoneDict(string path, Encoding TextFileEncoding) {
             var phoneDict = new Dictionary<string, string[]>();
@@ -47,7 +47,7 @@ namespace OpenUtau.Core.DiffSinger {
 
         //Get rhythmizer using package name
         public static DsRhythmizer FromName(string name) {
-            var path = Path.Combine(PathManager.Inst.DependencyPath, name);
+            var path = name == DefaultRhythmizer ? ModelAssets.GetPath(name) : Path.Combine(PathManager.Inst.DependencyPath, name);
             return new DsRhythmizer(path);
         }
 
@@ -71,10 +71,11 @@ namespace OpenUtau.Core.DiffSinger {
         Dictionary<string, string[]> phoneDict;
         
         public override void SetSinger(USinger singer) {
-            if (this.singer == singer) {
+            if (this.singer == singer && rhythmizer != null) {
                 return;
             }
             this.singer = singer;
+            rhythmizer = null;
             if (this.singer == null) {
                 return;
             }

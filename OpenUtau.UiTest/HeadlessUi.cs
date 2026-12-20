@@ -23,6 +23,9 @@ namespace OpenUtau.UiTest {
         public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App.App>()
             .UseSkia()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+            // Let the test runner fail with the original stack. The production fallback
+            // dialog would otherwise block a headless process waiting for a person.
+            .AfterSetup(_ => Dispatcher.UIThread.UnhandledExceptionFilter += (_, args) => args.RequestCatch = false)
             .UseReactiveUI(_ => { });
     }
 

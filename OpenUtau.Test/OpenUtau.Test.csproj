@@ -40,5 +40,15 @@
   </ItemGroup>
   <ItemGroup>
     <None Update="Core\Assistant\Fixtures\mcp-echo.mjs" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../OpenUtau/Plugins/DIFF_PL_phonemiser.dll" Link="ModelFixtures/Plugins/DIFF_PL_phonemiser.dll"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    <None Include="../OpenUtau.Core/G2p/Data/g2p-*.zip" Exclude="../OpenUtau.Core/G2p/Data/g2p-ja-mono.zip"
+          Link="ModelFixtures/G2p/Data/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    <None Include="../OpenUtau.Core/Vogen/Data/*.onnx"
+          Link="ModelFixtures/Vogen/Data/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    <None Include="../OpenUtau.Core/Analysis/Crepe/tiny.onnx" Link="ModelFixtures/Analysis/Crepe/tiny.onnx"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    <None Include="../OpenUtau.Core/Classic/Data/mel.onnx" Link="ModelFixtures/Classic/Data/mel.onnx"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
   </ItemGroup>
 </Project>

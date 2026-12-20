@@ -6,17 +6,17 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using OpenUtau.App.Views;
+using OpenUtau.Core;
 using OpenUtau.Core.Util;
 using Serilog;
 
 namespace OpenUtau.App {
     /// <summary>
-    /// Last-resort handlers so managed failures surface as an error dialog instead of a silent exit.
-    /// Native/process-corrupting faults (e.g. AccessViolation inside OnnxRuntime) still terminate the
-    /// process without a managed exception — those cannot be caught here. We flush logs and try a
-    /// blocking OS dialog when any fatal path does reach managed code.
+    /// Recoverable UI and task errors stay inside the editor. Fatal paths save synchronously and
+    /// start a separate viewer that does not need a working dispatcher in the damaged process.
     /// </summary>
     static class UnhandledExceptionGuard {
         static int installedEarly;
@@ -38,50 +38,113 @@ namespace OpenUtau.App {
             Dispatcher.UIThread.UnhandledException += OnDispatcherUnhandledException;
         }
 
-        public static void ReportFatal(Exception ex) {
-            CrashReport.Write(ex, "report-fatal");
-            ShowNativeFatalDialog(ex);
+        public static void ReportFatal(Exception ex, string reason = "application") {
+            if (IsCancellation(ex) || !CrashReport.TryBeginFatal()) {
+                return;
+            }
+            var recovery = SaveProject();
+            string report = ex.GetType().Name;
+            try {
+                CrashReport.MarkOnnxSessionCreateFinished();
+                report = CrashReport.CaptureFatal(ex, reason, recovery);
+                Log.Fatal("Application terminated unexpectedly ({Reason}, {ExceptionType})", reason, ex.GetType().Name);
+            } catch { }
+            bool? dark = null;
+            try {
+                if (Application.Current is { } app && Dispatcher.UIThread.CheckAccess() && app.RequestedThemeVariant is { } theme) {
+                    dark = theme == ThemeVariant.Dark;
+                }
+            } catch { }
+            var notice = new CrashNotice(report, recovery, dark);
+            try {
+                CrashViewer.Launch(notice);
+            } catch {
+                ShowFallback(notice);
+            } finally {
+                try { Log.CloseAndFlush(); } catch { }
+                // Normal shutdown prompts may hang on the failed dispatcher or clear RecoveryPath.
+                Environment.Exit(1);
+            }
+        }
+
+        static CrashRecovery SaveProject() {
+            CrashRecovery recovery;
+            try {
+                if (Volatile.Read(ref installedUi) == 0) {
+                    return new(CrashSaveState.NoProject);
+                }
+                var manager = DocManager.Inst;
+                var project = manager.Project;
+                // DocManager starts with a placeholder even on the welcome screen.
+                if (project == null || (manager.Revision.Value == 0 && string.IsNullOrEmpty(project.FilePath)
+                        && project.parts.Count == 0 && project.tracks.Count <= 1)) {
+                    return new(CrashSaveState.NoProject);
+                }
+                recovery = CrashRecovery.SaveProject(project, PathManager.Inst.BackupsPath);
+            } catch (Exception e) {
+                return new(CrashSaveState.Failed, Failure: e.GetType().Name);
+            }
+            if (recovery.FilePath is { } path) {
+                try {
+                    Preferences.Default.RecoveryPath = path;
+                    Preferences.Save();
+                } catch {
+                    // The file remains recoverable manually even if preferences cannot be written.
+                }
+            }
+            return recovery;
         }
 
         static void OnDispatcherUnhandledException(object? sender, DispatcherUnhandledExceptionEventArgs e) {
-            Log.Error(e.Exception, "Unhandled UI thread exception");
-            bool fatal = IsNonRecoverable(e.Exception);
-            if (fatal) {
-                CrashReport.Write(e.Exception, "ui-nonrecoverable");
-                ShowNativeFatalDialog(e.Exception);
+            e.Handled = true;
+            if (IsCancellation(e.Exception)) {
                 return;
             }
+            if (IsNonRecoverable(e.Exception)) {
+                ReportFatal(e.Exception, "ui-nonrecoverable");
+                return;
+            }
+            Log.Error(e.Exception, "Unhandled UI thread exception");
             ShowUserDialog(e.Exception);
-            e.Handled = true;
         }
 
         static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e) {
-            Log.Error(e.Exception, "Unobserved task exception");
             e.SetObserved();
+            if (IsCancellation(e.Exception)) {
+                return;
+            }
+            Log.Error(e.Exception, "Unobserved task exception");
             ShowUserDialog(e.Exception);
         }
 
         static void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e) {
             var ex = e.ExceptionObject as Exception
-                ?? new Exception($"Non-Exception unhandled: {e.ExceptionObject}");
-            Log.Fatal(ex, "Unhandled domain exception (IsTerminating={IsTerminating})", e.IsTerminating);
-            CrashReport.Write(
-                ex,
-                e.IsTerminating ? "domain-terminating" : "domain-nonterminating",
-                writeDump: e.IsTerminating || IsNonRecoverable(ex));
+                ?? new Exception("Unknown unhandled exception");
+            if (IsCancellation(ex)) {
+                return;
+            }
             if (e.IsTerminating || IsNonRecoverable(ex)) {
-                ShowNativeFatalDialog(ex);
+                ReportFatal(ex, e.IsTerminating ? "domain-terminating" : "domain-nonrecoverable");
             } else {
+                Log.Error(ex, "Unhandled nonterminating domain exception");
                 ShowUserDialog(ex);
             }
         }
 
-        static bool IsNonRecoverable(Exception ex) {
+        internal static bool IsCancellation(Exception ex) => ex is OperationCanceledException
+            || (ex is AggregateException group && group.InnerExceptions.Count > 0
+                && group.InnerExceptions.All(IsCancellation));
+
+        internal static bool IsNonRecoverable(Exception ex) {
             for (Exception? cur = ex; cur != null; cur = cur.InnerException) {
+                if (cur is AggregateException group) {
+                    return group.InnerExceptions.Any(IsNonRecoverable);
+                }
                 if (cur is AccessViolationException
                     or SEHException
                     or StackOverflowException
                     or OutOfMemoryException
+                    or InvalidProgramException
                     or BadImageFormatException) {
                     return true;
                 }
@@ -105,10 +168,10 @@ namespace OpenUtau.App {
                             _ => Interlocked.Exchange(ref dialogOpen, 0));
                         return;
                     }
-                    ShowNativeFatalDialog(ex, message);
+                    ShowNativeDialog(message, "NEXTUTAU");
                 } catch (Exception showEx) {
                     Log.Error(showEx, "Failed to show unhandled-exception dialog");
-                    ShowNativeFatalDialog(ex);
+                    ShowNativeDialog(ex.GetType().Name, "NEXTUTAU");
                 }
                 Interlocked.Exchange(ref dialogOpen, 0);
             }
@@ -121,7 +184,7 @@ namespace OpenUtau.App {
                 }
             } catch {
                 Interlocked.Exchange(ref dialogOpen, 0);
-                ShowNativeFatalDialog(ex);
+                ShowNativeDialog(ex.GetType().Name, "NEXTUTAU");
             }
         }
 
@@ -138,36 +201,20 @@ namespace OpenUtau.App {
             return null;
         }
 
-        static void ShowNativeFatalDialog(Exception ex, string? preface = null) {
+        internal static void ShowFallback(CrashNotice notice) {
+            ShowNativeDialog($"{notice.RecoveryMessage}\n\n{notice.Report}", "崩溃了！");
+        }
+
+        static void ShowNativeDialog(string body, string title) {
             try {
-                string title = "OpenUtau Lunai";
-                try {
-                    string caption = ThemeManager.GetString("errors.caption");
-                    if (!string.IsNullOrWhiteSpace(caption) && !caption.StartsWith("errors.", StringComparison.Ordinal)) {
-                        title = caption;
-                    }
-                } catch {
-                    // ThemeManager may be unavailable during teardown.
-                }
-                string body = preface ?? ThemeManagerSafeFatalMessage();
-                body += "\n\n" + ex.GetType().Name + ": " + ex.Message;
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
                     MessageBoxW(IntPtr.Zero, Truncate(body, 1500), title, 0x00000010u);
+                } else {
+                    Console.Error.WriteLine(body);
                 }
             } catch {
                 // Last resort — nothing else we can do.
             }
-        }
-
-        static string ThemeManagerSafeFatalMessage() {
-            try {
-                string s = ThemeManager.GetString("errors.unhandled.fatal");
-                if (!string.IsNullOrWhiteSpace(s) && !s.StartsWith("errors.", StringComparison.Ordinal)) {
-                    return s;
-                }
-            } catch {
-            }
-            return "A fatal error occurred and OpenUtau Lunai must close. Details were written to the log.";
         }
 
         static string Truncate(string text, int max) {

@@ -13,10 +13,13 @@ using ReactiveUI;
 namespace OpenUtau.App.Views {
     public partial class DiffSingerPreferencesPane : UserControl {
         int scrollStyleApplyGeneration;
+        IDisposable? scrollStyleSubscription;
 
         public DiffSingerPreferencesPane() {
             InitializeComponent();
             AttachedToVisualTree += (_, _) => {
+                scrollStyleSubscription = MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
+                    .Subscribe(_ => ScheduleApplyScrollStyle());
                 ClosePanelButton.IsVisible = IsHostedInPianoRollDock();
                 ScheduleApplyScrollStyle();
                 if (DataContext is PreferencesViewModel prefs) {
@@ -25,9 +28,9 @@ namespace OpenUtau.App.Views {
             };
             DetachedFromVisualTree += (_, _) => {
                 scrollStyleApplyGeneration++;
+                scrollStyleSubscription?.Dispose();
+                scrollStyleSubscription = null;
             };
-            MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
-                .Subscribe(_ => ScheduleApplyScrollStyle());
         }
 
         void ScheduleApplyScrollStyle() {

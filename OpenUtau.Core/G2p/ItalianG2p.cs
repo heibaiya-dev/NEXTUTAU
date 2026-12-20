@@ -1,7 +1,3 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using Microsoft.ML.OnnxRuntime;
 using OpenUtau.Api;
 
 namespace OpenUtau.Core.G2p {
@@ -21,31 +17,8 @@ namespace OpenUtau.Core.G2p {
             "SS", "t", "ts", "tSS", "u", "v", "w", "z"
         };
 
-        private static object lockObj = new object();
-        private static Dictionary<string, int> graphemeIndexes;
-        private static IG2p dict;
-        private static InferenceSession session;
-        private static Dictionary<string, string[]> predCache = new Dictionary<string, string[]>();
+        private static readonly BuiltInPack pack = new("g2p-it.zip");
 
-        public ItalianG2p() {
-            lock (lockObj) {
-                if (graphemeIndexes == null) {
-                    graphemeIndexes = graphemes
-                        .Skip(4)
-                        .Select((g, i) => Tuple.Create(g, i))
-                        .ToDictionary(t => t.Item1, t => t.Item2 + 4);
-                    var tuple = LoadPack(Data.Resources.g2p_it,
-                        s => s,
-                        s => RemoveTailDigits(s));
-                    dict = tuple.Item1;
-                    session = tuple.Item2;
-                }
-            }
-            GraphemeIndexes = graphemeIndexes;
-            Phonemes = phonemes;
-            Dict = dict;
-            Session = session;
-            PredCache = predCache;
-        }
+        public ItalianG2p() : base(pack, graphemes, phonemes, prepPhoneme: RemoveTailDigits) { }
     }
 }

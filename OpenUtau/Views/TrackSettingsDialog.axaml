@@ -39,7 +39,7 @@
       </Grid>
       <TextBlock Text="{DynamicResource tracks.expressiongraph}" Margin="0,6,0,0"
                  IsVisible="{Binding HasRenderer}"/>
-      <c:WorkspacePanelComboBox Classes="workspacePanelCombo" HorizontalAlignment="Stretch"
+      <c:WorkspacePanelComboBox Name="GraphBox" Classes="workspacePanelCombo" HorizontalAlignment="Stretch"
                                 IsVisible="{Binding HasRenderer}"
                                 ItemsSource="{Binding Graphs}"
                                 SelectedItem="{Binding Graph}"/>

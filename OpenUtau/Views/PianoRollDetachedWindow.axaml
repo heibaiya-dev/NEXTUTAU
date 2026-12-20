@@ -11,8 +11,17 @@
         Closing="WindowClosing" Deactivated="WindowDeactivated">
   <Grid RowDefinitions="Auto,*" Margin="{Binding $parent[Window].WindowDecorationMargin}">
     <Border Classes="workspaceCard workspaceDockTop appTopBar" IsVisible="{Binding #IntegratedWindowTitleBar.IsVisible}">
-      <views:IntegratedWindowCaption x:Name="IntegratedWindowTitleBar"/>
+      <Grid ColumnDefinitions="Auto,*">
+        <Border Name="TrackingBadge" IsVisible="False" Margin="8,5,0,5" CornerRadius="6" Padding="7,2"
+                Background="{DynamicResource FluentAccentSoftBrush}">
+          <TextBlock Name="TrackingName" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"
+                     MaxWidth="114" TextTrimming="CharacterEllipsis"/>
+        </Border>
+        <views:IntegratedWindowCaption Grid.Column="1" x:Name="IntegratedWindowTitleBar"/>
+      </Grid>
     </Border>
     <ContentControl Name="PianoRollContainer" Grid.Row="1"/>
+    <Border Name="TrackingHighlight" Grid.RowSpan="2" BorderBrush="{DynamicResource FluentAccentBrush}"
+            BorderThickness="2" CornerRadius="6" IsVisible="False" IsHitTestVisible="False"/>
   </Grid>
 </Window>

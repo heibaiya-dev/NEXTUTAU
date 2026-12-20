@@ -4,6 +4,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
 using Serilog;
@@ -16,14 +17,17 @@ namespace OpenUtau.Core.Util {
     /// </summary>
     public static class CrashReport {
         const string OnnxAttemptFileName = "onnx-last-attempt.txt";
-        const int MiniDumpWithDataSegs = 0x00000001;
-        const int MiniDumpWithHandleData = 0x00000004;
+        const string NativeNoticeFileName = "pending-native.txt";
         const int MiniDumpWithThreadInfo = 0x00001000;
         const int MiniDumpWithUnloadedModules = 0x00000020;
 
         static int nativeFilterInstalled;
-        static int reporting;
+        static int fatalStarted;
         static UnhandledExceptionFilterDelegate? keepAliveFilter;
+
+        // Shared by the dispatcher, Main, AppDomain and native filter. A secondary fault during
+        // recovery must not overwrite the first report, save a second copy or open another viewer.
+        public static bool TryBeginFatal() => Interlocked.CompareExchange(ref fatalStarted, 1, 0) == 0;
 
         public static void InstallNativeHandlers() {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
@@ -37,38 +41,50 @@ namespace OpenUtau.Core.Util {
         }
 
         /// <summary>
-        /// If a previous run died mid ONNX session create, promote the breadcrumb
-        /// into a crash report and Serilog entry (no preference changes).
+        /// Consumes only explicit crash evidence, never ordinary diagnostic reports. A failed
+        /// native ONNX call can leave both files for the same incident. Show the native one once.
         /// </summary>
-        public static void CheckPreviousOnnxAttempt() {
-            string? breadcrumb = TryGetOnnxAttemptPath();
-            if (breadcrumb == null || !File.Exists(breadcrumb)) {
-                return;
-            }
-            string body;
+        public static string? TakePrevious() {
             try {
-                body = File.ReadAllText(breadcrumb);
-            } catch (Exception e) {
-                Log.Warning(e, "Failed to read leftover ONNX attempt breadcrumb");
-                return;
-            }
-            try {
-                File.Delete(breadcrumb);
+                return TakePrevious(PathManager.Inst.CrashReportsPath, PathManager.Inst.LogsPath);
             } catch {
-                // keep going — still write a report
+                // An inaccessible data directory should not break the bootstrap before the guard.
+                return null;
             }
-            var ex = new Exception(
-                "Previous OpenUtau process appears to have terminated while creating an ONNX session " +
-                "(often a native AccessViolation inside DirectML/ORT). Preferences were left unchanged.");
-            string? report = Write(
-                ex,
-                "previous-onnx-session-create",
-                writeDump: false,
-                extra: body);
-            Log.Fatal(
-                "Recovered evidence of a prior ONNX-related process death. Crash report: {Report}\n{Breadcrumb}",
-                report ?? "(failed to write)",
-                body);
+        }
+
+        internal static string? TakePrevious(string reports, string logs) {
+            var native = TakeText(Path.Combine(reports, NativeNoticeFileName));
+            var attempt = TakeText(Path.Combine(logs, OnnxAttemptFileName));
+            if (!string.IsNullOrWhiteSpace(native)) {
+                return native;
+            }
+            if (string.IsNullOrWhiteSpace(attempt)) {
+                return null;
+            }
+            const string reason = "previous-onnx-session-create";
+            var text = CreateText(new Exception("The previous process stopped while creating an ONNX session."),
+                reason, attempt);
+            WriteText(reports, text, reason, false);
+            return text;
+        }
+
+        static string? TakeText(string path) {
+            if (!File.Exists(path)) {
+                return null;
+            }
+            // Claim before presenting. Even if the viewer fails, a new launch cannot loop on it.
+            var claimed = path + "." + Guid.NewGuid().ToString("N");
+            try {
+                File.Move(path, claimed, overwrite: false);
+                try {
+                    return new FileInfo(claimed).Length <= 256 * 1024 ? File.ReadAllText(claimed) : null;
+                } finally {
+                    try { File.Delete(claimed); } catch { }
+                }
+            } catch {
+                return null;
+            }
         }
 
         public static void MarkOnnxSessionCreateStarting() {
@@ -111,69 +127,79 @@ namespace OpenUtau.Core.Util {
             }
         }
 
-        /// <summary>
-        /// Writes a text report under CrashReports/ and optionally a .dmp on Windows.
-        /// Returns the text report path when successful.
-        /// </summary>
-        public static string? Write(
-            Exception? ex,
-            string reason,
-            bool writeDump = true,
-            string? extra = null,
-            IntPtr exceptionPointers = default) {
-            if (Interlocked.Exchange(ref reporting, 1) != 0) {
-                // Nested fault while already reporting — avoid recursion.
+        // Do not attach exception.Data, command lines, logs, settings or user profile paths.
+        // A provider's message may echo credentials, even across lines. Suppress that entire field.
+        internal static string SafeMessage(string message) {
+            const string hidden = "[redacted]";
+            try {
+                return message.Length > 4096 || Regex.IsMatch(message,
+                    @"authorization|bearer\s|basic\s|api[\s_-]?key|token|passw(?:or)?d|passphrase|secret|credential|cookie|private[\s_-]?key|access[\s_-]?key|://|\bkey\s*[:=]|\b(?:sk[-_]|ghp_|github_pat_|AIza)|[a-z0-9+/_=-]{32,}",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))
+                    ? hidden : message;
+            } catch {
+                return hidden;
+            }
+        }
+
+        internal static string CreateText(Exception? ex, string reason, string? extra = null) {
+            var sb = new StringBuilder();
+            sb.AppendLine("NEXTUTAU crash report");
+            sb.AppendLine($"utc={DateTime.UtcNow:o}");
+            sb.AppendLine($"reason={SafeMessage(reason)}");
+            sb.AppendLine($"pid={Environment.ProcessId}");
+            sb.AppendLine($"version={Assembly.GetEntryAssembly()?.GetName().Version}");
+            sb.AppendLine($"os={RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture})");
+            sb.AppendLine($"runtime={RuntimeInformation.FrameworkDescription} {RuntimeInformation.RuntimeIdentifier}");
+            if (!string.IsNullOrWhiteSpace(extra)) {
+                sb.AppendLine(SafeMessage(extra));
+            }
+            // Format the exception ourselves: ToString() can include arbitrary provider payloads.
+            for (int i = 0; ex != null && i < 8; i++, ex = ex.InnerException) {
+                sb.AppendLine();
+                sb.Append($"{ex.GetType().FullName} (0x{ex.HResult:X8})");
+                try {
+                    sb.AppendLine($": {SafeMessage(ex.Message)}");
+                    sb.AppendLine(new StackTrace(ex, fNeedFileInfo: false).ToString());
+                } catch {
+                    sb.AppendLine();
+                }
+                if (sb.Length > 64 * 1024) {
+                    return sb.ToString(0, 64 * 1024) + "\n[truncated]";
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>Returns the exportable text even when the report directory is unavailable.</summary>
+        public static string CaptureFatal(Exception ex, string reason, CrashRecovery recovery) {
+            var text = CreateText(ex, reason, $"recovery={recovery.State} {recovery.Failure}".TrimEnd());
+            try {
+                WriteText(PathManager.Inst.CrashReportsPath, text, reason, false);
+            } catch { }
+            return text;
+        }
+
+        public static string? Write(Exception? ex, string reason, bool writeDump = true,
+                string? extra = null, IntPtr exceptionPointers = default) {
+            try {
+                return WriteText(PathManager.Inst.CrashReportsPath, CreateText(ex, reason, extra),
+                    reason, writeDump, exceptionPointers);
+            } catch {
                 return null;
             }
+        }
+
+        internal static string? WriteText(string dir, string text, string reason, bool writeDump,
+                IntPtr exceptionPointers = default, bool native = false) {
             try {
-                string dir = PathManager.Inst.CrashReportsPath;
                 Directory.CreateDirectory(dir);
-                string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                string baseName = $"crash-{stamp}-{Sanitize(reason)}";
+                string baseName = $"crash-{DateTime.Now:yyyyMMdd-HHmmss-fff}-{Sanitize(SafeMessage(reason))}-{Guid.NewGuid():N}";
                 string textPath = Path.Combine(dir, baseName + ".txt");
-
-                var sb = new StringBuilder(8 * 1024);
-                sb.AppendLine("OpenUtau Lunai crash report");
-                sb.AppendLine($"utc={DateTime.UtcNow:o}");
-                sb.AppendLine($"local={DateTime.Now:o}");
-                sb.AppendLine($"reason={reason}");
-                sb.AppendLine($"pid={Environment.ProcessId}");
-                sb.AppendLine($"version={Assembly.GetEntryAssembly()?.GetName().Version}");
-                sb.AppendLine($"os={Environment.OSVersion}");
-                sb.AppendLine($"osDescription={RuntimeInformation.OSDescription}");
-                sb.AppendLine($"osArch={RuntimeInformation.OSArchitecture}");
-                sb.AppendLine($"processArch={RuntimeInformation.ProcessArchitecture}");
-                sb.AppendLine($"rid={RuntimeInformation.RuntimeIdentifier}");
-                try {
-                    sb.AppendLine($"dataPath={PathManager.Inst.DataPath}");
-                    sb.AppendLine($"logFile={PathManager.Inst.LogFilePath}");
-                    sb.AppendLine($"onnxRunner={Preferences.Default.OnnxRunner}");
-                    sb.AppendLine($"onnxGpu={Preferences.Default.OnnxGpu}");
-                } catch {
-                    // PathManager/prefs may be unavailable during early/native faults.
+                File.WriteAllText(textPath, text, Encoding.UTF8);
+                if (native) {
+                    // Write before invoking dbghelp, which may itself fail in a damaged process.
+                    try { File.Copy(textPath, Path.Combine(dir, NativeNoticeFileName), overwrite: true); } catch { }
                 }
-                if (!string.IsNullOrWhiteSpace(extra)) {
-                    sb.AppendLine();
-                    sb.AppendLine("--- extra ---");
-                    sb.AppendLine(extra);
-                }
-                if (ex != null) {
-                    sb.AppendLine();
-                    sb.AppendLine("--- exception ---");
-                    sb.AppendLine(ex.ToString());
-                }
-                File.WriteAllText(textPath, sb.ToString(), Encoding.UTF8);
-
-                try {
-                    if (writeDump) {
-                        Log.Fatal(ex, "Crash report written to {Path} (reason={Reason})", textPath, reason);
-                    } else {
-                        Log.Error(ex, "Crash report written to {Path} (reason={Reason})", textPath, reason);
-                    }
-                } catch {
-                    // Serilog may already be torn down.
-                }
-
                 if (writeDump && RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
                     string dumpPath = Path.Combine(dir, baseName + ".dmp");
                     TryWriteMiniDump(dumpPath, exceptionPointers);
@@ -185,8 +211,6 @@ namespace OpenUtau.Core.Util {
                 return textPath;
             } catch {
                 return null;
-            } finally {
-                Interlocked.Exchange(ref reporting, 0);
             }
         }
 
@@ -212,7 +236,10 @@ namespace OpenUtau.Core.Util {
             return string.IsNullOrWhiteSpace(reason) ? "unknown" : reason;
         }
 
-        static long OnUnhandledNativeException(IntPtr exceptionInfo) {
+        static int OnUnhandledNativeException(IntPtr exceptionInfo) {
+            if (!TryBeginFatal()) {
+                return 0;
+            }
             try {
                 uint code = 0;
                 if (exceptionInfo != IntPtr.Zero) {
@@ -222,12 +249,9 @@ namespace OpenUtau.Core.Util {
                         code = record.ExceptionCode;
                     }
                 }
-                Write(
-                    new Exception($"Native unhandled exception code=0x{code:X8}"),
-                    $"native-0x{code:X8}",
-                    writeDump: true,
-                    extra: "Captured by SetUnhandledExceptionFilter before process termination.",
-                    exceptionPointers: exceptionInfo);
+                string reason = $"native-0x{code:X8}";
+                string text = CreateText(null, reason, $"Native unhandled exception code=0x{code:X8}");
+                WriteText(PathManager.Inst.CrashReportsPath, text, reason, true, exceptionInfo, native: true);
             } catch {
                 // Best effort only.
             }
@@ -238,14 +262,14 @@ namespace OpenUtau.Core.Util {
         static void TryWriteMiniDump(string dumpPath, IntPtr exceptionPointers) {
             try {
                 using var fs = new FileStream(dumpPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
-                var process = Process.GetCurrentProcess();
+                using var process = Process.GetCurrentProcess();
                 var exceptInfo = new MiniDumpExceptionInformation {
                     ThreadId = GetCurrentThreadId(),
                     ExceptionPointers = exceptionPointers,
                     ClientPointers = 0,
                 };
-                int dumpType = MiniDumpWithDataSegs | MiniDumpWithHandleData |
-                    MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules;
+                // Local-only diagnostic. Do not request data segments or the process handle table.
+                int dumpType = MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules;
                 bool ok;
                 unsafe {
                     ok = MiniDumpWriteDump(
@@ -289,7 +313,7 @@ namespace OpenUtau.Core.Util {
         }
 
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-        delegate long UnhandledExceptionFilterDelegate(IntPtr exceptionInfo);
+        delegate int UnhandledExceptionFilterDelegate(IntPtr exceptionInfo);
 
         [DllImport("kernel32.dll")]
         static extern IntPtr SetUnhandledExceptionFilter(UnhandledExceptionFilterDelegate lpTopLevelExceptionFilter);

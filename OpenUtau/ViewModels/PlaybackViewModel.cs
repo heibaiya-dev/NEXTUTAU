@@ -1,4 +1,5 @@
 using System;
+using System.Reactive.Linq;
 using OpenUtau.Core;
 using OpenUtau.Core.Ustx;
 using OpenUtau.Core.Util;
@@ -31,8 +32,9 @@ namespace OpenUtau.App.ViewModels {
         public PlaybackViewModel() {
             playbackActiveLast = IsPlaybackActive;
             DocManager.Inst.AddSubscriber(this);
-
+            PlaybackManager.Inst.PlayMetronome(MetronomeEnabled);
             this.WhenAnyValue(x => x.MetronomeEnabled)
+             .Skip(1)
              .Subscribe(metronomeEnabled => {
                  Preferences.Default.MetronomeEnabled = metronomeEnabled;
                  Preferences.Save();

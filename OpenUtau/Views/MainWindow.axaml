@@ -13,6 +13,7 @@
         Focusable="True" KeyDown="OnKeyDown" PointerPressed="OnPointerPressed" Closing="WindowClosing"
         DragDrop.AllowDrop="True" TransparencyLevelHint="None">
   <Window.Styles>
+    <StyleInclude Source="/Styles/MainWindowStyles.axaml"/>
     <Style Selector="Button,ToggleButton">
       <Setter Property="Focusable" Value="False"/>
     </Style>
@@ -100,6 +101,8 @@
             <MenuItem Header="{DynamicResource menu.tools.prefs}" Click="OnMenuPreferences"/>
           </MenuItem>
           <MenuItem Header="{DynamicResource menu.help}">
+            <MenuItem Header="新手教程与开始设置…" Click="OnWelcomeGuide"/>
+            <MenuItem Header="模型资源…" Click="OnModelResources"/>
             <MenuItem Header="{DynamicResource menu.help.wiki}" Click="OnMenuWiki"/>
             <MenuItem Header="{DynamicResource menu.help.about}" Click="OnMenuAbout"/>
             <MenuItem Header="{DynamicResource menu.help.checkupdate}" Click="OnMenuCheckUpdate"/>
@@ -153,21 +156,28 @@
               </Flyout>
             </Button.Flyout>
           </Button>
-          <Button Name="AssistantToggleButton" Classes="clear assistantLauncher" Width="32" Height="30" Margin="6,0,0,0" Padding="0"
+          <Button Name="AssistantToggleButton" Classes="clear assistantLauncher" Height="28" Margin="6,0,0,0" Padding="9,0"
                   IsVisible="{Binding Page}"
                   ToolTip.Tip="智能助手" AutomationProperties.Name="切换智能助手侧栏" Click="OnToggleAssistantSidebar">
-            <Grid Width="16" Height="16">
-              <Path Stretch="Uniform" Fill="{DynamicResource SystemControlForegroundBaseMediumBrush}"
-                    Data="F0 M2 2H18V14H8L4 18V14H2Z M4 4V12H6V14L8 12H16V4Z"/>
-            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <Viewbox Width="19" Height="18">
+                <Grid Width="46" Height="42">
+                  <Path Data="M2 27C8 27 8 10 14 10S19 34 25 34S32 17 37 17Q41 17 44 24"
+                        Stroke="{DynamicResource FluentAccentBrush}" StrokeThickness="5.2" StrokeLineCap="Round"/>
+                  <Path Data="M31 0Q32 7 39 8Q32 9 31 16Q30 9 23 8Q30 7 31 0Z" Fill="{DynamicResource FluentAccentBrush}"/>
+                </Grid>
+              </Viewbox>
+              <TextBlock FontSize="12" FontWeight="SemiBold" Text="Agent" VerticalAlignment="Center"/>
+            </StackPanel>
           </Button>
           </StackPanel>
           </ScrollViewer>
           <Border x:Name="IntegratedTransport" Grid.Column="1" Classes="appTopBarChrome" HorizontalAlignment="Center"
                   chrome:WindowDecorationProperties.ElementRole="User"
                   IsVisible="{Binding Page}">
-          <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="4" VerticalAlignment="Center">
-            <StackPanel Classes="appTopBarTransportStrip" Orientation="Horizontal" Spacing="4">
+          <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="4" VerticalAlignment="Center">
+            <Border Background="{DynamicResource WorkspaceElevatedSurfaceBrush}" CornerRadius="16">
+            <StackPanel Classes="appTopBarTransportStrip" Orientation="Horizontal" Spacing="2">
               <Button Classes="transportChip seekStartChip" ToolTip.Tip="{DynamicResource transport.start}" AutomationProperties.Name="{DynamicResource transport.start}"
                       Command="{Binding PlaybackViewModel.SeekStart}">
                 <Viewbox>
@@ -176,7 +186,7 @@
                       <ScaleTransform ScaleX="1" ScaleY="1.08"/>
                     </Canvas.RenderTransform>
                     <Path Classes="filled"
-                          Data="M 2 2 L 5 2 L 5 12 L 2 12 Z M 5 7 L 12 2 L 12 12 Z"/>
+                          Data="M2.5 3a0.9 0.9 0 0 1 1.8 0v8a0.9 0.9 0 0 1-1.8 0Z M5.3 6.4l5-3.6q1-0.65 1 0.65v7.1q0 1.3-1 0.65l-5-3.6q-0.8-0.6 0-1.2Z"/>
                   </Canvas>
                 </Viewbox>
               </Button>
@@ -189,9 +199,9 @@
                       <ScaleTransform ScaleX="1" ScaleY="1.08"/>
                     </Canvas.RenderTransform>
                     <Path Classes="filled playIcon"
-                          Data="M 3 2 L 12 7 L 3 12 Z"/>
+                          Data="M3.4 2.9q0-1.5 1.35-0.8L12 6.2q1.25 0.8 0 1.6l-7.25 4.1q-1.35 0.7-1.35-0.8Z"/>
                     <Path Classes="filled pauseIcon"
-                          Data="M 3.5 2 L 6.5 2 L 6.5 12 L 3.5 12 Z M 8.5 2 L 11.5 2 L 11.5 12 L 8.5 12 Z"/>
+                          Data="M3 3.2a1.3 1.3 0 0 1 2.6 0v7.6a1.3 1.3 0 0 1-2.6 0Z M8.4 3.2a1.3 1.3 0 0 1 2.6 0v7.6a1.3 1.3 0 0 1-2.6 0Z"/>
                   </Canvas>
                 </Viewbox>
               </Button>
@@ -206,10 +216,11 @@
                       </TransformGroup>
                     </Canvas.RenderTransform>
                     <Path Classes="filled"
-                          Data="M 3 3 L 10 7 L 3 11 Z M 10 2 L 13 2 L 13 12 L 10 12 Z"/>
+                          Data="M13.5 3a0.9 0.9 0 0 0-1.8 0v8a0.9 0.9 0 0 0 1.8 0Z M10.7 6.4l-5-3.6q-1-0.65-1 0.65v7.1q0 1.3 1 0.65l5-3.6q0.8-0.6 0-1.2Z"/>
                   </Canvas>
                 </Viewbox>
               </Button>
+              <Border Width="1" Height="14" Background="{DynamicResource FluentControlStrokeBrush}"/>
               <ToggleButton Classes="transportChip metronomeChip" AutomationProperties.Name="{DynamicResource prefs.playback.metronome}"
                             IsChecked="{Binding PlaybackViewModel.MetronomeEnabled}">
                 <ToolTip.Tip>
@@ -217,19 +228,20 @@
                 </ToolTip.Tip>
                 <Viewbox>
                   <Canvas Width="14" Height="14">
-                    <Path Classes="filled"
-                          Data="M 5 1 C 6 1 7 1 8 1 L 11 5 L 11 13 L 2 13 L 2 5 Z M 6.5 4 A 1.5 1.5 0 1 1 6.5 7 A 1.5 1.5 0 1 1 6.5 4 Z M 6.5 5 L 12.5 0 L 12.5 1 L 6.5 6 Z"/>
+                    <Path Classes="metronomeOutline" StrokeThickness="1.25" StrokeLineCap="Round" StrokeJoin="Round"
+                          Data="M8.8 4.4 8 1.6H5.2L2 12h10L10.5 8 M6.6 9.2l5.2-6.7 M4.8 9.2h3.6 M9.4 4l1.7 1.3"/>
                   </Canvas>
                 </Viewbox>
               </ToggleButton>
             </StackPanel>
+            </Border>
             <Border Classes="appTopBarValueStrip" MinWidth="200">
               <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*">
                 <Border Grid.Column="0" Classes="transportStripCell appTopBarBpmCell" Cursor="Hand"
                         PointerPressed="OnEditBpm" PointerWheelChanged="OnEditBpmScroll" ToolTip.Tip="{DynamicResource command.project.tempo}">
                   <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="4">
                     <TextBlock Classes="appTopBarLabel" Text="{Binding PlaybackViewModel.Bpm, StringFormat={}{0:#0.00}}"/>
-                    <TextBlock Text="BPM" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource MutedIconBrush}"/>
+                    <TextBlock Text="BPM" FontSize="10" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource MutedIconBrush}"/>
                   </StackPanel>
                 </Border>
                 <Border Grid.Column="1" Classes="transportValueDivider"/>
@@ -251,9 +263,12 @@
                 </Border>
               </Grid>
             </Border>
-            <Border Classes="appTopBarValueStrip appTopBarTimerStrip" MinWidth="100">
-              <TextBlock Classes="appTopBarLabel" Margin="12,0"
-                         Text="{Binding Path=PlaybackViewModel.PlayPosTime, StringFormat={}{0:mm\\:ss\\.fff}}"/>
+            <Border Classes="appTopBarValueStrip appTopBarTimerStrip" MinWidth="100" Classes.playing="{Binding PlaybackViewModel.IsPlaybackActive}">
+              <StackPanel Orientation="Horizontal" Spacing="6" Margin="8,0" VerticalAlignment="Center">
+                <Path Classes="playbackClock" Width="14" Height="14" Stretch="Uniform" StrokeThickness="1.35" StrokeLineCap="Round"
+                      Data="M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0 M12 6.5V12l3.5 2"/>
+                <TextBlock Classes="appTopBarLabel" Text="{Binding Path=PlaybackViewModel.PlayPosTime, StringFormat={}{0:mm\\:ss\\.fff}}"/>
+              </StackPanel>
             </Border>
           </WrapPanel>
           </Border>
@@ -324,11 +339,11 @@
               </Style>
               <Style Selector="Thumb:pointerover /template/ Border#PART_Border">
                 <Setter Property="Opacity" Value="1" />
-                <Setter Property="Background" Value="#C4C4C4" />
+                <Setter Property="Background" Value="{DynamicResource MutedIconBrush}" />
               </Style>
               <Style Selector="Thumb:pressed /template/ Border#PART_Border">
                 <Setter Property="Opacity" Value="1" />
-                <Setter Property="Background" Value="#D9D9D9" />
+                <Setter Property="Background" Value="{DynamicResource FluentAccentBrush}" />
               </Style>
             </ScrollBar.Styles>
           </ScrollBar>
@@ -364,11 +379,11 @@
               </Style>
               <Style Selector="Thumb:pointerover /template/ Border#PART_Border">
                 <Setter Property="Opacity" Value="1" />
-                <Setter Property="Background" Value="#C4C4C4" />
+                <Setter Property="Background" Value="{DynamicResource MutedIconBrush}" />
               </Style>
               <Style Selector="Thumb:pressed /template/ Border#PART_Border">
                 <Setter Property="Opacity" Value="1" />
-                <Setter Property="Background" Value="#D9D9D9" />
+                <Setter Property="Background" Value="{DynamicResource FluentAccentBrush}" />
               </Style>
             </ScrollBar.Styles>
           </ScrollBar>
@@ -397,10 +412,14 @@
                   Background="{DynamicResource WorkspaceCanvasBrush}"/>
           <Border Grid.Row="0" Grid.Column="0" BorderThickness="0,0,1,1" BorderBrush="{DynamicResource FluentControlStrokeBrush}"
                   Background="{DynamicResource WorkspaceCardBrush}" Padding="12,0" IsHitTestVisible="False">
-            <Grid ColumnDefinitions="*,Auto">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="7">
+              <Path Width="14" Height="14" Stretch="Uniform" StrokeThickness="1.4" StrokeLineCap="Round" StrokeJoin="Round"
+                    Stroke="{DynamicResource MutedIconBrush}" Data="M2 4H5M9 4H22M2 12H11M15 12H22M2 20H5M9 20H22 M7 1V7M13 9V15M7 17V23"/>
               <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12" Text="{DynamicResource workspace.tracks}"/>
-              <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedIconBrush}" Text="{Binding TracksViewModel.Tracks.Count}"/>
-            </Grid>
+              <Border CornerRadius="8" Background="{DynamicResource FluentAccentSoftBrush}" MinWidth="20" Padding="6,0" VerticalAlignment="Center">
+                <TextBlock FontSize="11" LineHeight="16" FontWeight="SemiBold" TextAlignment="Center" Foreground="{DynamicResource FluentAccentBrush}" Text="{Binding TracksViewModel.Tracks.Count}"/>
+              </Border>
+            </StackPanel>
           </Border>
           <c:TrackHeaderCanvas x:Name="trackHeaderCanvas" Grid.Row="1" Grid.Column="0" ClipToBounds="True" Background="Transparent"
                               DataContext="{Binding TracksViewModel}"
@@ -498,6 +517,14 @@
                 <MenuItem Header="{DynamicResource context.part.replaceaudio}"
                           IsVisible="{Binding IsWavePart}"
                           Command="{Binding PartReplaceAudioCommand}"
+                          CommandParameter="{Binding Part}"/>
+                <MenuItem Header="{DynamicResource context.part.removevocals}"
+                          IsVisible="{Binding IsWavePart}"
+                          Command="{Binding PartRemoveVocalsCommand}"
+                          CommandParameter="{Binding Part}"/>
+                <MenuItem Header="{DynamicResource context.part.removeaccompaniment}"
+                          IsVisible="{Binding IsWavePart}"
+                          Command="{Binding PartRemoveAccompanimentCommand}"
                           CommandParameter="{Binding Part}"/>
                 <MenuItem Header="{DynamicResource context.part.transcribe}"
                           IsVisible="{Binding IsWavePart}"

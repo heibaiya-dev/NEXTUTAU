@@ -1,9 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Net.Http;
 using System.Numerics;
-using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using FftFlat;
@@ -16,70 +14,13 @@ using OpenUtau.Core.Format;
 namespace OpenUtau.Core.Assistant.Transcribe {
     /// <summary>Local two-stem MDX-Net inference. Only the model is fetched; no audio leaves the app.</summary>
     public static class VocalSeparationService {
-        public const long ModelBytes = 66759214;
-        const string ModelName = "UVR-MDX-NET-Inst_HQ_3.onnx";
-        const string ModelSha256 = "317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc";
-        static readonly string[] Mirrors = {
-            "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/" + ModelName,
-            "https://huggingface.co/notabilia/uvr5-models/resolve/d2940fdfa8d6347ca9b864b0ebae69aa3db906d7/" + ModelName,
-            "https://hf-mirror.com/notabilia/uvr5-models/resolve/d2940fdfa8d6347ca9b864b0ebae69aa3db906d7/" + ModelName,
-        };
-        static readonly SemaphoreSlim DownloadGate = new(1, 1);
-        static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(95) };
+        public static long ModelBytes => ModelCatalog.Get(ModelCatalog.Separation).Bytes;
         const int SampleRate = 44100, Hop = 1024, BinCount = 3072, FrameCount = 256;
-        static string ModelPath => Path.Combine(PathManager.Inst.DependencyPath, "uvr-mdx", ModelName);
-        public static bool IsInstalled() => File.Exists(ModelPath) && new FileInfo(ModelPath).Length == ModelBytes;
+        static string ModelPath => ModelAssets.GetPath(ModelCatalog.Separation);
+        public static bool IsInstalled() => ModelAssets.IsReady(ModelCatalog.Separation);
 
-        public static async Task DownloadAsync(IProgress<double>? progress, CancellationToken token) {
-            await DownloadGate.WaitAsync(token).ConfigureAwait(false);
-            try {
-                if (IsInstalled()) return;
-                Directory.CreateDirectory(Path.GetDirectoryName(ModelPath)!);
-                string temp = ModelPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                Exception? error = null;
-                try {
-                    foreach (string mirror in Mirrors) {
-                        try {
-                            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-                            timeout.CancelAfter(TimeSpan.FromMinutes(4));
-                            var ct = timeout.Token;
-                            using var response = await Http.GetAsync(mirror, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-                            response.EnsureSuccessStatusCode();
-                            if (response.Content.Headers.ContentLength is long bytes && bytes != ModelBytes)
-                                throw new InvalidDataException("分离模型大小与发布版本不符。");
-                            using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                            long total = 0;
-                            var buffer = new byte[128 * 1024];
-                            await using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, buffer.Length, useAsync: true)) {
-                                int count;
-                                while ((count = await stream.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false)) > 0) {
-                                    total += count;
-                                    if (total > ModelBytes) throw new InvalidDataException("分离模型超出预期大小。");
-                                    hash.AppendData(buffer, 0, count);
-                                    await output.WriteAsync(buffer.AsMemory(0, count), ct).ConfigureAwait(false);
-                                    progress?.Report((double)total / ModelBytes);
-                                }
-                            }
-                            if (total != ModelBytes || !Convert.ToHexString(hash.GetHashAndReset()).Equals(ModelSha256, StringComparison.OrdinalIgnoreCase))
-                                throw new InvalidDataException("分离模型下载不完整或 SHA-256 校验未通过。");
-                            token.ThrowIfCancellationRequested();
-                            File.Move(temp, ModelPath, overwrite: true);
-                            return;
-                        } catch (Exception ex) when (!token.IsCancellationRequested && ex is HttpRequestException or IOException or OperationCanceledException) { error = ex; }
-                    }
-                    throw new IOException("无法下载分离模型，请检查网络后重试。" + (error is InvalidDataException ? " 模型校验未通过。" : ""), error);
-                } finally {
-                    if (File.Exists(temp)) File.Delete(temp);
-                    // Don't leave an empty folder behind for the package manager to trip over.
-                    string? folder = Path.GetDirectoryName(ModelPath);
-                    if (!IsInstalled() && folder != null && Directory.Exists(folder)
-                        && !Directory.EnumerateFileSystemEntries(folder).Any()) {
-                        try { Directory.Delete(folder); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                    }
-                }
-            } finally { DownloadGate.Release(); }
-        }
+        public static Task DownloadAsync(IProgress<double>? progress, CancellationToken token) =>
+            ModelAssets.EnsureAsync(ModelCatalog.Separation, progress, token);
 
         // UVR metadata key 55657dd70583b0fedfba5f67df11d711 for the pinned file.
         const int FftSize = 6144;
@@ -114,6 +55,10 @@ namespace OpenUtau.Core.Assistant.Transcribe {
             int useful = blockSize - 2 * margin;
             var wav = new float[blockSize * 2];
             var output = new float[useful * 2];
+            // Reuse the inverse STFT buffers for the entire file. A song can contain hundreds
+            // of model windows, each with a 12 MiB spectrum and ~4 MiB of scratch data.
+            var instrumental = new float[blockSize * 2];
+            var norm = new double[blockSize];
             var spec = new DenseTensor<float>(new[] { 1, 4, BinCount, FrameCount });
             string temp = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try {
@@ -131,7 +76,8 @@ namespace OpenUtau.Core.Assistant.Transcribe {
                             using var result = session.Run(new[] { NamedOnnxValue.CreateFromTensor(inputName, spec) }, session.OutputNames, run);
                             var prediction = result.First().AsTensor<float>();
                             if (prediction.Length != spec.Length) throw new InvalidDataException("分离模型输出形状无效。");
-                            var instrumental = codec.Synthesize(prediction.ToArray(), blockSize, token);
+                            ReadOnlySpan<float> bins = prediction is DenseTensor<float> dense ? dense.Buffer.Span : prediction.ToArray();
+                            codec.Synthesize(bins, instrumental, norm, token);
                             for (int i = 0; i < emitted; i++) {
                                 float estimate = instrumental[margin * 2 + i] * InstrumentalGain;
                                 output[i] = float.IsFinite(estimate) ? (vocalsOnly ? wav[margin * 2 + i] - estimate : estimate) : 0;
@@ -188,9 +134,10 @@ namespace OpenUtau.Core.Assistant.Transcribe {
                     }
                 }
             }
-            public float[] Synthesize(float[] spectrum, int frames, CancellationToken token) {
-                var output = new float[frames * 2];
-                var norm = new double[frames];
+            public void Synthesize(ReadOnlySpan<float> spectrum, float[] output, double[] norm, CancellationToken token) {
+                int frames = norm.Length;
+                Array.Clear(output);
+                Array.Clear(norm);
                 for (int c = 0; c < 2; c++) for (int t = 0; t < FrameCount; t++) {
                     token.ThrowIfCancellationRequested();
                     Array.Clear(values);
@@ -210,7 +157,6 @@ namespace OpenUtau.Core.Assistant.Transcribe {
                 for (int i = 0; i < frames; i++) if (norm[i] > 1e-12) {
                     output[2 * i] /= (float)norm[i]; output[2 * i + 1] /= (float)norm[i];
                 }
-                return output;
             }
         }
 

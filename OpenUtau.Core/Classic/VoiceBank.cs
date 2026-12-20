@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Text;
 using OpenUtau.Core.Ustx;
 
@@ -25,6 +25,8 @@ namespace OpenUtau.Classic {
         public List<OtoSet> OtoSets = new List<OtoSet>();
         public List<Subbank> Subbanks = new List<Subbank>();
         public string Id;
+        // A private voice inside a NU package must keep its own identity across reloads.
+        public string? IdOverride;
         public bool? UseFilenameAsAlias = null;
 
         public void Reload() {
@@ -45,7 +47,7 @@ namespace OpenUtau.Classic {
             SingerType = USingerType.Classic;
             OtoSets.Clear();
             Subbanks.Clear();
-            Id = null;
+            Id = IdOverride;
             UseFilenameAsAlias = null;
             VoicebankLoader.LoadVoicebank(this);
         }

@@ -13,6 +13,8 @@ namespace OpenUtau.Core {
     public class PackageRequirementsTest {
         [Fact]
         public void DiffSingerFallsBackToPcNsfWhenNamedVocoderMissing() {
+            // Match desktop startup even when this test runs without the other voicebank suites.
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
             string dir = Path.Combine(Path.GetTempPath(), $"OpenUtau.VocoderFallback.{Guid.NewGuid():N}");
             Directory.CreateDirectory(dir);
             try {

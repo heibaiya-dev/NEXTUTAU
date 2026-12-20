@@ -34,6 +34,29 @@ namespace OpenUtau.App.Views {
             return window;
         }
 
+        (PianoRoll Editor, PianoRollDetachedWindow Window) CreateAdditionalPianoRoll() {
+            var editor = CreatePianoRoll();
+            var window = CreateFloatingWindow(editor);
+            floatingEditors.Add((editor, window));
+            return (editor, window);
+        }
+
+        PianoRollDetachedWindow FloatDockedEditor(PianoRoll editor) {
+            if (viewModel.PianoRollFullscreen) SetPianoRollFullscreen(false);
+            SaveTracksPanelHeightFromGrid();
+            PianoRollContainer.Content = null;
+            viewModel.ShowPianoRoll = false;
+            // The old root may still have children of the roll queued for measure/arrange.
+            // Drain that queue while they have no root, before a different HWND owns them.
+            UpdateLayout();
+            return pianoRollWindow = CreateFloatingWindow(editor);
+        }
+
+        static void LoadEditor(PianoRoll editor, UVoicePart part, int tick) {
+            DocManager.Inst.ExecuteCmd(new LoadPartNotification(part, DocManager.Inst.Project, tick, editor));
+            editor.AttachExpressions();
+        }
+
         internal PianoRoll? OpenPianoRoll(UVoicePart part, int tick, bool detached = false, bool maximize = false,
                 PianoRoll? source = null, bool activate = true) {
             var project = DocManager.Inst.Project;
@@ -41,8 +64,12 @@ namespace OpenUtau.App.Views {
             var (editor, window) = FindPianoRoll(part);
             if (editor == null) {
                 if (!detached && source == null && !Preferences.Default.DetachPianoRoll && pianoRollWindow != null) {
-                    floatingEditors.Add((pianoRoll!, pianoRollWindow));
-                    pianoRoll = null;
+                    if (pianoRoll?.ViewModel.NotesViewModel.Part == null) {
+                        pianoRollWindow.ForceClose();
+                    } else {
+                        floatingEditors.Add((pianoRoll, pianoRollWindow));
+                        pianoRoll = null;
+                    }
                     pianoRollWindow = null;
                 }
                 if (pianoRoll == null || (pianoRollWindow == null && !detached && !Preferences.Default.DetachPianoRoll
@@ -57,24 +84,18 @@ namespace OpenUtau.App.Views {
                     editor = pianoRoll;
                     window = pianoRollWindow;
                 } else {
-                    var spare = floatingEditors.FirstOrDefault(entry => !entry.Window.IsVisible);
+                    var spare = floatingEditors.FirstOrDefault(entry => !entry.Window.IsVisible && !entry.Window.IsTracked);
                     if (spare.Editor != null) {
                         (editor, window) = spare;
                     } else {
-                        editor = CreatePianoRoll();
-                        window = CreateFloatingWindow(editor);
-                        floatingEditors.Add((editor, window));
+                        (editor, window) = CreateAdditionalPianoRoll();
                     }
                 }
-                DocManager.Inst.ExecuteCmd(new LoadPartNotification(part, project, tick, editor));
-                editor!.AttachExpressions();
+                if (editor == null) return null;
+                LoadEditor(editor, part, tick);
             } else if (detached && window == null) {
                 // Move the existing view to a window without changing the saved docking preference.
-                if (viewModel.PianoRollFullscreen) SetPianoRollFullscreen(false);
-                SaveTracksPanelHeightFromGrid();
-                PianoRollContainer.Content = null;
-                viewModel.ShowPianoRoll = false;
-                window = pianoRollWindow = CreateFloatingWindow(editor);
+                window = FloatDockedEditor(editor);
             }
             if (window != null) {
                 if (maximize) window.WindowState = WindowState.Maximized;
@@ -112,6 +133,8 @@ namespace OpenUtau.App.Views {
                 floatingEditors.Add((pianoRoll, pianoRollWindow));
             } else {
                 pianoRollWindow?.ForceClose();
+                if (pianoRollWindow == null) PianoRollContainer.Content = null;
+                pianoRoll?.Dispose();
             }
             pianoRoll = incoming.Editor;
             pianoRollWindow = incoming.Window;
@@ -122,8 +145,16 @@ namespace OpenUtau.App.Views {
         }
 
         void HideUnloadedPianoRolls() {
-            foreach (var (editor, window) in floatingEditors) {
-                if (editor.ViewModel.NotesViewModel.Part == null) window.Hide();
+            tracking?.RemoveUnloaded();
+            // A hidden editor still owns its part and can be reopened with its selection intact.
+            // Once the part is unloaded, release auxiliary windows instead of retaining the peak count.
+            for (int i = floatingEditors.Count - 1; i >= 0; i--) {
+                var (editor, window) = floatingEditors[i];
+                if (editor.ViewModel.NotesViewModel.Part != null) continue;
+                floatingEditors.RemoveAt(i);
+                if (ReferenceEquals(activeEditor, editor)) activeEditor = null;
+                window.ForceClose();
+                editor.Dispose();
             }
             if (pianoRoll?.ViewModel.NotesViewModel.Part == null) {
                 pianoRollWindow?.Hide();
@@ -135,11 +166,14 @@ namespace OpenUtau.App.Views {
         void ClosePianoRollWindows() {
             foreach (var (editor, window) in floatingEditors) {
                 window.ForceClose();
-                DocManager.Inst.RemoveSubscriber(editor);
+                editor.Dispose();
             }
             floatingEditors.Clear();
             pianoRollWindow?.ForceClose();
-            if (pianoRoll != null) DocManager.Inst.RemoveSubscriber(pianoRoll);
+            pianoRollWindow = null;
+            PianoRollContainer.Content = null;
+            pianoRoll?.Dispose();
+            pianoRoll = null;
             activeEditor = null;
         }
     }

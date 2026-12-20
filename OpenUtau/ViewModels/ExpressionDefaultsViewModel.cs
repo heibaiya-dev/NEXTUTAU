@@ -148,7 +148,8 @@ namespace OpenUtau.App.ViewModels {
         float pendingNewValue;
         float? pendingOldTrackOverride;
 
-        internal NotesViewModel? Notes { get; init; }
+        internal PianoRollViewModel? Owner { get; init; }
+        internal NotesViewModel? Notes => Owner?.NotesViewModel;
 
         public ExpressionDefaultsViewModel() {
             DocManager.Inst.AddSubscriber(this);
@@ -737,6 +738,8 @@ namespace OpenUtau.App.ViewModels {
                 AttachPart(loadPart.part as UVoicePart);
                 return;
             }
+            if (cmd is SetPlayPosTickNotification && Owner is { } owner &&
+                    (!owner.NotesViewModel.IsEditorVisible || !owner.IsExpressionDefaultsPanelVisible)) return;
             if (cmd is LoadProjectNotification) {
                 part = null;
                 trackNo = -1;

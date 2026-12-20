@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Reactive;
+using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Reflection;
 using System.Threading;
@@ -17,6 +18,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.LogicalTree;
+using Avalonia.VisualTree;
 using OpenUtau.App.Helpers;
 using OpenUtau.App.ViewModels;
 using OpenUtau.App.Views;
@@ -37,7 +39,7 @@ namespace OpenUtau.App.Controls {
         void UpdateValueTip(string text);
     }
 
-    public partial class PianoRoll : UserControl, IValueTip, ICmdSubscriber {
+    public partial class PianoRoll : UserControl, IValueTip, ICmdSubscriber, IDisposable {
 
         public MainWindow? MainWindow { get; set; }
         public PianoRollViewModel ViewModel;
@@ -66,7 +68,11 @@ namespace OpenUtau.App.Controls {
         private bool notePropsPanelResizing;
         private double dockPanelResizeStartX;
         private double dockPanelResizeStartWidth;
-        private bool compositionRenderingHooked;
+        private readonly CompositeDisposable subscriptions = new();
+        private readonly CompositeDisposable hostSubscriptions = new();
+        private readonly WaveformImage? waveform;
+        private Action<TimeSpan>? pitchFollowFrame;
+        private int frameGeneration;
         private DateTime pitchFollowRenderLastUtc;
         private bool portraitUpdateQueued;
         private bool updatingPortrait;
@@ -169,12 +175,14 @@ namespace OpenUtau.App.Controls {
 
         public PianoRoll(PianoRollViewModel model) {
             InitializeComponent();
+            model.SetEditorVisible(false);
             DataContext = ViewModel = model;
             ((NotePropertiesViewModel)NoteProperties.DataContext!).Notes = model.NotesViewModel;
             foreach (var canvas in this.GetLogicalDescendants()) {
                 if (canvas is NotesCanvas notes) notes.EditorNotes = model.NotesViewModel;
                 if (canvas is PhonemeCanvas phonemes) phonemes.EditorNotes = model.NotesViewModel;
                 if (canvas is ExpressionCanvas expression) expression.EditorNotes = model.NotesViewModel;
+                if (canvas is WaveformImage image) waveform = image;
             }
             var smoothViewport = new SmoothViewport(this);
             hScroll = smoothViewport.Scroll(HScrollBar);
@@ -185,57 +193,50 @@ namespace OpenUtau.App.Controls {
             SetPenToolIcon();
             penTool.AddHandler(PointerPressedEvent, OnToolButtonPointerPressed, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, true);
 
-            ViewModel.WhenAnyValue(x => x.ShowAppearancePanel, x => x.ShowDiffSingerPanel, x => x.ShowExpressionDefaultsPanel)
+            subscriptions.Add(ViewModel.WhenAnyValue(x => x.ShowAppearancePanel, x => x.ShowDiffSingerPanel,
+                    x => x.ShowExpressionDefaultsPanel, x => x.IsDiffSingerTrack)
                 .ObserveOn(AvaloniaUiScheduler.Instance)
-                .Subscribe(_ => ScheduleUpdateDetachedLayout());
-            ViewModel.WhenAnyValue(x => x.ShowThemeEditorPanel, x => x.ThemeEditorPath)
+                .Subscribe(_ => ScheduleUpdateDetachedLayout()));
+            subscriptions.Add(ViewModel.WhenAnyValue(x => x.ShowThemeEditorPanel, x => x.ThemeEditorPath)
                 .ObserveOn(AvaloniaUiScheduler.Instance)
-                .Subscribe(_ => UpdateThemeEditorPane());
-            ViewModel.NotesViewModel.WhenAnyValue(x => x.ShowNoteParams)
+                .Subscribe(_ => UpdateThemeEditorPane()));
+            subscriptions.Add(ViewModel.NotesViewModel.WhenAnyValue(x => x.ShowNoteParams)
                 .ObserveOn(AvaloniaUiScheduler.Instance)
                 .Subscribe(show => {
                     if (show) {
                         ScheduleRefreshNotePropertiesChrome();
                     }
-                });
+                }));
 
+            ViewModel.NotesViewModel.AnimationRequested += StartPitchFollowAnimation;
             AttachedToVisualTree += (_, _) => {
+                if (subscriptions.IsDisposed) return;
+                ObserveHostVisibility();
                 ScheduleApplyPianoRollScrollStyle();
-                ScheduleUpdateDetachedLayout();
-                SchedulePreloadAppearancePane();
-                QueueUpdatePortraitPosition();
-                if (!compositionRenderingHooked) {
-                    compositionRenderingHooked = true;
-                    ViewModel.NotesViewModel.NotifyPitchFollowRendering(true);
-                    SchedulePitchFollowAnimationFrame();
-                }
             };
             DetachedFromVisualTree += (_, _) => {
                 scrollStyleApplyGeneration++;
-                if (compositionRenderingHooked) {
-                    compositionRenderingHooked = false;
-                    ViewModel?.NotesViewModel.NotifyPitchFollowRendering(false);
-                }
+                hostSubscriptions.Clear();
+                SetEditorVisible(false);
             };
-            MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
-                .Subscribe(_ => ScheduleApplyPianoRollScrollStyle());
-            MessageBus.Current.Listen<PianorollRefreshEvent>()
+            subscriptions.Add(MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
+                .Subscribe(_ => ScheduleApplyPianoRollScrollStyle()));
+            subscriptions.Add(MessageBus.Current.Listen<PianorollRefreshEvent>()
                 .Subscribe(e => {
                     if (e.refreshItem is "Portrait" or "Layout") {
                         QueueUpdatePortraitPosition();
                     }
-                });
-            ViewModel.NotesViewModel.WhenAnyValue(x => x.Portrait)
+                }));
+            subscriptions.Add(ViewModel.NotesViewModel.WhenAnyValue(x => x.Portrait)
                 .ObserveOn(AvaloniaUiScheduler.Instance)
-                .Subscribe(_ => QueueUpdatePortraitPosition());
-            ViewModel.NotesViewModel.WhenAnyValue(
+                .Subscribe(_ => QueueUpdatePortraitPosition()));
+            subscriptions.Add(ViewModel.NotesViewModel.WhenAnyValue(
                     x => x.ShowExpressions,
                     x => x.PhonemePanelDetached,
                     x => x.PhonemePanelHeight)
                 .ObserveOn(AvaloniaUiScheduler.Instance)
-                .Subscribe(_ => QueueUpdatePortraitPosition());
+                .Subscribe(_ => QueueUpdatePortraitPosition()));
 
-            ScheduleUpdateDetachedLayout();
             SizeChanged += OnPortraitLayoutChanged;
             WorkspaceDockGrid.SizeChanged += OnPortraitLayoutChanged;
             WorkspaceDockGrid.LayoutUpdated += OnWorkspaceDockLayoutUpdated;
@@ -243,6 +244,63 @@ namespace OpenUtau.App.Controls {
             PhonemePanelBorder.SizeChanged += OnPortraitLayoutChanged;
             ExpPanelBorder.SizeChanged += OnPortraitLayoutChanged;
             NotesCanvas.SizeChanged += OnPortraitLayoutChanged;
+        }
+
+        // The editor survives hiding and reparenting. Only its owner can end its lifetime.
+        public void Dispose() {
+            if (subscriptions.IsDisposed) return;
+            hostSubscriptions.Dispose();
+            subscriptions.Dispose();
+            SetEditorVisible(false);
+            ViewModel.NotesViewModel.AnimationRequested -= StartPitchFollowAnimation;
+            WorkspaceDockGrid.LayoutUpdated -= OnWorkspaceDockLayoutUpdated;
+            if (themeEditorPane != null) themeEditorPane.Finished -= OnThemeEditorFinished;
+            DocManager.Inst.RemoveSubscriber(this);
+            foreach (var selector in this.GetLogicalDescendants().OfType<ExpSelector>()) {
+                (selector.DataContext as ExpSelectorViewModel)?.Dispose();
+            }
+            SearchBar.Hide();
+            NoteProperties.Dispose();
+            ViewModel.Dispose();
+            MainWindow = null;
+        }
+
+        void ObserveHostVisibility() {
+            // Hide() and collapsing a docked ancestor both leave the editor in the visual tree.
+            var ancestors = this.GetVisualAncestors().Prepend(this).ToArray();
+            var window = TopLevel.GetTopLevel(this) as Window;
+            void UpdateVisibility() => SetEditorVisible(window?.WindowState != WindowState.Minimized
+                && ancestors.All(visual => visual.IsVisible));
+            foreach (var visual in ancestors) {
+                hostSubscriptions.Add(visual.GetObservable(IsVisibleProperty).Skip(1).Subscribe(_ => UpdateVisibility()));
+            }
+            if (window != null) {
+                hostSubscriptions.Add(window.GetObservable(Window.WindowStateProperty).Skip(1).Subscribe(_ => UpdateVisibility()));
+            }
+            if (ViewModel.PlaybackViewModel is { } playback) {
+                hostSubscriptions.Add(playback.WhenAnyValue(vm => vm.IsPlaybackActive)
+                    .Subscribe(_ => {
+                        ViewModel.NotesViewModel.RefreshPlaybackHighlightVisibility();
+                        StartPitchFollowAnimation();
+                    }));
+            }
+            UpdateVisibility();
+        }
+
+        void SetEditorVisible(bool visible) {
+            if (visible == ViewModel.NotesViewModel.IsEditorVisible) return;
+            if (!visible) {
+                StopPitchFollowAnimation();
+                CancelLongPress();
+            }
+            ViewModel.SetEditorVisible(visible);
+            NotesCanvas.SetEditorVisible(visible);
+            waveform?.SetEditorVisible(visible);
+            if (visible) {
+                ScheduleUpdateDetachedLayout();
+                QueueUpdatePortraitPosition();
+                StartPitchFollowAnimation();
+            }
         }
 
         void OnPortraitLayoutChanged(object? sender, SizeChangedEventArgs e) => QueueUpdatePortraitPosition();
@@ -258,17 +316,13 @@ namespace OpenUtau.App.Controls {
         }
 
         void QueueUpdatePortraitPosition() {
-            if (portraitUpdateQueued) {
+            if (portraitUpdateQueued || !ViewModel.NotesViewModel.IsEditorVisible) {
                 return;
             }
             portraitUpdateQueued = true;
             Dispatcher.UIThread.Post(() => {
                 portraitUpdateQueued = false;
-                if (updatingPortrait) {
-                    portraitUpdateQueued = true;
-                    Dispatcher.UIThread.Post(() => QueueUpdatePortraitPosition(), DispatcherPriority.Render);
-                    return;
-                }
+                if (updatingPortrait || !ViewModel.NotesViewModel.IsEditorVisible) return;
                 updatingPortrait = true;
                 try {
                     UpdatePortraitPosition();
@@ -278,32 +332,48 @@ namespace OpenUtau.App.Controls {
             }, DispatcherPriority.Render);
         }
 
-        void SchedulePitchFollowAnimationFrame() {
-            if (!compositionRenderingHooked) {
-                return;
-            }
-            if (TopLevel.GetTopLevel(this) is { } topLevel) {
-                topLevel.RequestAnimationFrame(OnPitchFollowAnimationFrame);
-            }
+        bool NeedsPitchFollowFrame => ViewModel.NotesViewModel.IsEditorVisible
+            && ViewModel.NotesViewModel.Part != null
+            && (PlaybackManager.Inst.PlayingMaster || PlaybackManager.Inst.StartingToPlay
+                || ViewModel.NotesViewModel.HasPendingSmoothScroll);
+
+        void StartPitchFollowAnimation() {
+            if (pitchFollowFrame != null || !NeedsPitchFollowFrame || TopLevel.GetTopLevel(this) is not { } host) return;
+            // A frame already queued on a previous host may arrive after re-docking.
+            int generation = ++frameGeneration;
+            pitchFollowFrame = _ => {
+                if (generation == frameGeneration) OnPitchFollowAnimationFrame(host);
+            };
+            ViewModel.NotesViewModel.NotifyPitchFollowRendering(true);
+            host.RequestAnimationFrame(pitchFollowFrame);
         }
 
-        void OnPitchFollowAnimationFrame(TimeSpan time) {
-            if (!compositionRenderingHooked) {
-                return;
-            }
+        void StopPitchFollowAnimation() {
+            frameGeneration++;
+            pitchFollowFrame = null;
+            pitchFollowRenderLastUtc = default;
+            ViewModel.NotesViewModel.NotifyPitchFollowRendering(false);
+        }
+
+        void OnPitchFollowAnimationFrame(TopLevel host) {
+            var frame = pitchFollowFrame;
             var now = DateTime.UtcNow;
             double deltaMs = pitchFollowRenderLastUtc == default
                 ? PitchFollowScrollMath.ReferenceStepMs
                 : (now - pitchFollowRenderLastUtc).TotalMilliseconds;
             pitchFollowRenderLastUtc = now;
             if (deltaMs >= 0.5) {
-                if (PlaybackManager.Inst.PlayingMaster || PlaybackManager.Inst.StartingToPlay) {
+                // The main window timer supplies the play position when the primary roll is hidden.
+                if ((MainWindow == null || MainWindow.IsPrimaryPianoRoll(this)) &&
+                        (PlaybackManager.Inst.PlayingMaster || PlaybackManager.Inst.StartingToPlay)) {
                     PlaybackManager.Inst.UpdatePlayPos();
                 }
                 ViewModel.NotesViewModel.PitchFollowAnimationStep(deltaMs);
                 ViewModel.NotesViewModel.SmoothScrollStep(deltaMs);
             }
-            SchedulePitchFollowAnimationFrame();
+            if (frame == null || frame != pitchFollowFrame) return;
+            if (NeedsPitchFollowFrame) host.RequestAnimationFrame(frame);
+            else StopPitchFollowAnimation();
         }
 
         protected override Size MeasureOverride(Size availableSize) {
@@ -449,16 +519,6 @@ namespace OpenUtau.App.Controls {
             return bounds.Height > 0.5 && bounds.Width > 0.5;
         }
 
-        void SchedulePreloadAppearancePane() {
-            Dispatcher.UIThread.Post(() => {
-                PianoRollViewModel.WarmUpAppearancePreferences();
-                if (WorkspaceScrollbarHelper.IsInVisualTree(this)) {
-                    EnsureAppearancePanePreloaded();
-                    EnsureDiffSingerPanePreloaded();
-                }
-            }, DispatcherPriority.Background);
-        }
-
         void ScheduleRefreshNotePropertiesChrome() {
             Dispatcher.UIThread.Post(() => {
                 if (!WorkspaceScrollbarHelper.IsInVisualTree(this)) {
@@ -471,44 +531,46 @@ namespace OpenUtau.App.Controls {
             }, DispatcherPriority.Loaded);
         }
 
-        void EnsureAppearancePanePreloaded() {
+        void EnsureAppearancePane() {
             appearancePane ??= new AppearancePreferencesPane {
                 DataContext = ViewModel.AppearancePreferences,
             };
         }
 
-        void EnsureDiffSingerPanePreloaded() {
+        void EnsureDiffSingerPane() {
             diffSingerPane ??= new DiffSingerPreferencesPane {
                 DataContext = ViewModel.AppearancePreferences,
             };
         }
 
-        void EnsureExpressionDefaultsPanePreloaded() {
-            expressionDefaultsPane ??= new ExpressionDefaultsPane {
-                DataContext = ViewModel.ExpressionDefaults,
-            };
+        void EnsureExpressionDefaultsPane() {
+            if (expressionDefaultsPane == null) {
+                expressionDefaultsPane = new ExpressionDefaultsPane { DataContext = ViewModel.ExpressionDefaults };
+            } else {
+                ViewModel.ExpressionDefaults.RefreshPlayheadValues();
+            }
         }
 
         void UpdateLeftDockPane() {
-            if (!WorkspaceScrollbarHelper.IsInVisualTree(this)) {
+            if (!WorkspaceScrollbarHelper.IsInVisualTree(this) || !ViewModel.NotesViewModel.IsEditorVisible) {
                 return;
             }
-            if (ViewModel.ShowExpressionDefaultsPanel) {
-                EnsureExpressionDefaultsPanePreloaded();
+            if (ViewModel.IsExpressionDefaultsPanelVisible) {
+                EnsureExpressionDefaultsPane();
                 if (AppearancePaneHost.Content != expressionDefaultsPane) {
                     AppearancePaneHost.Content = expressionDefaultsPane;
                 }
                 return;
             }
-            if (ViewModel.ShowDiffSingerPanel) {
-                EnsureDiffSingerPanePreloaded();
+            if (ViewModel.IsDiffSingerPanelVisible) {
+                EnsureDiffSingerPane();
                 if (AppearancePaneHost.Content != diffSingerPane) {
                     AppearancePaneHost.Content = diffSingerPane;
                 }
                 return;
             }
-            if (ViewModel.ShowAppearancePanel) {
-                EnsureAppearancePanePreloaded();
+            if (ViewModel.IsAppearancePanelVisible) {
+                EnsureAppearancePane();
                 if (AppearancePaneHost.Content != appearancePane) {
                     AppearancePaneHost.Content = appearancePane;
                 }
@@ -684,6 +746,7 @@ namespace OpenUtau.App.Controls {
         }
 
         public void InitializePianoRollWindowAsync() {
+            if (noteBatchEditCommand != null || subscriptions.IsDisposed) return;
             noteBatchEditCommand = ReactiveCommand.Create<BatchEdit>(async edit => {
                 var NotesVm = ViewModel?.NotesViewModel;
                 if (NotesVm == null || NotesVm.Part == null) {
@@ -855,8 +918,6 @@ namespace OpenUtau.App.Controls {
                 Log.Error(e, "Failed to load external batch edits.");
             }
 
-            DocManager.Inst.AddSubscriber(this);
-
             ViewModel.NoteBatchEdits.Insert(6, new MenuItemViewModel() {
                 Header = ThemeManager.GetString("pianoroll.menu.notes.addbreath"),
                 InputGesture = KeyTranslator.GetGesture("Add Breath"),
@@ -891,12 +952,12 @@ namespace OpenUtau.App.Controls {
                 Command = noteBatchEditCommand,
                 CommandParameter = vibratoToVpit,
             };
-            ViewModel.WhenAnyValue(x => x.IsDiffSingerTrack)
+            subscriptions.Add(ViewModel.WhenAnyValue(x => x.IsDiffSingerTrack)
                 .ObserveOn(AvaloniaUiScheduler.Instance)
                 .Subscribe(isDiffSinger => {
                     UpdateLengthenCrossfadeMenuVisibility(isDiffSinger);
                     UpdateVibratoToVpitMenuVisibility(isDiffSinger);
-                });
+                }));
             ViewModel.LyricBatchEdits.Add(new MenuItemViewModel() {
                 Header = ThemeManager.GetString("lyricsreplace.replace"),
                 InputGesture = KeyTranslator.GetGesture("lyricsreplace.replace"),
@@ -1047,6 +1108,8 @@ namespace OpenUtau.App.Controls {
             ScheduleUpdateDetachedLayout();
         }
 
+        internal void HighlightAgentEdits(UVoicePart? part, IEnumerable<UNote> notes) => NotesCanvas.HighlightEdits(part, notes);
+
         void OnMenuHidePianoRoll(object sender, RoutedEventArgs args) {
             OnHidePianoRoll(sender, args);
         }
@@ -1083,6 +1146,7 @@ namespace OpenUtau.App.Controls {
             if (!props.IsLeftButtonPressed) return;
 
             if (sender is Control control) {
+                CancelLongPress();
                 _longPressCts = new CancellationTokenSource();
                 try {
                     await Task.Delay(500, _longPressCts.Token);
@@ -1095,6 +1159,10 @@ namespace OpenUtau.App.Controls {
             }
         }
         private void OnToolButtonPointerReleased(object? sender, PointerReleasedEventArgs args) {
+            CancelLongPress();
+        }
+
+        void CancelLongPress() {
             _longPressCts?.Cancel();
             _longPressCts?.Dispose();
             _longPressCts = null;
@@ -1550,7 +1618,7 @@ namespace OpenUtau.App.Controls {
                 if (args.KeyModifiers != cmdKey) {
                     bool overwrite = ViewModel.EditTool.OverwritePitch;
                     if (tool == EditTools.DrawPitchTool) {
-                        editState = new DrawPitchState(control, ViewModel, this, overwrite);
+                        editState = new DrawPitchState(control, ViewModel, this, PitchPreviewLine, overwrite);
                     } else if (tool == EditTools.DrawVocoderPitchTool) {
                         editState = new DrawVocoderPitchState(control, ViewModel, this, PitchPreviewLine);
                     } else if (tool == EditTools.PitchLineTool) {
@@ -2747,6 +2815,14 @@ namespace OpenUtau.App.Controls {
         }
 
         public void OnNext(UCommand cmd, bool isUndo) {
+            if (cmd is LoadProjectNotification or RemovePartCommand or RemoveTrackCommand or AddPartCommand
+                    && ViewModel.NotesViewModel.Part == null) {
+                // The primary editor is reused after a project change. Drop results and menu
+                // command parameters referencing the old part's notes before it is hidden.
+                SearchBar.Hide();
+                LyricBox?.EndEdit();
+                ViewModel.NotesContextMenuItems.Clear();
+            }
             if (cmd is LoadingNotification loadingNotif && loadingNotif.window == typeof(PianoRoll)
                 && TopLevel.GetTopLevel(this) is Window window && window.IsActive) {
                 if (loadingNotif.startLoading) {

@@ -54,7 +54,7 @@ namespace OpenUtau.Core.Assistant {
     }
 
     /// <summary>
-    /// Audio to notes.  NEXTUTAU uses the bundled RMVPE model for pitch tracking and
+    /// Audio to notes. NEXTUTAU uses a locally installed RMVPE model for pitch tracking and
     /// its own segmentation on top; no lyric model is involved.
     /// </summary>
     public interface IAssistantTranscriber {

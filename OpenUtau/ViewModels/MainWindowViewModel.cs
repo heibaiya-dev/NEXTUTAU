@@ -28,6 +28,8 @@ namespace OpenUtau.App.ViewModels {
         public ReactiveCommand<UPart, RxVoid>? PartRenameCommand { get; set; }
         public ReactiveCommand<UPart, RxVoid>? PartGotoFileCommand { get; set; }
         public ReactiveCommand<UPart, RxVoid>? PartReplaceAudioCommand { get; set; }
+        public ReactiveCommand<UPart, RxVoid>? PartRemoveVocalsCommand { get; set; }
+        public ReactiveCommand<UPart, RxVoid>? PartRemoveAccompanimentCommand { get; set; }
         public ReactiveCommand<UPart, RxVoid>? PartTranscribeCommand { get; set; }
         public ReactiveCommand<UPart, RxVoid>? PartMergeCommand { get; set; }
         public ReactiveCommand<UPart, RxVoid>? PartSplitCommand { get; set; }
@@ -64,10 +66,11 @@ namespace OpenUtau.App.ViewModels {
         }
     }
 
-    public partial class MainWindowViewModel : ViewModelBase, ICmdSubscriber {
+    public partial class MainWindowViewModel : ViewModelBase, ICmdSubscriber, IDisposable {
         DispatcherTimer? progressTextClearTimer;
         DispatcherTimer? progressSmoothTimer;
         double progressTarget;
+        (string? path, bool changesSaved)? lastTitleState;
 
         public string Title => !ProjectSaved
             ? $"{AppVersion}"
@@ -194,6 +197,15 @@ namespace OpenUtau.App.ViewModels {
                 });
         }
 
+        public void Dispose() {
+            progressSmoothTimer?.Stop();
+            progressTextClearTimer?.Stop();
+            AskIfSaveAndContinue = null;
+            DocManager.Inst.RemoveSubscriber(this);
+            DocManager.Inst.RemoveSubscriber(PlaybackViewModel);
+            TracksViewModel.Dispose();
+        }
+
         public void ClampWorkspaceRowHeights(double workspaceHeight) {
             if (PianoRollFullscreen || !ShowPianoRoll) {
                 return;
@@ -233,7 +245,20 @@ namespace OpenUtau.App.ViewModels {
             }
         }
 
-        public void InitProject(MainWindow window) {
+        // Only pre-read native documents. Recovery wins over an argument, and
+        // other importers may need a visible owner or access to editor state.
+        internal static Task<Func<UProject>?>? PrepareStartupProject(string[] args, string? recovery) {
+            if (args.Length != 2 || !string.IsNullOrWhiteSpace(recovery)
+                    || !args[1].EndsWith(".ustx", StringComparison.OrdinalIgnoreCase)) return null;
+            string path = args[1];
+            return Task.Run<Func<UProject>?>(() =>
+                File.Exists(path) && Core.Format.Formats.DetectProjectFormat(path) == Core.Format.ProjectFormats.Ustx
+                    ? Core.Format.Ustx.PrepareLoad(path) : null);
+        }
+
+        public void InitProject(MainWindow window) => InitProject(window, null);
+
+        internal void InitProject(MainWindow window, Task<Func<UProject>?>? pending) {
             var recPath = Preferences.Default.RecoveryPath;
             if (!string.IsNullOrWhiteSpace(recPath) && File.Exists(recPath)) {
                 /*
@@ -263,9 +288,18 @@ namespace OpenUtau.App.ViewModels {
             }
           
             var args = Environment.GetCommandLineArgs();
-            if (args.Length == 2 && File.Exists(args[1])) {
+            if (args.Length == 2) {
                 try {
-                    Core.Format.Formats.LoadProject(new string[] { args[1] });
+                    // This job has no dispatcher dependencies. Join before accepting edits,
+                    // keeping all singer resolution, validation and notifications on the UI thread.
+                    var complete = pending?.GetAwaiter().GetResult();
+                    if (complete != null) {
+                        DocManager.Inst.ExecuteCmd(new LoadProjectNotification(complete()));
+                    } else if (File.Exists(args[1])) {
+                        Core.Format.Formats.LoadProject(new string[] { args[1] });
+                    } else {
+                        return;
+                    }
                     Page = 1;
                     DocManager.Inst.ExecuteCmd(new VoiceColorRemappingNotification(-1, true));
                 } catch (Exception e) {
@@ -552,7 +586,15 @@ namespace OpenUtau.App.ViewModels {
             } else if (cmd is PackagesChangedNotification) {
                 App.ReloadPackages();
             }
-            SetUndoState();
+            // Clock ticks do not change undo history. Still observe save completion
+            // between ticks, including background autosaves that change the title.
+            var titleState = (ProjectSaved ? DocManager.Inst.Project.FilePath : null, DocManager.Inst.ChangesSaved);
+            if (cmd is SetPlayPosTickNotification) {
+                if (lastTitleState == titleState) return;
+            } else {
+                SetUndoState();
+            }
+            lastTitleState = titleState;
             this.RaisePropertyChanged(nameof(Title));
         }
 
@@ -605,9 +647,7 @@ namespace OpenUtau.App.ViewModels {
                     double delta = progressTarget - Progress;
                     if (Math.Abs(delta) < 0.4) {
                         Progress = progressTarget;
-                        if (progressTarget <= 0) {
-                            progressSmoothTimer?.Stop();
-                        }
+                        progressSmoothTimer?.Stop();
                         return;
                     }
                     Progress += delta * 0.22;

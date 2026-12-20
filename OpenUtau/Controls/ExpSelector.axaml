@@ -3,11 +3,14 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="using:OpenUtau.App.ViewModels"
+             xmlns:c="using:OpenUtau.App.Controls"
              x:Class="OpenUtau.App.Controls.ExpSelector">
   <Design.DataContext>
     <vm:ExpSelectorViewModel/>
   </Design.DataContext>
-  <Grid Height="22" Width="60" Background="{Binding Background}" PointerPressed="TextBlockPointerPressed">
+  <Grid Height="22" Width="60" Background="Transparent" PointerPressed="TextBlockPointerPressed"
+        Classes="rollExpression" Classes.active="{Binding DisplayMode, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static c:ExpDisMode.Visible}}">
+    <Border Classes="rollExpressionTag" Background="{Binding Background}" Margin="2,1" CornerRadius="6" IsHitTestVisible="False"/>
     <ComboBox VerticalAlignment="Center" HorizontalAlignment="Left" Height="22"
               Focusable="False" Foreground="{Binding TagBrush}" Background="Transparent" Width="20"
               SelectedItem="{Binding Descriptor}" ItemsSource="{Binding Descriptors}" SelectedIndex="{Binding SelectedIndex}">
@@ -113,7 +116,7 @@
         </Style>
       </ComboBox.Styles>
     </ComboBox>
-    <TextBlock Margin="20,0,6,0" FontSize="12" VerticalAlignment="Center"
+    <TextBlock Margin="20,0,7,0" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                HorizontalAlignment="Right" Foreground="{Binding TagBrush}"
                TextAlignment="Right" Text="{Binding Header}"/>
   </Grid>

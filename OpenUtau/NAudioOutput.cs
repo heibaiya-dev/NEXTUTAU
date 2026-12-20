@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Threading.Tasks;
+using Avalonia.Threading;
 using NAudio.Wave;
 #if WINDOWS
+using System.Runtime.InteropServices;
+using NAudio;
 using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
 #endif
@@ -20,43 +22,40 @@ namespace OpenUtau.App {
         const int PlaybackLatencyMs = 50;
 
         private readonly object lockObj = new object();
-        private WaveOutEvent? waveOutEvent;
-        private WasapiOut? wasapiOut;
+        private IWavePlayer? player;
         private int deviceNumber;
-
-        // Auto-mode fields
         private MMDeviceEnumerator? mmEnumerator;
         private DefaultDeviceNotificationClient? notificationClient;
 
         public NAudioOutput() {
-            if (Preferences.Default.UseSystemDefaultAudioDevice) {
-                mmEnumerator = new MMDeviceEnumerator();
-                notificationClient = new DefaultDeviceNotificationClient(() => Task.Run(() => PlaybackManager.Inst.StopPlayback()));
-                mmEnumerator.RegisterEndpointNotificationCallback(notificationClient);
-                return;
-            }
             if (Guid.TryParse(Preferences.Default.PlaybackDevice, out var guid)) {
-                SelectDevice(guid, Preferences.Default.PlaybackDeviceNumber);
-            } else {
-                SelectDevice(new Guid(), 0);
+                deviceNumber = ResolveDevice(guid, Preferences.Default.PlaybackDeviceNumber);
             }
         }
 
-        // Fired when WasapiOut stops unexpectedly (e.g. USB headset unplugged).
-        private void OnWasapiPlaybackStopped(object? sender, StoppedEventArgs e) {
-            if (e.Exception != null) {
-                Log.Warning(e.Exception, "WasapiOut stopped unexpectedly.");
-                Task.Run(() => PlaybackManager.Inst.StopPlayback());
+        // 设备事件来自系统线程，旧设备的延迟通知不能打断下一次播放。
+        private void QueueDeviceStop(IWavePlayer source) {
+            Dispatcher.UIThread.Post(() => {
+                lock (lockObj) {
+                    if (player != source || PlaybackManager.Inst.AudioOutput != this) {
+                        return;
+                    }
+                }
+                PlaybackManager.Inst.StopPlayback();
+            });
+        }
+
+        private void OnPlaybackStopped(object? sender, StoppedEventArgs e) {
+            if (e.Exception != null && sender is IWavePlayer source) {
+                Log.Warning(e.Exception, "Audio device stopped unexpectedly.");
+                QueueDeviceStop(source);
             }
         }
 
         public PlaybackState PlaybackState {
             get {
                 lock (lockObj) {
-                    if (Preferences.Default.UseSystemDefaultAudioDevice) {
-                        return wasapiOut == null ? PlaybackState.Stopped : wasapiOut.PlaybackState;
-                    }
-                    return waveOutEvent == null ? PlaybackState.Stopped : waveOutEvent.PlaybackState;
+                    return player?.PlaybackState ?? PlaybackState.Stopped;
                 }
             }
         }
@@ -65,84 +64,80 @@ namespace OpenUtau.App {
 
         public long GetPosition() {
             lock (lockObj) {
-                if (Preferences.Default.UseSystemDefaultAudioDevice) {
-                    return wasapiOut == null ? 0 : wasapiOut.GetPosition() / Channels;
+                if (player is not IWavePosition position) {
+                    return 0;
                 }
-                return waveOutEvent == null ? 0 : waveOutEvent.GetPosition() / Channels;
+                try {
+                    return position.GetPosition() / Channels;
+                } catch (Exception e) when (e is COMException or MmException) {
+                    // 拔掉设备后，位置轮询可能先于系统的设备变更通知到达。
+                    Log.Warning(e, "Audio device lost while reading playback position.");
+                    QueueDeviceStop(player);
+                    return 0;
+                }
             }
         }
 
         public void Init(ISampleProvider sampleProvider) {
             lock (lockObj) {
-                if (Preferences.Default.UseSystemDefaultAudioDevice) {
-                    // Re-register notification client if Stop() previously unregistered it.
-                    if (notificationClient == null && mmEnumerator != null) {
-                        notificationClient = new DefaultDeviceNotificationClient(() => Task.Run(() => PlaybackManager.Inst.StopPlayback()));
-                        mmEnumerator.RegisterEndpointNotificationCallback(notificationClient);
-                    }
-                    if (wasapiOut != null) {
-                        wasapiOut.PlaybackStopped -= OnWasapiPlaybackStopped;
-                        wasapiOut.Stop();
-                        wasapiOut.Dispose();
-                    }
-                    wasapiOut = new WasapiOut(AudioClientShareMode.Shared, PlaybackLatencyMs);
-                    wasapiOut.PlaybackStopped += OnWasapiPlaybackStopped;
-                    wasapiOut.Init(sampleProvider);
-                } else {
-                    if (waveOutEvent != null) {
-                        waveOutEvent.Stop();
-                        waveOutEvent.Dispose();
-                    }
-                    waveOutEvent = new WaveOutEvent() {
+                ReleasePlayer();
+                // 偏好只决定下一个会话的后端。暂停、停止和释放始终操作实际创建的设备。
+                IWavePlayer output = Preferences.Default.UseSystemDefaultAudioDevice
+                    ? new WasapiOut(AudioClientShareMode.Shared, PlaybackLatencyMs)
+                    : new WaveOutEvent {
                         DeviceNumber = deviceNumber,
                         DesiredLatency = PlaybackLatencyMs,
                         NumberOfBuffers = 2,
                     };
-                    waveOutEvent.Init(sampleProvider);
+                player = output;
+                try {
+                    output.Init(sampleProvider);
+                    output.PlaybackStopped += OnPlaybackStopped;
+                    if (output is WasapiOut) {
+                        mmEnumerator ??= new MMDeviceEnumerator();
+                        var callback = new DefaultDeviceNotificationClient(() => QueueDeviceStop(output));
+                        mmEnumerator.RegisterEndpointNotificationCallback(callback);
+                        notificationClient = callback;
+                    }
+                } catch {
+                    ReleasePlayer();
+                    throw;
                 }
             }
         }
 
         public void Pause() {
             lock (lockObj) {
-                if (Preferences.Default.UseSystemDefaultAudioDevice) {
-                    wasapiOut?.Pause();
-                } else {
-                    waveOutEvent?.Pause();
-                }
+                player?.Pause();
             }
         }
 
         public void Play() {
             lock (lockObj) {
-                if (Preferences.Default.UseSystemDefaultAudioDevice) {
-                    wasapiOut?.Play();
-                } else {
-                    waveOutEvent?.Play();
-                }
+                player?.Play();
             }
         }
 
         public void Stop() {
             lock (lockObj) {
-                if (Preferences.Default.UseSystemDefaultAudioDevice) {
-                    if (notificationClient != null && mmEnumerator != null) {
-                        mmEnumerator.UnregisterEndpointNotificationCallback(notificationClient);
-                        notificationClient = null;
-                    }
-                    if (wasapiOut != null) {
-                        wasapiOut.PlaybackStopped -= OnWasapiPlaybackStopped;
-                        wasapiOut.Stop();
-                        wasapiOut.Dispose();
-                        wasapiOut = null;
-                    }
-                } else {
-                    if (waveOutEvent != null) {
-                        waveOutEvent.Stop();
-                        waveOutEvent.Dispose();
-                        waveOutEvent = null;
-                    }
+                ReleasePlayer();
+            }
+        }
+
+        private void ReleasePlayer() {
+            var output = player;
+            if (output == null) {
+                return;
+            }
+            player = null;
+            output.PlaybackStopped -= OnPlaybackStopped;
+            try {
+                if (notificationClient != null && mmEnumerator != null) {
+                    mmEnumerator.UnregisterEndpointNotificationCallback(notificationClient);
                 }
+            } finally {
+                notificationClient = null;
+                output.Dispose();
             }
         }
 
@@ -150,31 +145,43 @@ namespace OpenUtau.App {
             if (Preferences.Default.UseSystemDefaultAudioDevice) {
                 return;
             }
+            this.deviceNumber = ResolveDevice(guid, deviceNumber);
             Preferences.Default.PlaybackDevice = guid.ToString();
-            Preferences.Default.PlaybackDeviceNumber = deviceNumber;
+            Preferences.Default.PlaybackDeviceNumber = this.deviceNumber;
             Preferences.Save();
-            // Product guid may not be unique. Use device number first.
-            if (deviceNumber < WaveOut.DeviceCount && WaveOut.GetCapabilities(deviceNumber).ProductGuid == guid) {
-                this.deviceNumber = deviceNumber;
-                return;
+        }
+
+        private static int ResolveDevice(Guid guid, int index) {
+            // 同型号设备可能共享标识；编号无效或变更时才重新查找。
+            int count = WaveOut.DeviceCount;
+            if ((uint)index < (uint)count && GetCapabilities(index)?.ProductGuid == guid) {
+                return index;
             }
-            // If guid does not match, device number may have changed. Search guid instead.
-            this.deviceNumber = 0;
-            for (int i = 0; i < WaveOut.DeviceCount; ++i) {
-                if (WaveOut.GetCapabilities(i).ProductGuid == guid) {
-                    this.deviceNumber = i;
-                    break;
+            for (int i = 0; i < count; ++i) {
+                if (GetCapabilities(i)?.ProductGuid == guid) {
+                    return i;
                 }
+            }
+            return 0;
+        }
+
+        private static WaveOutCapabilities? GetCapabilities(int index) {
+            try {
+                return WaveOut.GetCapabilities(index);
+            } catch (MmException e) {
+                Log.Warning(e, "Audio device {Index} disappeared during enumeration.", index);
+                return null;
             }
         }
 
         public List<AudioOutputDevice> GetOutputDevices() {
-            if (Preferences.Default.UseSystemDefaultAudioDevice) {
-                return new List<AudioOutputDevice>();
-            }
+            // 设置页在打开时只读取一次列表，关闭“跟随系统”后无需重开设置。
             var outDevices = new List<AudioOutputDevice>();
-            for (int i = 0; i < WaveOut.DeviceCount; ++i) {
-                var capability = WaveOut.GetCapabilities(i);
+            int count = WaveOut.DeviceCount;
+            for (int i = 0; i < count; ++i) {
+                if (GetCapabilities(i) is not { } capability) {
+                    continue;
+                }
                 outDevices.Add(new AudioOutputDevice {
                     api = "WaveOut",
                     name = capability.ProductName,

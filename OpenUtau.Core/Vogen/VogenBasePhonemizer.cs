@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.ML.OnnxRuntime;
@@ -10,12 +10,18 @@ namespace OpenUtau.Core.Vogen {
     public abstract class VogenBasePhonemizer : Phonemizer {
         private Dictionary<int, List<Tuple<string, int>>> partResult = new Dictionary<int, List<Tuple<string, int>>>();
 
-        protected InferenceSession G2p { get; set; }
-        protected InferenceSession Prosody { get; set; }
+        private static readonly Dictionary<string, InferenceSession> sessions = new();
+        protected InferenceSession G2p { get; set; } = null!;
+        protected InferenceSession Prosody { get; set; } = null!;
 
-        public VogenBasePhonemizer() {
-            G2p ??= new InferenceSession(Data.VogenRes.g2p_man);
-            Prosody ??= new InferenceSession(Data.VogenRes.po_man);
+        private static InferenceSession GetSession(string file) {
+            lock (sessions) {
+                if (!sessions.TryGetValue(file, out var session)) {
+                    session = new InferenceSession(ModelAssets.GetPath($"Vogen/Data/{file}"));
+                    sessions.Add(file, session);
+                }
+                return session;
+            }
         }
 
         protected abstract string LangPrefix { get; }
@@ -39,9 +45,15 @@ namespace OpenUtau.Core.Vogen {
         }
         public override void SetUp(Note[][] groups, UProject project, UTrack track) {
             base.SetUp(groups, project, track);
+            partResult.Clear();
             if (groups.Length == 0) {
                 return;
             }
+            // Plugin discovery and empty tracks need no models. Each assignment can be retried
+            // on the same phonemizer when the corresponding download completes.
+            string language = LangPrefix == "yue:" ? "yue" : "man";
+            G2p ??= GetSession($"g2p.{language}.onnx");
+            Prosody ??= GetSession($"po.{language}.onnx");
             var phrase = new List<Note>() {};
             AddGroup(phrase, groups[0]);
             for (int i = 1; i < groups.Length; ++i) {
@@ -72,9 +84,8 @@ namespace OpenUtau.Core.Vogen {
             var x = lyricsPadded.ToTensor();
             var inputs = new List<NamedOnnxValue>();
             inputs.Add(NamedOnnxValue.CreateFromTensor("letters", x));
-            var outputs = G2p.Run(inputs);
-            var phsTensor = outputs.First().AsTensor<string>();
-            outputs.Dispose();
+            using var g2pOutputs = G2p.Run(inputs);
+            var phsTensor = g2pOutputs.First().AsTensor<string>();
 
             var phs = new List<string>();
             var chPhCounts = new List<long>();
@@ -104,12 +115,11 @@ namespace OpenUtau.Core.Vogen {
                 new DenseTensor<long>(chPhCounts.ToArray(), new int[] { chPhCounts.Count })));
             inputs.Add(NamedOnnxValue.CreateFromTensor("noteDursSec",
                 new DenseTensor<float>(noteDursSec.ToArray(), new int[] { noteDursSec.Count })));
-            outputs = Prosody.Run(inputs);
-            var positions = outputs.First()
+            using var prosodyOutputs = Prosody.Run(inputs);
+            var positions = prosodyOutputs.First()
                 .AsTensor<float>()
                 .Select(t => t - padding)
                 .ToArray();
-            outputs.Dispose();
 
             int index = 1;
             double offsetMs = timeAxis.TickPosToMsPos(notes[0].position);

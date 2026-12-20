@@ -12,7 +12,8 @@ using ReactiveUI;
 using ReactiveUI.SourceGenerators;
 
 namespace OpenUtau.App.ViewModels {
-    public partial class ExpSelectorViewModel : ViewModelBase, ICmdSubscriber {
+    public partial class ExpSelectorViewModel : ViewModelBase, ICmdSubscriber, IDisposable {
+        readonly IDisposable themeSubscription;
         internal object? Editor { get; set; }
         [Reactive] public partial int Index { get; set; }
         [Reactive] public partial int SelectedIndex { get; set; }
@@ -49,11 +50,18 @@ namespace OpenUtau.App.ViewModels {
                 .Subscribe(tuple => {
                     SetExp(DocManager.Inst.Project.expSelectors[tuple.Item1]);
                 });
-            MessageBus.Current.Listen<ThemeChangedEvent>()
+            themeSubscription = MessageBus.Current.Listen<ThemeChangedEvent>()
                 .Subscribe(_ => RefreshBrushes());
             TagBrush = ThemeManager.ExpNameBrush;
             Background = ThemeManager.ExpBrush;
             OnListChange();
+        }
+
+        public void Dispose() {
+            DocManager.Inst.RemoveSubscriber(this);
+            themeSubscription.Dispose();
+            header.Dispose();
+            Editor = null;
         }
 
         public bool SetExp(string abbr) {

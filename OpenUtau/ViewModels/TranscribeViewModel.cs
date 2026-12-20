@@ -13,7 +13,7 @@ namespace OpenUtau.App.ViewModels {
 
     public partial class TranscribeViewModel : ViewModelBase {
         // --- Availability ---
-        public bool SomeAvailable { get; }
+        public bool SomeAvailable { get; private set; }
         public bool GameAvailable { get; private set; }
         public bool RmvpeAvailable { get; private set; }
 
@@ -37,13 +37,9 @@ namespace OpenUtau.App.ViewModels {
             set { if (value) SelectedAlgorithm = TranscribeAlgorithm.GAME; }
         }
 
-        // Tooltip messages — null when available so no tooltip pops up
-        public string? SomeNotFoundTip => SomeAvailable ? null : ThemeManager.GetString("dialogs.transcribe.some.notfound");
-        public string? GameNotFoundTip => GameAvailable ? null : ThemeManager.GetString("dialogs.transcribe.game.notfound");
+        public string GameDownload => "↓ GAME  ·  " + ModelResourcePrompt.Size(Core.ModelCatalog.Get("game").Bytes);
+        public string SomeDownload => "↓ SOME  ·  " + ModelResourcePrompt.Size(Core.ModelCatalog.Get("some").Bytes);
         public string? RmvpeNotFoundTip => RmvpeAvailable ? null : ThemeManager.GetString("dialogs.transcribe.rmvpe.notfound");
-
-        // True when neither algorithm is installed
-        public bool NoneAvailable => !SomeAvailable && !GameAvailable;
 
         // Whether to show the GAME options box
         public bool GameOptionsVisible => SelectedAlgorithm == TranscribeAlgorithm.GAME && GameAvailable;
@@ -76,12 +72,12 @@ namespace OpenUtau.App.ViewModels {
         [Reactive] public partial float MaxBatchDuration { get; set; } = 60f;
 
         // Internal language code list (null = Auto); parallel to LanguageDisplayOptions
-        private readonly List<string?> languageCodes;
+        private readonly List<string?> languageCodes = new();
 
         /// <summary>Display strings shown in the language ComboBox ("Auto", "en", "zh", …).</summary>
-        public List<string> LanguageDisplayOptions { get; }
+        public List<string> LanguageDisplayOptions { get; private set; } = new();
 
-        public bool GameHasLanguages { get; }
+        public bool GameHasLanguages { get; private set; }
 
         [Reactive] public partial int LanguageDisplayIndex { get; set; } = 0;
 
@@ -91,22 +87,15 @@ namespace OpenUtau.App.ViewModels {
             : null;
 
         public TranscribeViewModel() {
-            // Check SOME availability
-            SomeAvailable = Some.IsInstalled();
-
-            // Check GAME availability
-            GameAvailable = Game.IsInstalled();
-
-            // Check RMVPE availability
             RmvpeAvailable = RmvpeTranscriber.IsInstalled();
+            RefreshAlgorithms();
+            SelectedAlgorithm = SomeAvailable && !GameAvailable ? TranscribeAlgorithm.SOME : TranscribeAlgorithm.GAME;
+            this.WhenAnyValue(vm => vm.SelectedAlgorithm).Subscribe(_ => NotifySelection());
+        }
 
-            // Default to GAME if available, otherwise fall back to SOME
-            if (GameAvailable) {
-                SelectedAlgorithm = TranscribeAlgorithm.GAME;
-            } else if (SomeAvailable) {
-                SelectedAlgorithm = TranscribeAlgorithm.SOME;
-            }
-
+        internal void RefreshAlgorithms() {
+            SomeAvailable = Core.ModelAssets.IsReady("some");
+            GameAvailable = Core.ModelAssets.IsReady("game");
             // Load config from the backend that will actually run (no model sessions).
             // In particular, GGML-only installs must not probe the ONNX package.
             GameConfig? gameConfig = null;
@@ -121,7 +110,9 @@ namespace OpenUtau.App.ViewModels {
             GameHasLanguages = (gameConfig?.Languages?.Count ?? 0) > 0;
 
             // Build parallel language code + display lists
-            languageCodes = new List<string?> { null }; // index 0 = Auto
+            languageCodes.Clear();
+            languageCodes.Add(null); // index 0 = Auto
+            LanguageDisplayIndex = 0;
             LanguageDisplayOptions = new List<string> {
                 ThemeManager.GetString("dialogs.transcribe.game.language.universal")
             };
@@ -132,14 +123,18 @@ namespace OpenUtau.App.ViewModels {
                 }
             }
 
-            // Propagate SelectedAlgorithm changes to derived properties
-            this.WhenAnyValue(vm => vm.SelectedAlgorithm)
-                .Subscribe(_ => {
-                    this.RaisePropertyChanged(nameof(UseSome));
-                    this.RaisePropertyChanged(nameof(UseGame));
-                    this.RaisePropertyChanged(nameof(GameOptionsVisible));
-                    this.RaisePropertyChanged(nameof(CanRun));
-                });
+            this.RaisePropertyChanged(nameof(SomeAvailable));
+            this.RaisePropertyChanged(nameof(GameAvailable));
+            this.RaisePropertyChanged(nameof(LanguageDisplayOptions));
+            this.RaisePropertyChanged(nameof(GameHasLanguages));
+            NotifySelection();
+        }
+
+        void NotifySelection() {
+            this.RaisePropertyChanged(nameof(UseSome));
+            this.RaisePropertyChanged(nameof(UseGame));
+            this.RaisePropertyChanged(nameof(GameOptionsVisible));
+            this.RaisePropertyChanged(nameof(CanRun));
         }
 
         /// <summary>Build a GameOptions instance from the current ViewModel state.</summary>

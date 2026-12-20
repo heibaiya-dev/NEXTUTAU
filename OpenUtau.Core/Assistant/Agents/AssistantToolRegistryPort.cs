@@ -21,12 +21,26 @@ namespace OpenUtau.Core.Assistant.Agents {
 
         public AssistantContext Context => AssistantToolRegistry.Context ?? AssistantContext.Empty;
 
-        public AssistantToolResult Invoke(string toolName, JsonElement arguments) {
+        EditorCalculation? IAgentToolPort.PrepareEdit(string name, JsonElement arguments, AssistantToolSource source) {
+            if (!AssistantToolRegistry.TryGet(name, out var tool) || tool is not Tools.PitchToolBase pitch) return null;
+            var calculate = pitch.Prepare(arguments);
+            return token => {
+                var commit = calculate(token);
+                return () => AssistantToolRegistry.InvokeTracked(tool.Spec.Name, commit, source, token);
+            };
+        }
+
+        public AssistantToolResult Invoke(string toolName, JsonElement arguments) =>
+            ((IAgentToolPort)this).Invoke(toolName, arguments, AssistantToolSource.Lead(), default);
+
+        AssistantToolResult IAgentToolPort.Invoke(string toolName, JsonElement arguments, AssistantToolSource source, CancellationToken token) {
             if (string.IsNullOrWhiteSpace(toolName)) {
                 return AssistantToolResult.Failure("工具名为空。");
             }
             try {
-                return AssistantToolRegistry.Invoke(toolName, arguments);
+                return AssistantToolRegistry.Invoke(toolName, arguments, source, token);
+            } catch (OperationCanceledException) when (token.IsCancellationRequested) {
+                throw;
             } catch (AssistantToolException e) {
                 return AssistantToolResult.Failure(e.Message);
             } catch (Exception e) {
@@ -47,9 +61,7 @@ namespace OpenUtau.Core.Assistant.Agents {
         }
 
         /// <summary>
-        /// 把本次子代理的上下文写进注册表，执行段结束后恢复。
-        /// 调用方（AgentExecutor）保证同一时刻只有一个执行段，所以这里不需要锁；
-        /// UI 若同时写 Context，最坏情况是被恢复成上一个值，下一次刷新会重新写入。
+        /// 只在同步执行工具的 UI 线程上临时切换上下文，结束后立即恢复。
         /// </summary>
         public IDisposable? PushContext(AssistantContext context) {
             if (context == null) {

@@ -9,12 +9,12 @@
       <StackPanel Margin="0,0,6,2" Spacing="14">
         <Border Classes="serviceGroup" Padding="14">
           <StackPanel Spacing="9">
-            <StackPanel Spacing="4"><TextBlock Text="渠道名称" FontWeight="SemiBold"/><TextBox Name="ChannelNameBox" PlaceholderText="例如 DeepSeek 官方" AutomationProperties.Name="渠道名称"/></StackPanel>
+            <StackPanel Spacing="4"><TextBlock Text="渠道名称" FontWeight="SemiBold"/><TextBox Name="ChannelNameBox" PlaceholderText="填写服务商名称" AutomationProperties.Name="渠道名称"/></StackPanel>
             <StackPanel Spacing="4"><TextBlock Text="Base URL" FontWeight="SemiBold"/><TextBox Name="ChannelEndpointBox" PlaceholderText="https://api.example.com/v1" AutomationProperties.Name="Base URL"/></StackPanel>
-            <StackPanel Spacing="4"><TextBlock Text="API Key" FontWeight="SemiBold"/>
+            <StackPanel Spacing="4"><TextBlock Name="AuthLabel" Text="API Key" FontWeight="SemiBold"/>
               <ComboBox Name="KeyMode" HorizontalAlignment="Stretch" SelectionChanged="OnKeyModeChanged" AutomationProperties.Name="API Key 来源"/>
               <TextBox Name="ChannelKeyBox" PasswordChar="●" AutomationProperties.Name="API Key"/>
-              <TextBox Name="KeyEnvironmentBox" PlaceholderText="例如 DEEPSEEK_API_KEY" AutomationProperties.Name="API Key 环境变量名"/>
+              <TextBox Name="KeyEnvironmentBox" PlaceholderText="例如 MY_API_KEY" AutomationProperties.Name="API Key 环境变量名"/>
               <TextBlock Name="KeyHint" Classes="serviceMeta"/>
             </StackPanel>
             <Border Classes="serviceDivider" Margin="0,4"/>

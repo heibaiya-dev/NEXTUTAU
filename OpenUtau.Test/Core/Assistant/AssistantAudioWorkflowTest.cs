@@ -29,7 +29,8 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
             try {
                 string input = System.IO.Path.Combine(folder.FullName, "music.wav");
                 string output = System.IO.Path.Combine(folder.FullName, "accompaniment.wav");
-                const int length = 33000;
+                // Cross the first MDX window and end in a partial window.
+                const int length = 288000;
                 using (var writer = new NAudio.Wave.WaveFileWriter(input, NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(44100, 2))) {
                     var data = new float[length * 2];
                     for (int i = 0; i < length; i++) {
@@ -47,6 +48,15 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
                 var samples = OpenUtau.Core.Format.Wave.GetStereoSamples(wave);
                 Assert.All(samples, value => Assert.True(float.IsFinite(value)));
                 Assert.True(samples.Max(Math.Abs) > .001f);
+                string vocals = System.IO.Path.Combine(folder.FullName, "vocals.wav");
+                await VocalSeparationService.SeparateModelAsync(model, input, vocals, true, null, cts.Token);
+                using var vocalWave = new NAudio.Wave.WaveFileReader(vocals);
+                using var source = new NAudio.Wave.WaveFileReader(input);
+                var voice = OpenUtau.Core.Format.Wave.GetStereoSamples(vocalWave);
+                var mix = OpenUtau.Core.Format.Wave.GetStereoSamples(source);
+                Assert.Equal(mix.Length, voice.Length);
+                Assert.Equal(mix.Length, samples.Length);
+                Assert.InRange(mix.Select((value, i) => Math.Abs(value - samples[i] - voice[i])).Max(), 0, .0001f);
             } finally { folder.Delete(recursive: true); }
         }
 

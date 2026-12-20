@@ -1,0 +1,46 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="OpenUtau.App.Views.YegouSetupPanel">
+  <UserControl.Styles>
+    <StyleInclude Source="/Styles/AssistantControlSizing.axaml"/>
+    <Style Selector="Expander#Details:down /template/ ToggleButton#ExpanderHeader">
+      <Setter Property="Height" Value="NaN"/>
+      <Setter Property="MinHeight" Value="38"/>
+    </Style>
+    <Style Selector="TextBlock.note">
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Foreground" Value="{DynamicResource ForegroundBrushSecondary}"/>
+    </Style>
+    <Style Selector="ComboBox"><Setter Property="HorizontalAlignment" Value="Stretch"/></Style>
+  </UserControl.Styles>
+  <StackPanel Spacing="8">
+    <StackPanel Name="Form" Spacing="9">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+        <WrapPanel VerticalAlignment="Center">
+          <Button Name="LoginButton" Click="Login" Content="授权登录" Classes="accent" Margin="0,0,6,0"/>
+          <Button Name="RegisterButton" Click="Register" Content="注册账号"/>
+          <Button Name="RefreshButton" Click="Load" Content="刷新目录" IsVisible="False" Margin="0,0,8,0"/>
+          <Button Name="DisconnectButton" Click="Disconnect" Content="断开连接" IsVisible="False"/>
+        </WrapPanel>
+        <Button Name="SwitchButton" Grid.Column="1" Click="Switch" Content="个人密钥"/>
+      </Grid>
+      <TextBlock Name="Help" Classes="note"/>
+      <Grid Name="Manual" IsVisible="False" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+        <TextBox Name="KeyBox" Grid.ColumnSpan="2" PasswordChar="●" PlaceholderText="个人 API Key" AutomationProperties.Name="野狗 API Key"/>
+        <Button Grid.Row="1" HorizontalAlignment="Stretch" Content="获取密钥" Click="OpenKeys"/>
+        <Button Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" Content="获取模型" Click="Load"/>
+      </Grid>
+      <ComboBox Name="Groups" PlaceholderText="选择分组" AutomationProperties.Name="野狗 API 分组" IsVisible="False"/>
+      <ComboBox Name="Models" PlaceholderText="选择对话模型" AutomationProperties.Name="野狗 API 模型" IsVisible="False"/>
+      <TextBox Name="ModelId" PlaceholderText="输入模型 ID，也可以从列表中选择" AutomationProperties.Name="模型 ID" IsVisible="False"/>
+      <TextBlock Name="Price" Classes="note" IsVisible="False"/>
+      <Expander Name="Details" IsVisible="False" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+        <Expander.Header><TextBlock Name="Summary" TextWrapping="Wrap"/></Expander.Header>
+      </Expander>
+    </StackPanel>
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <TextBlock Name="Status" Classes="note" VerticalAlignment="Center" IsVisible="False"/>
+      <Button Grid.Column="1" Name="CancelButton" Content="取消" Click="CancelOperation" IsVisible="False"/>
+    </Grid>
+  </StackPanel>
+</UserControl>

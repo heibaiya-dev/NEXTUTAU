@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -79,7 +79,7 @@ namespace OpenUtau.Classic {
             foreach (var phone in phrase.phones) {
                 resamplerItems.Add(new ResamplerItem(phrase, phone));
             }
-            var task = Task.Run(() => {
+            var task = Task.Run(async () => {
                 var result = Layout(phrase);
                 var wavPath = Path.Join(PathManager.Inst.CachePath, $"wdl-v{version}-{phrase.hash:x16}.wav");
                 phrase.AddCacheFile(wavPath);
@@ -94,6 +94,9 @@ namespace OpenUtau.Classic {
                     }
                 }
                 if (result.samples == null) {
+                    string? melPath = version == 20
+                        ? await ModelAssets.EnsureAsync(ModelCatalog.Mel, null, cancellation.Token)
+                        : null;
                     var phraseSynth = new Worldline.PhraseSynthV2(44100, hopSize, 2048, useHnsep: version == 11);
                     double posOffsetMs = phrase.positionMs - phrase.leadingMs;
                     foreach (var item in resamplerItems) {
@@ -153,7 +156,7 @@ namespace OpenUtau.Classic {
                             NamedOnnxValue.CreateFromTensor("sp_env", spEnvTensor),
                             NamedOnnxValue.CreateFromTensor("ap", apTensor)
                         };
-                        var session = Onnx.getInferenceSession(OpenUtau.Core.Classic.Data.Resources.mel, OnnxRunnerChoice.CPU);
+                        using var session = Onnx.getInferenceSession(melPath!, OnnxRunnerChoice.CPU);
                         using var results = session.Run(inputs);
                         var melOutput = results.First(r => r.Name == "mel").AsTensor<float>();
                         const string vocoderPkg = Hifisampler.HifiVocoder.PackageId;
@@ -167,7 +170,7 @@ namespace OpenUtau.Classic {
                                 File.ReadAllText(configPath, System.Text.Encoding.UTF8));
                             vocoderBytes = File.ReadAllBytes(Path.Combine(vocoderPath, config.model));
                         }
-                        var vocoderSession = Onnx.getInferenceSession(vocoderBytes!, OnnxRunnerChoice.Default);
+                        using var vocoderSession = Onnx.getInferenceSession(vocoderBytes!, OnnxRunnerChoice.Default);
                         var vocoderInputs = new List<NamedOnnxValue> {
                             NamedOnnxValue.CreateFromTensor("mel", melOutput),
                             NamedOnnxValue.CreateFromTensor("f0", f0Tensor),
@@ -269,4 +272,3 @@ namespace OpenUtau.Classic {
         };
     }
 }
-

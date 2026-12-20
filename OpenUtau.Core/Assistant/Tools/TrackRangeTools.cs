@@ -145,6 +145,7 @@ namespace OpenUtau.Core.Assistant.Tools {
                 return TrackRange.Slice(project, part, start, Math.Min(to, part.End), start, track);
             }).ToArray();
             TrackRange.GetClipboard(project).Value = new TrackRange.Clipboard(from, clips);
+            AssistantPartActivityCapture.Current?.ReadRange(hits, from, to);
             return AssistantToolResult.Success($"已复制第 {track + 1} 轨的指定时间段（{clips.Length} 个片段），原轨未修改。使用 paste_track_range 粘贴。");
         }
     }
@@ -170,8 +171,9 @@ namespace OpenUtau.Core.Assistant.Tools {
         public override AssistantToolSpec Spec { get; } = new("copy_notes", AssistantToolCategory.Edit, "复制音符", "复制指定音符及音符级参数到钢琴卷帘剪贴板，可用 Ctrl+V 或 paste_notes 粘贴。",
             """{"type":"object","properties":{},"additionalProperties":false}""");
         protected override AssistantToolResult InvokeCore(JsonElement arguments) {
-            var (_, _, notes) = WorkflowSelection.Read(arguments, requireNotes: true);
+            var (_, part, notes) = WorkflowSelection.Read(arguments, requireNotes: true);
             DocManager.Inst.NotesClipboard = notes.Select(n => n.Clone()).ToList();
+            AssistantPartActivityCapture.Current?.Read(part, notes);
             return AssistantToolResult.Success($"已复制 {notes.Count} 个音符。");
         }
     }

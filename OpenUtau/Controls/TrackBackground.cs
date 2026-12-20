@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Linq;
+using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using Avalonia;
 using Avalonia.Controls;
@@ -114,21 +115,21 @@ namespace OpenUtau.App.Controls {
         Color cachedBlackAlt;
         Color cachedBlackTrack;
 
-        public TrackBackground() {
-            MessageBus.Current.Listen<ThemeChangedEvent>()
-                .Subscribe(_ => {
-                    ClearTintBrushCache();
-                    RequestInvalidateVisual();
-                });
-            MessageBus.Current.Listen<PianorollRefreshEvent>()
-                .Subscribe(_ => {
-                    ClearTintBrushCache();
-                    RequestInvalidateVisual();
-                });
-        }
+        readonly CompositeDisposable subscriptions = new();
 
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
             base.OnAttachedToVisualTree(e);
+            ClearTintBrushCache();
+            subscriptions.Add(MessageBus.Current.Listen<ThemeChangedEvent>()
+                .Subscribe(_ => {
+                    ClearTintBrushCache();
+                    RequestInvalidateVisual();
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<PianorollRefreshEvent>()
+                .Subscribe(_ => {
+                    ClearTintBrushCache();
+                    RequestInvalidateVisual();
+                }));
             // Snap to the bound value once; user toggles after this always fade.
             _keyScaleOpacity = _showKeyScale ? KeyScaleLineOpacity : 0;
             _keyScaleOpacityTarget = _keyScaleOpacity;
@@ -137,6 +138,7 @@ namespace OpenUtau.App.Controls {
         }
 
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) {
+            subscriptions.Clear();
             _keyScaleFadeReady = false;
             _keyScaleFading = false;
             base.OnDetachedFromVisualTree(e);

@@ -291,6 +291,43 @@ namespace OpenUtau.UiTest {
         });
 
         [Fact]
+        public void MissingSingerPitchAnchorDragsAndUndoes() => WithPianoRoll((window, notesVm, canvas, parts) => {
+            var doc = DocManager.Inst;
+            var project = doc.Project;
+            project.tracks[0].Singer = USinger.CreateMissing("missing-test");
+            var note = parts[0].notes.Last();
+            note.pitch.data.Clear();
+            note.pitch.AddPoint(new PitchPoint(-80, 0));
+            note.pitch.AddPoint(new PitchPoint(100, 20));
+            note.pitch.AddPoint(new PitchPoint(390, 0));
+            note.Validate(new ValidateOptions(), project, project.tracks[0], parts[0]);
+            Assert.True(note.Error);
+            Assert.False(note.OverlapError);
+            notesVm.ShowPitch = true;
+            notesVm.TickWidth = 0.3;
+            HeadlessUi.Flush();
+            var pitch = note.pitch.data[1];
+            int tick = project.timeAxis.MsPosToTickPos(note.PositionMs + pitch.X);
+            var local = notesVm.TickToneToPoint(tick, note.AdjustedTone + pitch.Y / 10.0 - 0.5);
+            Assert.True(notesVm.HitTest.HitTestPitchPoint(local + new Point(5, 0)).OnPoint);
+            var at = canvas.TranslatePoint(local, window)!.Value;
+            Click(window, at + new Point(4, 0));
+            Assert.Equal(100f, pitch.X);
+            Assert.Equal(20f, pitch.Y);
+            Assert.Equal(3, note.pitch.data.Count);
+            var to = at + new Point(18, -12);
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseMove(to, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(to, MouseButton.Left);
+            HeadlessUi.Flush();
+            Assert.True(pitch.X > 100 && pitch.Y > 20);
+            Assert.Equal(3, note.pitch.data.Count);
+            doc.Undo();
+            Assert.Equal(100f, pitch.X, 3);
+            Assert.Equal(20f, pitch.Y, 3);
+        });
+
+        [Fact]
         public void PitchPointBeforeThePartStartIsTheOpenParts() => WithPianoRoll((window, notesVm, canvas, parts) => {
             var (first, second) = (parts[0], parts[1]);
             DocManager.Inst.ExecuteCmd(new LoadPartNotification(second, DocManager.Inst.Project, second.position));

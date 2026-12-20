@@ -13,7 +13,8 @@ using OpenUtau.Core.Ustx;
 using ReactiveUI;
 
 namespace OpenUtau.App.Controls {
-    class PartsCanvas : Canvas {
+    class PartsCanvas : Canvas, IDisposable {
+        private readonly System.Reactive.Disposables.CompositeDisposable subscriptions = new();
         public static readonly DirectProperty<PartsCanvas, double> TickWidthProperty =
             AvaloniaProperty.RegisterDirect<PartsCanvas, double>(
                 nameof(TickWidth),
@@ -121,22 +122,22 @@ namespace OpenUtau.App.Controls {
             Children.Add(viewportIndicator);
             // Parts move and resize through layout, which moves the piano roll's view with its part.
             LayoutUpdated += (_, _) => viewportIndicator.InvalidateVisual();
-            MessageBus.Current.Listen<TracksRefreshEvent>()
+            subscriptions.Add(MessageBus.Current.Listen<TracksRefreshEvent>()
                 .Subscribe(_ => {
                     foreach (var (part, control) in partControls) {
                         control.SetPosition();
                         // Parts can now overlap others than before.
                         control.InvalidateVisual();
                     }
-                });
-            MessageBus.Current.Listen<PartsSelectionEvent>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<PartsSelectionEvent>()
                 .Subscribe(e => {
                     foreach (var (part, control) in partControls) {
                         control.Selected = e.selectedParts.Contains(part)
                             || e.tempSelectedParts.Contains(part);
                     }
-                });
-            MessageBus.Current.Listen<PartRefreshEvent>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<PartRefreshEvent>()
                 .Subscribe(e => {
                     if (partControls.TryGetValue(e.part, out var control)) {
                         // The parts it overlapped; Refersh redraws those it overlaps now.
@@ -145,26 +146,33 @@ namespace OpenUtau.App.Controls {
                         control.SetPosition();
                         control.Refersh();
                     }
-                });
-            MessageBus.Current.Listen<PartRedrawEvent>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<PartRedrawEvent>()
                 .Subscribe(e => {
                     if (partControls.TryGetValue(e.part, out var control)) {
                         control.Redraw();
                     }
-                });
-            MessageBus.Current.Listen<TimeAxisChangedEvent>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<TimeAxisChangedEvent>()
                 .Subscribe(e => {
                     foreach (var (part, control) in partControls) {
                         control.InvalidateVisual();
                     }
-                });
-            MessageBus.Current.Listen<ThemeChangedEvent>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<ThemeChangedEvent>()
                 .Subscribe(_ => {
                     InvalidateVisual();
                     foreach (var control in partControls.Values) {
                         control.InvalidateVisual();
                     }
-                });
+                }));
+        }
+
+        public void Dispose() {
+            subscriptions.Dispose();
+            if (_items != null) _items.CollectionChanged -= Items_CollectionChanged;
+            foreach (var control in partControls.Values) control.Dispose();
+            partControls.Clear();
         }
 
         protected override Size ArrangeOverride(Size finalSize) {
@@ -271,12 +279,7 @@ namespace OpenUtau.App.Controls {
         }
 
         public void HandlePhraseRenderStateEvent(UVoicePart part, int startTick, int endTick, bool rendered) {
-            foreach (var control in partControls) {
-                if (control.Key.Equals(part)) {
-                    control.Value.UpdateRenderStatus(startTick, endTick, rendered);
-                    return;
-                }
-            }
+            if (partControls.TryGetValue(part, out var control)) control.UpdateRenderStatus(startTick, endTick, rendered);
         }
 
         public void HandlePhraseRenderStateEvent(UVoicePart part, RenderPhrase phrase, bool rendered) {

@@ -1,0 +1,39 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:OpenUtau.App.Views" x:Class="OpenUtau.App.Views.AgentTrackingWindow"
+        Title="Agent · 追踪模式" Topmost="True" ShowInTaskbar="True" WindowStartupLocation="Manual"
+        Width="420" Height="720" MinWidth="310" MinHeight="360" Background="{DynamicResource WorkspaceCardBrush}">
+  <Window.Styles>
+    <Style Selector="Button.trackAction">
+      <Setter Property="MinWidth" Value="28"/>
+      <Setter Property="MinHeight" Value="28"/>
+      <Setter Property="Padding" Value="7,4"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="CornerRadius" Value="7"/>
+      <Setter Property="Focusable" Value="False"/>
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,Auto,*" Margin="{Binding $parent[Window].WindowDecorationMargin}">
+    <Border Classes="appTopBar" IsVisible="{Binding #Caption.IsVisible}">
+      <views:IntegratedWindowCaption Name="Caption"/>
+    </Border>
+    <Border Grid.Row="1" Background="{DynamicResource FluentAccentSoftBrush}" Padding="14,8,10,8">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+        <Path Width="16" Height="16" Stretch="Uniform" Stroke="{DynamicResource FluentAccentBrush}"
+              StrokeThickness="1.7" StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center"
+              Data="M12 2V6 M12 18V22 M2 12H6 M18 12H22 M20 12A8 8 0 1 1 4 12A8 8 0 1 1 20 12 M14 12A2 2 0 1 1 10 12A2 2 0 1 1 14 12"/>
+        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+          <TextBlock Name="Actor" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis"/>
+          <TextBlock Name="Target" FontSize="12" Foreground="{DynamicResource ForegroundBrushSecondary}" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+        <Button Name="ArrangeButton" Grid.Column="2" Classes="clear trackAction" VerticalAlignment="Center" Click="ArrangeClicked"
+                AutomationProperties.Name="重新排列窗口" ToolTip.Tip="重新排列置顶窗口和所有追踪中的卷帘">
+          <Path Width="14" Height="14" Stretch="Uniform" Stroke="{DynamicResource SystemControlForegroundBaseHighBrush}"
+                StrokeThickness="1.6" StrokeJoin="Round" Data="M2 2H10V10H2Z M14 2H22V10H14Z M2 14H10V22H2Z M14 14H22V22H14Z"/>
+        </Button>
+        <Button Name="DockButton" Grid.Column="3" Classes="trackAction" VerticalAlignment="Center" Click="DockClicked"
+                Content="退出追踪" ToolTip.Tip="将 Agent 停靠到主窗口，恢复原有卷帘布局"/>
+      </Grid>
+    </Border>
+    <ContentControl Grid.Row="2" Name="PanelHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+  </Grid>
+</Window>

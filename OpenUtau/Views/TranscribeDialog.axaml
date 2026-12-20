@@ -31,18 +31,12 @@
       <!-- Algorithm selection -->
       <TextBlock Text="{DynamicResource dialogs.transcribe.midialgorithm}"
                  FontWeight="SemiBold"/>
-      <StackPanel Orientation="Horizontal" Spacing="16">
-        <Panel ToolTip.Tip="{Binding GameNotFoundTip}">
-          <RadioButton Content="GAME"
-                       IsChecked="{Binding UseGame}"
-                       IsEnabled="{Binding GameAvailable}"/>
-        </Panel>
-        <Panel ToolTip.Tip="{Binding SomeNotFoundTip}">
-          <RadioButton Content="SOME"
-                       IsChecked="{Binding UseSome}"
-                       IsEnabled="{Binding SomeAvailable}"/>
-        </Panel>
-      </StackPanel>
+      <WrapPanel ItemSpacing="12" LineSpacing="6">
+        <RadioButton GroupName="Algorithm" Content="GAME" IsChecked="{Binding UseGame}" IsVisible="{Binding GameAvailable}"/>
+        <Button Name="DownloadGame" Content="{Binding GameDownload}" MinHeight="31" Tag="game" Click="DownloadAlgorithm" IsVisible="{Binding !GameAvailable}"/>
+        <RadioButton GroupName="Algorithm" Content="SOME" IsChecked="{Binding UseSome}" IsVisible="{Binding SomeAvailable}"/>
+        <Button Name="DownloadSome" Content="{Binding SomeDownload}" MinHeight="31" Tag="some" Click="DownloadAlgorithm" IsVisible="{Binding !SomeAvailable}"/>
+      </WrapPanel>
 
       <Panel ToolTip.Tip="{Binding RmvpeNotFoundTip}">
         <Grid ColumnDefinitions="Auto,Auto"

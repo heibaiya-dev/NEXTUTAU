@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Threading;
@@ -14,17 +14,20 @@ using Serilog;
 
 namespace OpenUtau.App.Views {
     public partial class SplashWindow : Window, IDisposable {
-        public SplashWindow() {
+        public SplashWindow() : this(Task.CompletedTask) { }
+
+        internal SplashWindow(Task? startOnActivation) {
             InitializeComponent();
             SetStatusKey("progress.splash.starting");
             this.Cursor = new Cursor(StandardCursorType.AppStarting);
             Closed += (_, _) => disposable.Dispose();
+            if (startOnActivation == null) return;
             // Screens are not populated yet when Opened fires on X11 and
             // Wayland, so retry on activation changes until they are. This
             // fires several times per launch (GetObservable also pushes the
             // current value on subscribe), so Start() is guarded to run once.
             disposable.Add(this.GetObservable(Window.IsActiveProperty)
-                .Subscribe(_ => SplashWindow_Opened()));
+                .Subscribe(_ => SplashWindow_Opened(startOnActivation)));
         }
 
         private readonly CompositeDisposable disposable = new();
@@ -34,58 +37,75 @@ namespace OpenUtau.App.Views {
             disposable.Dispose();
         }
 
-        private void SplashWindow_Opened() {
+        private void SplashWindow_Opened(Task themeReady) {
             if (started || (Screens.Primary == null && Screens.ScreenCount == 0)) {
                 return;
             }
             started = true;
 
-            Start();
+            if (App.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) {
+                StartDesktop(desktop, themeReady, this);
+            }
         }
 
         private void SetStatusKey(string key) {
-            void Apply() {
-                StatusText.Text = ThemeManager.GetString(key);
-            }
-            if (Dispatcher.UIThread.CheckAccess()) {
-                Apply();
-            } else {
-                Dispatcher.UIThread.Post(Apply);
-            }
+            StatusText.Text = ThemeManager.GetString(key);
         }
 
-        private void Start() {
+        internal static async void StartDesktop(IClassicDesktopStyleApplicationLifetime desktop,
+                Task themeReady, SplashWindow? splash = null) {
+            string status = "progress.splash.starting";
+            void Report(string key) {
+                // Keep both the reference and the current label on the UI thread.
+                Dispatcher.UIThread.Post(() => {
+                    status = key;
+                    splash?.SetStatusKey(key);
+                });
+            }
             var mainThread = Thread.CurrentThread;
             var mainScheduler = TaskScheduler.FromCurrentSynchronizationContext();
-            Task.Run(() => {
-                Log.Information("Initializing OpenUtau.");
-                SetStatusKey("progress.splash.tools");
-                ToolsManager.Inst.Initialize();
-                // Before the singer search, so the warnings it raises can be published.
-                SetStatusKey("progress.splash.plugins");
-                DocManager.Inst.Initialize(mainThread, mainScheduler);
-                DocManager.Inst.PostOnUIThread = action => Dispatcher.UIThread.Post(action);
-                SetStatusKey("progress.loadingsingers");
-                SingerManager.Inst.Initialize();
-                Log.Information("Initialized OpenUtau.");
-                SetStatusKey("progress.splash.audio");
-                InitAudio();
-            }).ContinueWith(t => {
-                if (t.IsFaulted) {
-                    Log.Error(t.Exception?.Flatten(), "Failed to Start.");
-                    MessageBox.ShowError(this, t.Exception, "Failed to Start NEXTUTAU").ContinueWith(t1 => { Close(); });
-                    return;
+            try {
+                var initialize = Task.Run(() => {
+                    Log.Information("Initializing OpenUtau.");
+                    Report("progress.splash.tools");
+                    ToolsManager.Inst.Initialize();
+                    // Before the singer search, so the warnings it raises can be published.
+                    Report("progress.splash.plugins");
+                    DocManager.Inst.Initialize(mainThread, mainScheduler);
+                    DocManager.Inst.PostOnUIThread = action => Dispatcher.UIThread.Post(action);
+                    Report("progress.loadingsingers");
+                    SingerManager.Inst.Initialize();
+                    Report("progress.splash.audio");
+                    InitAudio();
+                });
+                var ready = Task.WhenAll(initialize, themeReady);
+                if (splash == null && !ready.IsCompleted) {
+                    // Avoid creating a GPU surface for short local singer scans.
+                    await Task.WhenAny(ready, Task.Delay(450));
+                    if (!ready.IsCompleted) {
+                        splash = new SplashWindow(startOnActivation: null);
+                        desktop.MainWindow = splash;
+                        splash.SetStatusKey(status);
+                        splash.Show();
+                    }
                 }
-                if (App.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) {
-                    SetStatusKey("progress.splash.ui");
-                    var mainWindow = new MainWindow();
-                    mainWindow.Show();
-                    desktop.MainWindow = mainWindow;
-                    mainWindow.InitProject();
-                    LoadingWindow.InitializeLoadingWindow();
-                    Close();
-                }
-            }, CancellationToken.None, TaskContinuationOptions.None, mainScheduler);
+                await ready;
+                if (splash != null && !splash.IsVisible) return;
+                splash?.SetStatusKey("progress.splash.ui");
+                var pending = ViewModels.MainWindowViewModel.PrepareStartupProject(
+                    Environment.GetCommandLineArgs(), Core.Util.Preferences.Default.RecoveryPath);
+                var mainWindow = new MainWindow();
+                ModelResourcePrompt.Attach(mainWindow);
+                mainWindow.Show();
+                desktop.MainWindow = mainWindow;
+                mainWindow.InitProject(pending);
+                splash?.Close();
+                mainWindow.ShowFirstRunGuide();
+            } catch (Exception error) when (UnhandledExceptionGuard.IsCancellation(error)) {
+                desktop.Shutdown();
+            } catch (Exception error) {
+                UnhandledExceptionGuard.ReportFatal(error, "startup");
+            }
         }
 
         private static void InitAudio() {

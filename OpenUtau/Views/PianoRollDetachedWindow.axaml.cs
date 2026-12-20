@@ -17,6 +17,23 @@ namespace OpenUtau.App.Views {
         private bool skipSaveSize;
         private bool inTikTokResizeLock;
         private WindowNotificationManager notificationManager;
+        internal bool IsTracked { get; private set; }
+        bool restoreTips;
+
+        internal void MarkTracking(string? agent, bool current) {
+            if (IsTracked != (agent != null)) {
+                var notes = pianoRoll.ViewModel.NotesViewModel;
+                if (!IsTracked) restoreTips = notes.ShowTips;
+                else pianoRoll.HighlightAgentEdits(null, []);
+                notes.ShowTips = IsTracked && restoreTips;
+                notes.SetTrackingSize(agent != null, ClientSize);
+            }
+            IsTracked = agent != null;
+            TrackingBadge.IsVisible = IsTracked;
+            TrackingName.Text = agent;
+            ToolTip.SetTip(TrackingBadge, agent);
+            TrackingHighlight.IsVisible = IsTracked && current;
+        }
 
         public PianoRollDetachedWindow(PianoRoll pianoRoll) {
             InitializeComponent();
@@ -26,6 +43,9 @@ namespace OpenUtau.App.Views {
 
             PianoRollContainer.Content = pianoRoll;
             Opened += (_, _) => pianoRoll.NotifyDetachedLayoutChanged();
+            SizeChanged += (_, e) => {
+                if (IsTracked) pianoRoll.ViewModel.NotesViewModel.SetTrackingSize(true, e.NewSize);
+            };
 
             if (Preferences.Default.PianorollWindowSize.TryGetPosition(out int x, out int y)) {
                 Position = new PixelPoint(x, y);
@@ -48,7 +68,7 @@ namespace OpenUtau.App.Views {
         }
 
         public void WindowClosing(object? sender, WindowClosingEventArgs e) {
-            if (!skipSaveSize && WindowState != WindowState.Maximized) {
+            if (!IsTracked && !skipSaveSize && WindowState != WindowState.Maximized) {
                 Preferences.Default.PianorollWindowSize.Set(Width, Height, Position.X, Position.Y, (int)WindowState);
                 Preferences.Save();
             }
@@ -103,7 +123,12 @@ namespace OpenUtau.App.Views {
         }
 
         public void ForceClose() {
+            if (IsTracked) {
+                skipSaveSize = true;
+                MarkTracking(null, false);
+            }
             PianoRollContainer.Content = null;
+            if (IsVisible) UpdateLayout();
             forceClose = true;
             Close();
         }

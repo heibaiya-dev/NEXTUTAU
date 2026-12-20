@@ -141,7 +141,15 @@ namespace OpenUtau.Core.Assistant.Tools {
         /// 有选中音符时用选中；否则 allByDefault 的工具作用于整个片段。
         /// 两者都不满足时给出中文失败原因，而不是静默改整个片段。
         /// </summary>
-        public static UNote[] OrderedNotes(UVoicePart part) => part.notes.OrderBy(note => note.position).ThenBy(note => note.tone).ToArray();
+        public static UNote[] OrderedNotes(UVoicePart part) {
+            // SortedSet 已按起点排序，只有同刻多声部才可能需要按音高重新排列。
+            UNote[] notes = [.. part.notes];
+            for (int i = 1; i < notes.Length; i++) {
+                if (notes[i].position == notes[i - 1].position && notes[i].tone < notes[i - 1].tone)
+                    return [.. notes.OrderBy(note => note.position).ThenBy(note => note.tone)];
+            }
+            return notes;
+        }
 
         public static List<UNote> Targets(ToolScope scope, JsonElement arguments, bool allByDefault, bool allowEmpty = false) {
             var part = RequirePart(scope);
@@ -157,7 +165,9 @@ namespace OpenUtau.Core.Assistant.Tools {
                         throw new AssistantToolException("音符索引无效，先用 inspect_selection 列出当前索引。");
                     indexes.Add(index);
                 }
-                return indexes.Select(index => notes[index]).ToList();
+                var indexed = indexes.Select(index => notes[index]).ToList();
+                AssistantPartActivityCapture.Current?.ResolvedNotes(part, indexed);
+                return indexed;
             }
             var context = Current;
             var selected = ReferenceEquals(context.Project, scope.Project) && ReferenceEquals(context.Part, part)
@@ -165,6 +175,7 @@ namespace OpenUtau.Core.Assistant.Tools {
             if (all || (selected.Count == 0 && allByDefault)) selected = part.notes.ToList();
             if (selected.Count == 0 && !allowEmpty)
                 throw new AssistantToolException("请指定整段（all: true）或音符索引（note_indices）。也可以沿用现有选区。");
+            AssistantPartActivityCapture.Current?.ResolvedNotes(part, selected);
             return selected;
         }
 
@@ -182,7 +193,8 @@ namespace OpenUtau.Core.Assistant.Tools {
             if (plan.Commands.Count == 0) {
                 return AssistantToolResult.Failure("没有产生任何修改");
             }
-            manager.StartUndoGroup(deferValidate: true);
+            // 一次整条曲线替换只有一个命令。沿用它的局部校验，避免在组末重算所有轨道和音素。
+            manager.StartUndoGroup(deferValidate: plan.Commands is not [ExpressionCurveEdit.ReplaceExpressionCurveCommand]);
             try {
                 foreach (var command in plan.Commands) {
                     manager.ExecuteCmd(command);

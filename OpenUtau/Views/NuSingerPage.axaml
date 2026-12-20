@@ -1,0 +1,226 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:OpenUtau.App.Controls"
+             x:Class="OpenUtau.App.Views.NuSingerPage">
+  <UserControl.Resources>
+    <DataTemplate x:Key="NuChoice">
+      <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Label}"/>
+    </DataTemplate>
+    <DataTemplate x:Key="NuStatus">
+      <Border Classes="notice" Classes.error="{Binding IsError}" Margin="0,8,0,0"
+              IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+        <StackPanel Spacing="6">
+          <TextBlock Text="{Binding Status}" TextWrapping="Wrap"/>
+          <ProgressBar Height="3" IsIndeterminate="True" IsVisible="{Binding IsBusy}"/>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <StyleInclude Source="/Styles/AssistantControlSizing.axaml"/>
+    <Style Selector="TextBlock.heading">
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style Selector="TextBlock.note">
+      <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="LineSpacing" Value="2"/>
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="{DynamicResource FluentControlBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Padding" Value="12,10"/>
+    </Style>
+    <Style Selector="Border.notice">
+      <Setter Property="Padding" Value="10,6"/>
+      <Setter Property="BorderThickness" Value="3,0,0,0"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource FluentAccentBrush}"/>
+    </Style>
+    <Style Selector="Border.notice.error">
+      <Setter Property="BorderBrush" Value="{DynamicResource WarningBrush}"/>
+    </Style>
+    <Style Selector="Button.small">
+      <Setter Property="MinWidth" Value="40"/>
+      <Setter Property="MinHeight" Value="28"/>
+      <Setter Property="Padding" Value="8,4"/>
+    </Style>
+    <Style Selector="ComboBox.workspacePanelCombo">
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="MaxDropDownHeight" Value="300"/>
+      <Setter Property="ItemTemplate" Value="{StaticResource NuChoice}"/>
+    </Style>
+    <Style Selector="CheckBox /template/ Grid#RootGrid">
+      <Setter Property="Width" Value="NaN"/>
+      <Setter Property="Height" Value="NaN"/>
+    </Style>
+    <Style Selector="UniformGrid.pair">
+      <Setter Property="Columns" Value="2"/>
+      <Setter Property="ColumnSpacing" Value="12"/>
+      <Setter Property="RowSpacing" Value="8"/>
+    </Style>
+    <Style Selector="StackPanel.compact UniformGrid.pair">
+      <Setter Property="Columns" Value="1"/>
+    </Style>
+    <Style Selector="WrapPanel.libraryActions">
+      <Setter Property="Grid.Column" Value="1"/>
+      <Setter Property="Margin" Value="8,0,0,0"/>
+    </Style>
+    <Style Selector="StackPanel.compact WrapPanel.libraryActions">
+      <Setter Property="Grid.Column" Value="0"/>
+      <Setter Property="Grid.Row" Value="1"/>
+      <Setter Property="Margin" Value="0,8,0,0"/>
+    </Style>
+  </UserControl.Styles>
+
+  <!-- The preferences carousel provides the scroll viewer. -->
+  <StackPanel Name="EditorPanel" Spacing="16" Margin="0,0,0,8" IsEnabled="{Binding !IsBusy}">
+    <StackPanel Spacing="0">
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+        <c:WorkspacePanelComboBox Name="InstalledBox" Classes="workspacePanelCombo" PlaceholderText="选择已安装的聚合声库"
+                                  AutomationProperties.Name="已安装的聚合声库" SelectionChanged="SelectInstalled"/>
+        <WrapPanel Classes="libraryActions" ItemSpacing="8" LineSpacing="8">
+          <Button Name="NewButton" Content="新建" Click="NewClicked"/>
+          <Button Name="InstallButton" Content="安装 .nus…" Click="InstallClicked"/>
+        </WrapPanel>
+      </Grid>
+      <ContentControl Content="{Binding}" ContentTemplate="{StaticResource NuStatus}" HorizontalContentAlignment="Stretch"
+                      IsVisible="{Binding !FooterStatus}"/>
+    </StackPanel>
+    <UniformGrid Classes="pair">
+      <StackPanel Spacing="5">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock FontWeight="SemiBold" Text="声库名称"/>
+          <TextBlock Grid.Column="1" Classes="note" Text="未保存" IsVisible="{Binding IsDirty}"/>
+        </Grid>
+        <c:WorkspacePanelTextBox Name="SingerName" Classes="workspacePanelTextBox" Text="{Binding Name, Mode=TwoWay}"
+                                 PlaceholderText="输入聚合声库名称" AutomationProperties.Name="声库名称"/>
+      </StackPanel>
+      <StackPanel Spacing="5">
+        <TextBlock FontWeight="SemiBold" Text="作者"/>
+        <c:WorkspacePanelTextBox Classes="workspacePanelTextBox" Text="{Binding Author, Mode=TwoWay}"
+                                 PlaceholderText="可选" AutomationProperties.Name="作者"/>
+      </StackPanel>
+    </UniformGrid>
+
+    <StackPanel Spacing="8">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <TextBlock Classes="heading" Text="语言成员"/>
+        <Button Name="AddMemberButton" Grid.Column="1" Click="AddMemberClicked">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <PathIcon Width="12" Height="12" Data="M7 0H9V7H16V9H9V16H7V9H0V7H7Z"/>
+            <TextBlock Text="添加语言"/>
+          </StackPanel>
+        </Button>
+      </Grid>
+      <TextBlock Classes="note" Text="同一轨道会按歌词切换声库。汉字优先用中文，拉丁字母优先用英文，无法识别时用默认语言。输入 ja:愛 或 en:love 可指定语言。"/>
+      <Border Classes="notice error" IsVisible="{Binding NoBanks}">
+        <TextBlock TextWrapping="Wrap" Text="没有可选的本机声库。请先安装含 character.txt 的文件夹型声库，或安装内嵌了声库的 .nus 文件。"/>
+      </Border>
+      <ItemsControl Name="MemberList" ItemsSource="{Binding Members}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate><StackPanel Spacing="8"/></ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <Border Classes="card">
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                  <c:WorkspacePanelComboBox Classes="workspacePanelCombo" ItemsSource="{Binding LanguageOptions}"
+                                            SelectedItem="{Binding Language, Mode=TwoWay}" AutomationProperties.Name="成员语言"/>
+                  <Border Grid.Column="1" Background="{DynamicResource FluentAccentSoftBrush}" IsVisible="{Binding IsDefault}"
+                          VerticalAlignment="Center" CornerRadius="6" Padding="9,5">
+                    <TextBlock Text="默认语言" FontWeight="SemiBold"/>
+                  </Border>
+                  <Button Grid.Column="1" Classes="small" IsVisible="{Binding !IsDefault}" Content="设为默认" Click="DefaultClicked"/>
+                  <Button Grid.Column="2" Classes="small" IsVisible="{Binding CanRemove}" Content="移除" Click="RemoveClicked"/>
+                </Grid>
+                <c:WorkspacePanelTextBox Classes="workspacePanelTextBox" Text="{Binding CustomCode, Mode=TwoWay}"
+                                         IsVisible="{Binding IsCustom}" PlaceholderText="语言代码，例如 fi 或 es-419" AutomationProperties.Name="自定语言代码"/>
+                <Border Classes="notice error" IsVisible="{Binding DuplicateLanguage}">
+                  <TextBlock Text="此语言已添加，请选择其他语言。" TextWrapping="Wrap"/>
+                </Border>
+                <UniformGrid Classes="pair">
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="声库"/>
+                    <c:WorkspacePanelComboBox Classes="workspacePanelCombo" ItemsSource="{Binding Banks}" PlaceholderText="选择声库"
+                                              SelectedItem="{Binding Bank, Mode=TwoWay}" AutomationProperties.Name="成员声库"/>
+                  </StackPanel>
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="音素器"/>
+                    <c:WorkspacePanelComboBox Classes="workspacePanelCombo" ItemsSource="{Binding Phonemizers}"
+                                              IsEnabled="{Binding Bank, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                              SelectedItem="{Binding Phonemizer, Mode=TwoWay}" AutomationProperties.Name="成员音素器"/>
+                  </StackPanel>
+                </UniformGrid>
+                <Border Classes="notice error" IsVisible="{Binding Bank.Missing, FallbackValue=False}">
+                  <TextBlock Text="未找到声库文件。请恢复原文件或选择其他声库。" TextWrapping="Wrap"/>
+                </Border>
+              </StackPanel>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+
+    <StackPanel Spacing="10">
+      <TextBlock Classes="heading" Text="声库资料"/>
+      <ItemsControl ItemsSource="{Binding Artwork}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate><UniformGrid Classes="pair"/></ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <Border Classes="card">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <Border Width="62" Height="74" Background="{DynamicResource WorkspaceCanvasBrush}" CornerRadius="6" ClipToBounds="True">
+                  <Panel>
+                    <PathIcon Width="22" Height="22" Opacity="0.5" IsVisible="{Binding Preview, Converter={x:Static ObjectConverters.IsNull}}"
+                              Data="F0 M2,3H22V21H2Z M4,5V17L9,12L12,15L16,10L20,15V5Z M7,9A2,2 0 1 0 11,9A2,2 0 1 0 7,9Z"/>
+                    <Image Source="{Binding Preview}" Stretch="Uniform"/>
+                  </Panel>
+                </Border>
+                <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/>
+                  <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" Opacity="0.75" ToolTip.Tip="{Binding FilePath}"/>
+                  <WrapPanel ItemSpacing="6" LineSpacing="4">
+                    <Button Classes="small" Content="选择图片…" Click="ChooseImageClicked"/>
+                    <Button Classes="small" Content="清除" Click="ClearImageClicked"
+                            IsVisible="{Binding FilePath, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                  </WrapPanel>
+                </StackPanel>
+              </Grid>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Text="README" FontWeight="SemiBold"/>
+      <c:WorkspacePanelTextBox Name="ReadmeBox" Classes="workspacePanelTextBox workspacePanelTextBoxMultiline"
+                               MinHeight="94" MaxHeight="220" Padding="9,7" Text="{Binding Readme, Mode=TwoWay}"
+                               AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                               PlaceholderText="可填写声库介绍、录音者、用法或许可条款。" AutomationProperties.Name="README"/>
+    </StackPanel>
+
+    <StackPanel Spacing="0">
+      <Border Classes="card" Margin="0,0,0,12">
+        <StackPanel Spacing="6">
+          <CheckBox Name="IncludeBanksBox" IsChecked="{Binding IncludeBanks, Mode=TwoWay}" HorizontalAlignment="Stretch">
+            <TextBlock Text="导出时打包原声库和音频（可移植）" TextWrapping="Wrap" FontWeight="SemiBold"/>
+          </CheckBox>
+          <TextBlock Classes="note" IsVisible="{Binding IncludeBanks}" Text="仅打包你有权分发的声库。包含原音频或模型的 NU SINGER 文件可能较大。"/>
+          <TextBlock Classes="note" IsVisible="{Binding !IncludeBanks}" Text="只导出配置和声库资料。使用者需在本机另行安装对应声库。"/>
+        </StackPanel>
+      </Border>
+      <WrapPanel ItemSpacing="8" LineSpacing="8">
+        <Button Name="SaveButton" Classes="accent" Content="保存到本地" Click="SaveClicked"/>
+        <Button Name="ExportButton" Content="导出 .nus…" Click="ExportClicked"/>
+        <TextBlock Classes="note" IsVisible="{Binding IsDirty}" Text="更改尚未保存" VerticalAlignment="Center"/>
+      </WrapPanel>
+      <ContentControl Name="FooterFeedback" Content="{Binding}" ContentTemplate="{StaticResource NuStatus}"
+                      IsVisible="{Binding FooterStatus}" HorizontalContentAlignment="Stretch"/>
+    </StackPanel>
+  </StackPanel>
+</UserControl>

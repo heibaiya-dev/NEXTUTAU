@@ -581,8 +581,7 @@ namespace OpenUtau.App.ViewModels {
             InstallToAdditionalSingersPath = Preferences.Default.InstallToAdditionalSingersPath;
             LoadDeepFolders = Preferences.Default.LoadDeepFolderSinger;
             ToolsManager.Inst.Initialize();
-            var pattern = new Regex(@"Strings\.([\w-]+)\.axaml");
-            Languages = App.GetLanguages().Keys
+            Languages = App.GetLanguageCodes()
                 .Select(lang => CultureInfo.GetCultureInfo(lang))
                 .ToList();
             Language = string.IsNullOrEmpty(Preferences.Default.Language)

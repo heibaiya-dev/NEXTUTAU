@@ -15,7 +15,7 @@
       <Setter Property="MinHeight" Value="36"/><Setter Property="MinWidth" Value="0"/>
       <Setter Property="Padding" Value="9,6"/><Setter Property="Background" Value="Transparent"/>
       <Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="CornerRadius" Value="9"/>
     </Style>
     <Style Selector="Button.pickerRow.selected"><Setter Property="Background" Value="{DynamicResource AgentAccentSoftBrush}"/></Style>
     <Style Selector="Button.pickerRow:pointerover"><Setter Property="Background" Value="{DynamicResource AgentHoverBrush}"/></Style>
@@ -29,38 +29,44 @@
     <Style Selector="Button.effortTextButton">
       <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
       <Setter Property="MinWidth" Value="0"/><Setter Property="MinHeight" Value="28"/>
-      <Setter Property="Padding" Value="4,2"/><Setter Property="CornerRadius" Value="5"/>
+      <Setter Property="Padding" Value="5,2"/><Setter Property="CornerRadius" Value="8"/>
     </Style>
+    <Style Selector="Button.effortTextButton:disabled /template/ ContentPresenter"><Setter Property="Background" Value="Transparent"/></Style>
     <Style Selector="Button.effortTextButton:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource AgentHoverBrush}"/></Style>
   </UserControl.Styles>
-  <Border Name="EffortSurface" Padding="9,8,9,7" CornerRadius="11" BorderThickness="1" BorderBrush="{DynamicResource AgentDividerBrush}"
-          Background="{DynamicResource AgentSurfaceBrush}" BoxShadow="0 12 28 0 #59000000">
+  <Border Name="EffortSurface" Padding="9,9,9,7" CornerRadius="15" BorderThickness="1" BorderBrush="{DynamicResource AgentDividerBrush}"
+          Background="{DynamicResource AgentComposerBrush}" BoxShadow="0 6 18 0 #30000000">
     <StackPanel Spacing="3">
       <StackPanel IsVisible="{Binding !IsModelListOpen}">
-        <Grid ColumnDefinitions="28,*,28">
-          <StackPanel Grid.Column="1" Spacing="0">
-            <TextBlock Name="EffortReadout" FontSize="14" FontWeight="SemiBold" TextAlignment="Center" TextTrimming="CharacterEllipsis"/>
-            <Button Name="ModelButton" Classes="effortTextButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                    Click="OnModelListClick" ToolTip.Tip="切换会话模型" AutomationProperties.Name="切换会话模型">
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="3">
-                <TextBlock Text="{Binding ModelShortStatus}" FontSize="11" TextAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ModelStatus}"/>
-                <PathIcon Grid.Column="1" Data="{StaticResource AgentIconChevronRight}" Width="9" Height="9" Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
-              </Grid>
-            </Button>
-          </StackPanel>
-          <Button Grid.Column="2" Name="ResetEffortButton" Classes="effortTextButton" Width="28" Height="28" VerticalAlignment="Top" Click="OnResetEffortClick"
+        <Grid ColumnDefinitions="Auto,*,28" ColumnSpacing="5" Margin="5,0,0,0">
+          <TextBlock Text="思考强度" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          <Border Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="11" Padding="8,2"
+                  Background="{DynamicResource AgentAccentSoftBrush}">
+            <TextBlock Name="EffortReadout" FontSize="12" LineHeight="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          </Border>
+          <Button Grid.Column="2" Name="ResetEffortButton" Classes="effortTextButton" Width="28" Height="28" CornerRadius="14" Click="OnResetEffortClick"
                   ToolTip.Tip="恢复默认思考强度" AutomationProperties.Name="恢复默认思考强度">
-            <PathIcon Data="{StaticResource AgentIconReset}" Width="14" Height="14"/>
+            <PathIcon Data="{StaticResource AgentIconReset}"/>
           </Button>
         </Grid>
-        <controls:AssistantEffortSlider Name="EffortSlider" Height="44" Minimum="0" TickFrequency="1" SmallChange="1" LargeChange="1"
+        <controls:AssistantEffortSlider Name="EffortSlider" Height="44" Margin="5,1" ClipToBounds="False" Minimum="0" TickFrequency="1" SmallChange="1" LargeChange="1"
                 IsSnapToTickEnabled="True" Focusable="True" FocusAdorner="{x:Null}" Cursor="Hand" AutomationProperties.Name="思考强度">
           <Slider.Template><ControlTemplate><Border Background="Transparent"/></ControlTemplate></Slider.Template>
         </controls:AssistantEffortSlider>
+        <Border Height="1" Margin="5,2,5,3" Background="{DynamicResource AgentStrokeBrush}"/>
+        <Button Name="ModelButton" Classes="effortTextButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="32"
+                Click="OnModelListClick" ToolTip.Tip="切换会话模型" AutomationProperties.Name="切换会话模型">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+            <TextBlock Text="会话模型" Classes="pickerCaption" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="1" Text="{Binding ModelShortStatus}" VerticalAlignment="Center" TextAlignment="Right"
+                       TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ModelStatus}"/>
+            <PathIcon Grid.Column="2" Data="{StaticResource AgentIconChevronRight}" Width="9" Height="9" Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+          </Grid>
+        </Button>
       </StackPanel>
       <StackPanel IsVisible="{Binding IsModelListOpen}" Spacing="4">
         <Button Name="BackToEffortButton" Classes="pickerRow" IsVisible="{Binding CanChangeEffort}" Click="OnBackToEffortClick" AutomationProperties.Name="返回思考强度">
-          <StackPanel Orientation="Horizontal" Spacing="8"><PathIcon Data="{StaticResource AgentIconChevronLeft}"/><TextBlock Text="选择会话模型" FontWeight="SemiBold"/></StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="8"><PathIcon Data="{StaticResource AgentIconChevronLeft}" Width="10" Height="10"/><TextBlock Text="选择会话模型" FontWeight="SemiBold"/></StackPanel>
         </Button>
         <TextBlock IsVisible="{Binding !CanChangeEffort}" Text="选择会话模型" FontWeight="SemiBold" Margin="9,5"/>
         <ScrollViewer Name="ModelList" MaxHeight="270" HorizontalScrollBarVisibility="Disabled">

@@ -1,0 +1,255 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="using:OpenUtau.App.Controls">
+  <!-- Loaded by PianoRoll only. Several dialogs also use the base PianoRollStyles. -->
+  <Styles.Resources>
+    <SolidColorBrush x:Key="RollInsetBrush" Color="{DynamicResource ForegroundColor}" Opacity="0.045"/>
+    <SolidColorBrush x:Key="RollHairlineBrush" Color="{DynamicResource ForegroundColor}" Opacity="0.09"/>
+    <SolidColorBrush x:Key="RollAccentStrokeBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.34"/>
+    <SolidColorBrush x:Key="RollAccentHoverBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.20"/>
+  </Styles.Resources>
+
+  <!-- Tool and curve strips share the same selection treatment at 32 and 24 px. -->
+  <Style Selector="ListBox.topBarToolStrip, ListBox.expToolStrip">
+    <Setter Property="CornerRadius" Value="9"/>
+    <Setter Property="Background" Value="{DynamicResource RollInsetBrush}"/>
+  </Style>
+  <Style Selector="ListBox.topBarToolStrip ListBoxItem.toolbar /template/ Border#PART_LayoutRoot,
+                   ListBox.expToolStrip ListBoxItem.toolbar /template/ Border#PART_LayoutRoot">
+    <Setter Property="CornerRadius" Value="8"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+  </Style>
+  <Style Selector="ListBox.toolbar ListBoxItem.toolbar:pointerover /template/ Border#PART_LayoutRoot">
+    <Setter Property="Background" Value="{DynamicResource RollHairlineBrush}"/>
+  </Style>
+  <Style Selector="ListBox.toolbar ListBoxItem.toolbar:selected /template/ Border#PART_LayoutRoot">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource RollAccentStrokeBrush}"/>
+  </Style>
+  <Style Selector="ListBox.toolbar ListBoxItem.toolbar:selected:pointerover /template/ Border#PART_LayoutRoot,
+                   ListBox.toolbar ListBoxItem.toolbar:pressed /template/ Border#PART_LayoutRoot">
+    <Setter Property="Background" Value="{DynamicResource RollAccentHoverBrush}"/>
+  </Style>
+  <Style Selector="ListBox.toolbar ListBoxItem.toolbar /template/ Path#PART_ToolIcon">
+    <Setter Property="Fill" Value="{DynamicResource MutedIconBrush}"/>
+  </Style>
+  <Style Selector="ListBox.toolbar ListBoxItem.toolbar:pointerover /template/ Path#PART_ToolIcon">
+    <Setter Property="Fill" Value="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
+  </Style>
+  <Style Selector="ListBox.toolbar ListBoxItem.toolbar:selected /template/ Path#PART_ToolIcon,
+                   ListBox.toolbar ListBoxItem.toolbar.hasSubTool:selected /template/ Path#PART_SubToolArrow,
+                   Border.pianoRollTopBarPriorityOverlay ToggleButton:checked Path.filled">
+    <Setter Property="Fill" Value="{DynamicResource FluentAccentHoverBrush}"/>
+  </Style>
+  <Style Selector="Border.rollToolDivider">
+    <Setter Property="IsHitTestVisible" Value="False"/>
+    <Setter Property="Width" Value="1"/>
+    <Setter Property="Height" Value="16"/>
+    <Setter Property="Background" Value="{DynamicResource FluentControlStrokeBrush}"/>
+  </Style>
+  <Style Selector="Border.pianoRollTopBar Menu > MenuItem /template/ Border#PART_LayoutRoot,
+                   Border.pianoRollTopBar Menu > MenuItem:selected /template/ Border#PART_LayoutRoot">
+    <Setter Property="CornerRadius" Value="8"/>
+  </Style>
+  <Style Selector="Button.topBarTextChip /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WorkspaceElevatedSurfaceBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+  </Style>
+  <Style Selector="Button.topBarTextChip:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   Border.pianoRollTopBarPriorityOverlay ToggleButton:checked /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+  </Style>
+  <Style Selector="Border.pianoRollTopBarPriorityOverlay ToggleButton:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource RollAccentHoverBrush}"/>
+  </Style>
+  <Style Selector="ToggleButton.sideToolbarToggle /template/ ContentPresenter#PART_ContentPresenter,
+                   Button.sideToolbarAction /template/ ContentPresenter#PART_ContentPresenter,
+                   Button.expToolButton /template/ ContentPresenter#PART_ContentPresenter,
+                   Button.topBarTextChip /template/ ContentPresenter#PART_ContentPresenter,
+                   c|NotePropertiesControl Button.workspacePanelClose /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="8"/>
+  </Style>
+
+  <!-- Leave the scroll and resize hit areas intact even when their indicators are faint. -->
+  <Style Selector="ScrollViewer.rollToolsViewport /template/ ScrollBar:horizontal">
+    <Setter Property="MinHeight" Value="5"/>
+    <Setter Property="MaxHeight" Value="5"/>
+  </Style>
+  <Style Selector="ScrollViewer.rollToolsViewport /template/ ScrollBar:horizontal /template/ Thumb /template/ Border#PART_Border">
+    <Setter Property="MinHeight" Value="3"/>
+    <Setter Property="MaxHeight" Value="3"/>
+    <Setter Property="Height" Value="3"/>
+  </Style>
+  <Style Selector="ScrollBar.rollAxis /template/ Thumb /template/ Border#PART_Border">
+    <Setter Property="Opacity" Value="0.58"/>
+  </Style>
+  <Style Selector="ScrollBar.rollAxis:pointerover /template/ Thumb /template/ Border#PART_Border,
+                   ScrollBar.rollAxis /template/ Thumb:pressed /template/ Border#PART_Border">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentBrush}"/>
+    <Setter Property="Opacity" Value="0.82"/>
+  </Style>
+  <Style Selector="Border.rollGrip">
+    <Setter Property="IsHitTestVisible" Value="False"/>
+    <Setter Property="HorizontalAlignment" Value="Center"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="CornerRadius" Value="2"/>
+    <Setter Property="Background" Value="{DynamicResource ForegroundBrushSecondary}"/>
+    <Setter Property="Opacity" Value="0.28"/>
+  </Style>
+  <Style Selector="Border.rollResize:pointerover > Border.rollGrip, Border.rollGrip.hot">
+    <Setter Property="Opacity" Value="1"/>
+    <Setter Property="Background" Value="{DynamicResource FluentAccentBrush}"/>
+  </Style>
+  <Style Selector="Grid.rollExpression.active > TextBlock">
+    <Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
+  <Style Selector="Border.rollExpressionTag">
+    <Setter Property="BorderBrush" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="1"/>
+  </Style>
+  <Style Selector="Grid.rollExpression:pointerover > Border.rollExpressionTag">
+    <Setter Property="BorderBrush" Value="{DynamicResource RollAccentStrokeBrush}"/>
+  </Style>
+
+  <!-- Keep the existing expanders and their keyboard, focus and popup behavior. -->
+  <Style Selector="Grid.rollPropertyHeader > Border">
+    <Setter Property="Background" Value="{DynamicResource RollInsetBrush}"/>
+  </Style>
+  <Style Selector="Grid.rollPropertyHeader > Border > Path">
+    <Setter Property="Stroke" Value="{DynamicResource MutedIconBrush}"/>
+  </Style>
+  <Style Selector="Grid.rollPropertyHeader > Border > TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource ForegroundBrushSecondary}"/>
+  </Style>
+  <Style Selector="Grid.rollPropertyHeader.active > Border">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+  </Style>
+  <Style Selector="Grid.rollPropertyHeader.active > Border > Path">
+    <Setter Property="Stroke" Value="{DynamicResource FluentAccentBrush}"/>
+  </Style>
+  <Style Selector="Grid.rollPropertyHeader.active > Border > TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource FluentAccentHoverBrush}"/>
+  </Style>
+  <Style Selector="c|NotePropertiesControl Separator.workspacePanelSectionDivider">
+    <Setter Property="Opacity" Value="0"/>
+  </Style>
+  <Style Selector="Border.rollPropertyGroup">
+    <Setter Property="Background" Value="{DynamicResource WorkspaceElevatedSurfaceBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource RollHairlineBrush}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="CornerRadius" Value="11"/>
+    <Setter Property="Padding" Value="9,4,9,3"/>
+  </Style>
+  <Style Selector="Border.rollPropertyGroup:focus-within">
+    <Setter Property="BorderBrush" Value="{DynamicResource RollAccentStrokeBrush}"/>
+  </Style>
+  <Style Selector="Path.rollSectionIcon">
+    <Setter Property="Width" Value="14"/>
+    <Setter Property="Height" Value="14"/>
+    <Setter Property="Stretch" Value="Uniform"/>
+    <Setter Property="Stroke" Value="{DynamicResource FluentAccentBrush}"/>
+    <Setter Property="StrokeThickness" Value="1.5"/>
+    <Setter Property="StrokeLineCap" Value="Round"/>
+    <Setter Property="StrokeJoin" Value="Round"/>
+    <Setter Property="HorizontalAlignment" Value="Left"/>
+    <Setter Property="VerticalAlignment" Value="Top"/>
+    <Setter Property="Margin" Value="0,8,0,0"/>
+    <Setter Property="IsHitTestVisible" Value="False"/>
+  </Style>
+  <Style Selector="Border.rollPropertyGroup Expander /template/ ToggleButton#ExpanderHeader /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Margin" Value="22,0,0,0"/>
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
+  </Style>
+  <Style Selector="Border.rollPropertyGroup Expander /template/ ToggleButton#ExpanderHeader:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource FluentAccentHoverBrush}"/>
+  </Style>
+  <Style Selector="Border.rollPropertyGroup Expander /template/ ToggleButton#ExpanderHeader /template/ Path">
+    <Setter Property="Stretch" Value="Uniform"/>
+    <Setter Property="Margin" Value="0,4,0,0"/>
+    <Setter Property="StrokeLineCap" Value="Round"/>
+    <Setter Property="StrokeJoin" Value="Round"/>
+  </Style>
+  <Style Selector="Border.rollPropertyGroup Button.workspacePanelButton">
+    <Setter Property="Height" Value="24"/>
+    <Setter Property="MinHeight" Value="24"/>
+    <Setter Property="MinWidth" Value="0"/>
+    <Setter Property="CornerRadius" Value="6"/>
+    <Setter Property="Padding" Value="6,0"/>
+    <Setter Property="Background" Value="{DynamicResource RollInsetBrush}"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+  </Style>
+  <Style Selector="Button.rollSavePreset:not(:disabled)">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+    <Setter Property="Foreground" Value="{DynamicResource FluentAccentHoverBrush}"/>
+  </Style>
+  <Style Selector="Border.rollPropertyGroup Button.workspacePanelButton:pointerover:not(:disabled) /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource RollAccentHoverBrush}"/>
+  </Style>
+  <Style Selector="Border.rollPropertyGroup TextBox.rollNumber">
+    <Setter Property="MinWidth" Value="0"/>
+    <Setter Property="TextAlignment" Value="Center"/>
+  </Style>
+  <Style Selector="Border.rollPropertyGroup TextBox.workspacePanelTextBox /template/ Border#PART_BorderElement,
+                   Border.rollPropertyGroup ComboBox.workspacePanelCombo /template/ Border#Background">
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/>
+  </Style>
+  <Style Selector="Border.rollPropertyGroup TextBox.workspacePanelTextBox:pointerover:not(:disabled) /template/ Border#PART_BorderElement,
+                   Border.rollPropertyGroup ComboBox.workspacePanelCombo:pointerover:not(:disabled) /template/ Border#Background">
+    <Setter Property="BorderBrush" Value="{DynamicResource RollAccentStrokeBrush}"/>
+  </Style>
+  <Style Selector="Border.rollPropertyGroup TextBox.workspacePanelTextBox:focus /template/ Border#PART_BorderElement,
+                   Border.rollPropertyGroup ComboBox.workspacePanelCombo:dropdownopen /template/ Border#Background">
+    <Setter Property="BorderBrush" Value="{DynamicResource FluentAccentBrush}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+  </Style>
+  <Style Selector="Border.rollPropertyGroup Slider.fader:not(:disabled)">
+    <Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/>
+    <Setter Property="Background" Value="{DynamicResource FluentControlStrokeBrush}"/>
+  </Style>
+  <Style Selector="Border.rollPropertyGroup Slider.fader:pointerover:not(:disabled) /template/ Thumb,
+                   Border.rollPropertyGroup Slider.fader:pointerover:not(:disabled) /template/ RepeatButton#PART_DecreaseButton">
+    <Setter Property="Background" Value="{DynamicResource FluentAccentHoverBrush}"/>
+  </Style>
+
+  <!-- Animate painted properties only. Canvas geometry, text input and drag positions stay synchronous. -->
+  <Style Selector="Grid.rollMotion ListBox.toolbar ListBoxItem.toolbar /template/ Border#PART_LayoutRoot,
+                   Grid.rollMotion Border.pianoRollTopBar Menu > MenuItem /template/ Border#PART_LayoutRoot,
+                   Grid.rollMotion Border.rollGrip,
+                   Grid.rollMotion Border.rollExpressionTag,
+                   Grid.rollMotion Border.rollPropertyGroup,
+                   Grid.rollMotion Grid.rollPropertyHeader > Border,
+                   Grid.rollMotion Border.rollPropertyGroup TextBox.workspacePanelTextBox /template/ Border#PART_BorderElement,
+                   Grid.rollMotion Border.rollPropertyGroup ComboBox.workspacePanelCombo /template/ Border#Background,
+                   Grid.rollMotion ScrollBar.rollAxis /template/ Thumb /template/ Border#PART_Border">
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.11"/>
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.11"/>
+        <DoubleTransition Property="Opacity" Duration="0:0:0.10"/>
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Grid.rollMotion ListBox.toolbar ListBoxItem.toolbar /template/ Path#PART_ToolIcon">
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Fill" Duration="0:0:0.09"/>
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Grid.rollMotion ToggleButton.sideToolbarToggle /template/ ContentPresenter#PART_ContentPresenter,
+                   Grid.rollMotion Button.sideToolbarAction /template/ ContentPresenter#PART_ContentPresenter,
+                   Grid.rollMotion Button.expToolButton /template/ ContentPresenter#PART_ContentPresenter,
+                   Grid.rollMotion Button.topBarTextChip /template/ ContentPresenter#PART_ContentPresenter,
+                   Grid.rollMotion c|NotePropertiesControl Button /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.11"/>
+      </Transitions>
+    </Setter>
+  </Style>
+</Styles>

@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Reactive.Disposables;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -18,7 +19,8 @@ using Serilog;
 using SharpCompress;
 
 namespace OpenUtau.App.Controls {
-    public partial class NotePropertiesControl : UserControl, ICmdSubscriber {
+    public partial class NotePropertiesControl : UserControl, ICmdSubscriber, IDisposable {
+        private readonly CompositeDisposable subscriptions = new();
         private readonly NotePropertiesViewModel ViewModel;
         private int scrollStyleApplyGeneration;
 
@@ -36,12 +38,12 @@ foreach (var box in this.GetLogicalDescendants().OfType<TextBox>()) {
                   slider.AddHandler(PointerMovedEvent, SliderPointerMoved, RoutingStrategies.Tunnel);
               }
           
-            MessageBus.Current.Listen<PianorollRefreshEvent>()
+            subscriptions.Add(MessageBus.Current.Listen<PianorollRefreshEvent>()
                 .Subscribe(e => {
                     if(e.refreshItem == "Part") {
                         LoadPart(ViewModel.Part);
                     }
-                });
+                }));
 
             DocManager.Inst.AddSubscriber(this);
 
@@ -55,14 +57,20 @@ foreach (var box in this.GetLogicalDescendants().OfType<TextBox>()) {
                     RefreshWorkspaceChrome();
                 }
             });
-            MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
-                .Subscribe(_ => ScheduleApplyNotePropsScrollStyle());
-            MessageBus.Current.Listen<ThemeChangedEvent>()
+            subscriptions.Add(MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
+                .Subscribe(_ => ScheduleApplyNotePropsScrollStyle()));
+            subscriptions.Add(MessageBus.Current.Listen<ThemeChangedEvent>()
                 .Subscribe(_ => {
                     if (IsVisible) {
                         RefreshWorkspaceChrome();
                     }
-                });
+                }));
+        }
+
+        public void Dispose() {
+            DocManager.Inst.RemoveSubscriber(this);
+            subscriptions.Dispose();
+            ViewModel.Dispose();
         }
 
         public void RefreshWorkspaceChrome() {
@@ -240,6 +248,9 @@ foreach (var box in this.GetLogicalDescendants().OfType<TextBox>()) {
                 }
             } else if (cmd is ConfigureExpressionsCommand && ViewModel.Part != null) {
                 LoadPart(ViewModel.Part);
+            } else if (cmd is PartCommand part && part.part == ViewModel.Part &&
+                    (cmd is RemovePartCommand && !isUndo || cmd is AddPartCommand && isUndo)) {
+                LoadPart(null);
             }
         }
 

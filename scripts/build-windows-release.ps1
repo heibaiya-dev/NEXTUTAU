@@ -19,7 +19,7 @@ $project = Join-Path $repo 'OpenUtau/OpenUtau.csproj'
 $yearPattern = '[1-9][0-9]'
 $versionComponent = '(?:0|[1-9][0-9]{0,2})'
 $numberPattern = "${versionComponent}(?:\.${versionComponent}){0,3}"
-$iterationPattern = '[1-9][0-9]{0,8}'
+$iterationPattern = '[1-9][0-9]{0,8}(?:\.[1-9][0-9]{0,8})?'
 $buildNamePattern = '[A-Za-z][A-Za-z0-9]{0,31}'
 $types = @('Alpha', 'Beta', 'Canary', 'Snapshot')
 
@@ -51,8 +51,8 @@ if (-not $PSBoundParameters.ContainsKey('Version')) {
     if ($choice -notin @('5', '正式版', 'Stable')) {
         $type = if ($choice -match '^[1-4]$') { $types[[int]$choice - 1] } else { $types -eq $choice | Select-Object -First 1 }
         if (-not $type) { throw '请选择 1–5，或输入 Alpha、Beta、Canary、Snapshot、正式版。' }
-        $iteration = (Read-Host 'V 号（例如 1 或 333，不加 V）').Trim()
-        if ($iteration -cnotmatch "^${iterationPattern}\z") { throw 'V 号必须是 1–999999999 之间的整数，不加前导零。' }
+        $iteration = (Read-Host 'V 号（例如 4 或 4.1，不加 V）').Trim()
+        if ($iteration -cnotmatch "^${iterationPattern}\z") { throw 'V 号可带一段修订号，每段为 1 至 9 位正整数，不加前导零。' }
         $buildName = (Read-Host '构建名（回车使用 Aurora；输入 - 不加构建名）').Trim()
         if ($buildName -eq '') { $buildName = 'Aurora' }
         if ($buildName -ne '-') {
@@ -101,12 +101,15 @@ if (-not (Get-Command $VpkPath -CommandType Application -ErrorAction SilentlyCon
     throw 'Velopack CLI (vpk) not found. Install it or pass -VpkPath.'
 }
 Write-Host "Output directory: $releaseDir"
-$stage = Join-Path $repo ('_tools/builds/' + $label + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+$relativeStage = '_tools/builds/' + $label + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
+$stage = Join-Path $repo $relativeStage
 $publish = Join-Path $stage 'publish'
 $packages = Join-Path $stage 'packages'
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 Write-Host "Publishing $label ($packVersion), Windows x64 / DirectML"
-& dotnet publish $project -c Release -r win-x64 --self-contained true -p:OpenUtauOnnxBackend=DirectML "-p:NextUtauReleaseVersion=$label" -o $publish -clp:ErrorsOnly
+# MSBuild embeds PublishDir in a quoted item transform. Keep it relative to OpenUtau/
+# so apostrophes in the Windows profile or checkout path cannot break the expression.
+& dotnet publish $project -c Release -r win-x64 --self-contained true -p:OpenUtauOnnxBackend=DirectML "-p:NextUtauReleaseVersion=$label" "-p:PublishDir=../$relativeStage/publish/" -clp:ErrorsOnly
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
 
 $directVersion = '1.15.4'
@@ -120,6 +123,11 @@ if (-not (Test-Path -LiteralPath $direct)) {
     $direct = Join-Path $extract 'bin/x64-win/DirectML.dll'
 }
 Copy-Item -LiteralPath $direct -Destination (Join-Path $publish 'DirectML.dll') -Force
+foreach ($doc in @('LICENSE.txt', 'NEXTUTAU-AI.md')) {
+    Copy-Item -LiteralPath (Join-Path $repo $doc) -Destination $publish -Force
+}
+$profiles = Get-Content -LiteralPath (Join-Path $repo 'OpenUtau.Core/Assistant/Agents/ModelProfiles.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+[IO.File]::WriteAllLines((Join-Path $publish 'models.dev-LICENSE.txt'), [string[]]$profiles.License, $utf8NoBom)
 foreach ($plugin in @('OpenUtau.Plugin.Arabic.dll', 'OpenUtau.Plugin.Icelandic.dll')) {
     $file = Join-Path $publish "Plugins/$plugin"
     if (-not (Test-Path -LiteralPath $file)) {
@@ -127,6 +135,13 @@ foreach ($plugin in @('OpenUtau.Plugin.Arabic.dll', 'OpenUtau.Plugin.Icelandic.d
         Copy-Item -LiteralPath $source -Destination $file
     }
 }
+# Weight-bearing G2P archives and the Polish phonemizer are fetched by ModelAssets.
+# Refuse stale build outputs as well as loose model files before either artifact is packed.
+$bundledModels = @(Get-ChildItem -LiteralPath $publish -Recurse -File | Where-Object {
+    $_.Name -match '(?i)\.(onnx|onnx\.data|gguf|ckpt|pt|pth|safetensors|tflite|oudep)$|^g2p-.*\.zip$|^DIFF_PL_phonemiser\.dll$' `
+        -or $_.FullName -match '[\\/](ModelFixtures|model-assets)[\\/]'
+})
+if ($bundledModels.Count) { throw "The release contains downloadable model resources: $($bundledModels.Name -join ', ')" }
 $prefsJson = @{ Beta = $preview } | ConvertTo-Json -Compress
 [System.IO.File]::WriteAllText((Join-Path $publish 'prefs-default.json'), $prefsJson, $utf8NoBom)
 $presetPath = Join-Path $publish 'assistant-provider-preset.json'
@@ -158,7 +173,7 @@ if ($IncludeYegouProvider) {
 }
 $notes = Join-Path $stage 'release-notes.md'
 [System.IO.File]::WriteAllText($notes, "# NEXTUTAU $label$([Environment]::NewLine)", $utf8NoBom)
-& $VpkPath pack --packId NEXTUTAU.Local --packVersion $packVersion --packDir $publish --mainExe NEXTUTAU.exe `
+& $VpkPath pack --skip-updates --packId NEXTUTAU.Local --packVersion $packVersion --packDir $publish --mainExe NEXTUTAU.exe `
     --packTitle NEXTUTAU --icon $icon --channel $channel --runtime win-x64 `
     --framework vcredist143-x64 --releaseNotes $notes --outputDir $packages
 if ($LASTEXITCODE -ne 0) { throw 'Velopack packing failed.' }
@@ -171,12 +186,28 @@ if ($LASTEXITCODE -ne 0) { throw 'Velopack packing failed.' }
 $setup = @(Get-ChildItem -LiteralPath $packages -Filter '*-Setup.exe' -File)
 $portable = @(Get-ChildItem -LiteralPath $packages -Filter '*-Portable.zip' -File)
 if ($setup.Count -ne 1 -or $portable.Count -ne 1) { throw 'Velopack did not return one installer and one portable archive.' }
+# A new staging directory contains one full package. Its exact filename and the
+# channel-specific JSON index must both survive packaging for in-app updates.
+$feed = Get-Item -LiteralPath (Join-Path $packages "releases.$channel.json")
+$full = @(Get-ChildItem -LiteralPath $packages -Filter '*-full.nupkg' -File)
+if ($full.Count -ne 1) { throw 'Expected exactly one Velopack full update package.' }
+$index = Get-Content -LiteralPath $feed.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+$entry = @($index.Assets | Where-Object { $_.FileName -ceq $full[0].Name -and $_.PackageId -eq 'NEXTUTAU.Local' })
+if ($entry.Count -ne 1 -or $entry[0].Version -ne $packVersion -or $entry[0].Size -ne $full[0].Length -or
+    $entry[0].SHA256 -ne (Get-FileHash -LiteralPath $full[0].FullName -Algorithm SHA256).Hash) {
+    throw 'Velopack update feed does not match the full package.'
+}
 New-Item -ItemType Directory -Path $releaseDir | Out-Null
 $artifacts = @((Join-Path $releaseDir "NEXTUTAU-$label-win-x64-Setup.exe"))
 Copy-Item -LiteralPath $setup[0].FullName -Destination $artifacts[0]
 if (-not $SkipPortableOutput) {
     $artifacts += Join-Path $releaseDir "NEXTUTAU-$label-win-x64-Portable.zip"
     Copy-Item -LiteralPath $portable[0].FullName -Destination $artifacts[1]
+}
+foreach ($asset in @($feed, $full[0])) {
+    $destination = Join-Path $releaseDir $asset.Name
+    Copy-Item -LiteralPath $asset.FullName -Destination $destination
+    $artifacts += $destination
 }
 $checksums = foreach ($file in $artifacts) {
     "$((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($file))"

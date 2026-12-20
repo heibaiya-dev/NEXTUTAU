@@ -21,6 +21,8 @@ namespace OpenUtau.Core.Ustx {
         public string phonemeMapped { get; private set; }
         public UEnvelope envelope { get; private set; } = new UEnvelope();
         public UOto oto { get; private set; }
+        // Keep the source voice with its OTO. Two members can both have an alias called "a".
+        internal USinger? MemberSinger { get; private set; }
         public double preutter { get; private set; }
         public double overlap { get; private set; }
         public double autoPreutter { get; private set; }
@@ -103,16 +105,18 @@ namespace OpenUtau.Core.Ustx {
 
         void ValidateOto(UTrack track, UNote note) {
             phonemeMapped = string.Empty;
+            MemberSinger = track.Singer is Nu.NuSinger nu ? nu.Resolve((note.Extends ?? note).lyric).Singer : null;
+            var voice = MemberSinger ?? track.Singer;
             if (Error) {
                 return;
             }
-            if (track.Singer == null || !track.Singer.Found || !track.Singer.Loaded) {
+            if (voice == null || !voice.Found || !voice.Loaded) {
                 Error = true;
                 ErrorException ??= new Exception("Singer is not loaded.");
                 return;
             }
             // Load oto.
-            if (track.Singer.TryGetOto(phoneme, out var oto)) {
+            if (voice.TryGetOto(phoneme, out var oto)) {
                 this.oto = oto;
                 Error = false;
                 phonemeMapped = oto.Alias;

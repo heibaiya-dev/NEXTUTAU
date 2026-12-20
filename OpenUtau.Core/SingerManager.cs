@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using OpenUtau.Classic;
+using OpenUtau.Core.Nu;
 using OpenUtau.Core.Ustx;
 using OpenUtau.Core.Util;
 using Serilog;
@@ -30,9 +31,24 @@ namespace OpenUtau.Core {
             Directory.CreateDirectory(PathManager.Inst.SingersPath);
             var stopWatch = Stopwatch.StartNew();
             var oldSingers = Singers.Values.ToList();
+            if (oldSingers.OfType<NuSinger>().Any(s => s.Loaded)) {
+                // An aggregate owns the model sessions of its embedded sources.
+                PlaybackManager.Inst.CancelActiveRender();
+            }
             var found = ClassicSingerLoader.FindAllSingers()
                 .Concat(Vogen.VogenSingerLoader.FindAllSingers())
                 .ToList();
+            // Resolve references against ordinary singers only, never against other aggregates.
+            var sources = found.Distinct().ToDictionary(singer => singer.Id);
+            foreach (var root in PathManager.Inst.SingersPaths) {
+                foreach (var bank in NuSingerPackage.LoadInstalled(root)) {
+                    try {
+                        found.Add(new NuSinger(bank, sources));
+                    } catch (Exception error) {
+                        Log.Warning(error, "Could not open NU singer {Name}", bank.Name);
+                    }
+                }
+            }
             // Singers with the same id are equal (see USinger.Equals), so this keeps the first.
             var singers = found.Distinct();
             Singers = singers
@@ -132,6 +148,13 @@ namespace OpenUtau.Core {
                 var singer = track.Singer;
                 if (singer != null && singer.Found && !singersInUse.Contains(singer)) {
                     singersInUse.Add(singer);
+                    if (singer is NuSinger nu) {
+                        foreach (var source in nu.Sources) {
+                            if (Singers.TryGetValue(source.Id, out var registered) && ReferenceEquals(registered, source)) {
+                                singersInUse.Add(source);
+                            }
+                        }
+                    }
                 }
             }
             bool freeing = singersUsed.Any(singer => !singersInUse.Contains(singer));

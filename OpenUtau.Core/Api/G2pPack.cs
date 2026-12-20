@@ -1,31 +1,81 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
-using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
+using OpenUtau.Core;
 using OpenUtau.Core.Util;
 
 namespace OpenUtau.Api {
     public abstract class G2pPack : IG2p {
         protected readonly static Regex kAllPunct = new Regex(@"^[\p{P}]$");
 
-        protected Dictionary<string, int> GraphemeIndexes { get; set; }
-        protected string[] Phonemes { get; set; }
-        protected IG2p Dict { get; set; }
-        protected InferenceSession Session { get; set; }
-        protected Dictionary<string, string[]> PredCache { get; set; }
+        protected Dictionary<string, int> GraphemeIndexes { get; set; } = null!;
+        protected string[] Phonemes { get; set; } = null!;
+        protected IG2p Dict { get; set; } = null!;
+        protected InferenceSession? Session { get; set; }
+        protected Dictionary<string, string[]> PredCache { get; set; } = null!;
 
+        // One per language, shared by phonemizers, lyric suggestions and the phonetic assistant.
+        // The constructor can run in a plugin's static initializer, even before the first download.
+        private protected sealed class BuiltInPack(string archive) {
+            public readonly string Archive = archive;
+            public readonly Dictionary<string, string[]> Predictions = new();
+            public Dictionary<string, int>? GraphemeIndexes;
+            public IG2p? Dictionary;
+            private InferenceSession? session;
+
+            public InferenceSession GetSession() {
+                lock (this) {
+                    // A missing asset throws and starts an asynchronous download. Only a successful
+                    // session is cached so even a long-lived plugin can retry the same word.
+                    return session ??= new InferenceSession(Zip.ExtractBytes(
+                        ModelAssets.GetPath($"G2p/Data/{Archive}"), "g2p.onnx"));
+                }
+            }
+        }
+
+        private readonly BuiltInPack? builtIn;
+
+        protected G2pPack() { }
+
+        private protected G2pPack(BuiltInPack pack, string[] graphemes, string[] phonemes,
+                Func<string, string>? prepGrapheme = null, Func<string, string>? prepPhoneme = null) {
+            builtIn = pack;
+            lock (pack) {
+                Dict = pack.Dictionary ??= LoadDictionary(ReadDictionaryArchive(pack.Archive), prepGrapheme, prepPhoneme);
+                GraphemeIndexes = pack.GraphemeIndexes ??= graphemes.Skip(4)
+                    .Select((g, i) => (g, i)).ToDictionary(t => t.g, t => t.i + 4);
+            }
+            Phonemes = phonemes;
+            PredCache = pack.Predictions;
+        }
+
+        private protected static byte[] ReadDictionaryArchive(string name) {
+            using var source = typeof(G2pPack).Assembly.GetManifestResourceStream($"G2p.Dictionary.{name}")
+                ?? throw new InvalidDataException($"Missing built-in dictionary {name}");
+            using var buffer = new MemoryStream();
+            source.CopyTo(buffer);
+            return buffer.ToArray();
+        }
+
+        // Keep the original API for third-party plugins supplying their own complete pack.
         protected Tuple<IG2p, InferenceSession> LoadPack(
             byte[] data,
-            Func<string, string> prepGrapheme = null,
-            Func<string, string> prepPhoneme = null) {
+            Func<string, string>? prepGrapheme = null,
+            Func<string, string>? prepPhoneme = null) {
+            return Tuple.Create(LoadDictionary(data, prepGrapheme, prepPhoneme),
+                new InferenceSession(Zip.ExtractBytes(data, "g2p.onnx")));
+        }
+
+        private static IG2p LoadDictionary(byte[] data,
+                Func<string, string>? prepGrapheme, Func<string, string>? prepPhoneme) {
             prepGrapheme = prepGrapheme ?? ((string s) => s);
             prepPhoneme = prepPhoneme ?? ((string s) => s);
             string[] dictTxt = Zip.ExtractText(data, "dict.txt");
             string[] phonesTxt = Zip.ExtractText(data, "phones.txt");
-            byte[] g2pData = Zip.ExtractBytes(data, "g2p.onnx");
             var builder = G2pDictionary.NewBuilder();
             phonesTxt.Select(line => line.Trim())
                 .Select(line => line.Split())
@@ -40,9 +90,7 @@ namespace OpenUtau.Api {
                 .ForEach(parts => builder.AddEntry(
                     prepGrapheme(parts[0]),
                     parts[1].Split().Select(symbol => prepPhoneme(symbol))));
-            var dict = builder.Build();
-            var session = new InferenceSession(g2pData);
-            return Tuple.Create((IG2p)dict, session);
+            return builder.Build();
         }
 
         public static string RemoveTailDigits(string s) {
@@ -69,14 +117,18 @@ namespace OpenUtau.Api {
                 return null;
             }
             var phonemes = Dict.Query(grapheme);
-            if (phonemes == null && !PredCache.TryGetValue(grapheme, out phonemes)) {
-                phonemes = Predict(grapheme);
-                if (phonemes.Length == 0) {
-                    return null;
+            if (phonemes == null) {
+                lock (PredCache) {
+                    if (!PredCache.TryGetValue(grapheme, out phonemes)) {
+                        phonemes = Predict(grapheme);
+                        if (phonemes.Length == 0) {
+                            return null;
+                        }
+                        PredCache.Add(grapheme, phonemes);
+                    }
                 }
-                PredCache.Add(grapheme, phonemes);
             }
-            return phonemes.Clone() as string[];
+            return (string[])phonemes.Clone();
         }
 
         public string[] UnpackHint(string hint, char separator = ' ') {
@@ -85,8 +137,12 @@ namespace OpenUtau.Api {
 
         protected virtual string[] Predict(string grapheme) {
             Tensor<int> src = EncodeWord(grapheme);
-            if (src.Length == 0 || Session == null) {
-                return new string[0];
+            if (src.Length == 0) {
+                return Array.Empty<string>();
+            }
+            var session = Session ??= builtIn?.GetSession();
+            if (session == null) {
+                return Array.Empty<string>();
             }
             Tensor<int> tgt = new int[,] { { 2 } }.ToTensor();
             Tensor<int> t = new DenseTensor<int>(1);
@@ -97,7 +153,7 @@ namespace OpenUtau.Api {
                 inputs.Add(NamedOnnxValue.CreateFromTensor("src", src));
                 inputs.Add(NamedOnnxValue.CreateFromTensor("tgt", tgt));
                 inputs.Add(NamedOnnxValue.CreateFromTensor("t", t));
-                var outputs = Session.Run(inputs);
+                using var outputs = session.Run(inputs);
                 var pred = outputs.First().AsTensor<int>()[0];
                 if (pred != 2) {
                     var newTgt = new DenseTensor<int>(new int[] { 1, tgt.Dimensions[1] + 1 });
@@ -109,7 +165,6 @@ namespace OpenUtau.Api {
                 } else {
                     t[0] += 1;
                 }
-                outputs.Dispose();
             }
             var phonemes = DecodePhonemes(tgt.Skip(1).ToArray());
             return phonemes;

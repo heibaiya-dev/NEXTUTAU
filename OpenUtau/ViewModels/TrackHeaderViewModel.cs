@@ -25,7 +25,8 @@ using ReactiveUI.SourceGenerators;
 using Serilog;
 
 namespace OpenUtau.App.ViewModels {
-    public partial class TrackHeaderViewModel : ViewModelBase, IActivatableViewModel {
+    public partial class TrackHeaderViewModel : ViewModelBase, IActivatableViewModel, IDisposable {
+        private readonly System.Reactive.Disposables.CompositeDisposable subscriptions = new();
         public int TrackNo => track.TrackNo + 1;
         public USinger Singer => track.Singer;
         public Phonemizer Phonemizer => track.Phonemizer;
@@ -45,6 +46,7 @@ namespace OpenUtau.App.ViewModels {
         [Reactive] public partial bool Solo { get; set; }
         /// <summary>0…1 post-fader playback level for the track-number stripe meter.</summary>
         [Reactive] public partial double PlaybackLevel { get; set; }
+        double meterLevel;
         [Reactive] public partial bool IsSelected { get; set; }
         [Reactive] public partial bool IsOpenInPianoRoll { get; set; }
         [Reactive] public partial Bitmap? Avatar { get; set; }
@@ -209,11 +211,13 @@ namespace OpenUtau.App.ViewModels {
         void SubscribeSelectionStyle() {
             this.WhenAnyValue(x => x.IsOpenInPianoRoll)
                 .Subscribe(_ => RefreshSelectionStyle());
-            MessageBus.Current.Listen<ThemeChangedEvent>()
-                .Subscribe(_ => RefreshSelectionStyle());
-            MessageBus.Current.Listen<PianoRollOpenPartChangedEvent>()
-                .Subscribe(e => IsOpenInPianoRoll = e.Part?.trackNo == track.TrackNo);
+            subscriptions.Add(MessageBus.Current.Listen<ThemeChangedEvent>()
+                .Subscribe(_ => RefreshSelectionStyle()));
+            subscriptions.Add(MessageBus.Current.Listen<PianoRollOpenPartChangedEvent>()
+                .Subscribe(e => IsOpenInPianoRoll = e.Part?.trackNo == track.TrackNo));
         }
+
+        public void Dispose() => subscriptions.Dispose();
 
         public void RefreshSelectionStyle() {
             HeaderBackgroundBrush = IsOpenInPianoRoll
@@ -224,13 +228,19 @@ namespace OpenUtau.App.ViewModels {
         /// <summary>
         /// Poll post-fader peak and decay the stripe meter toward silence.
         /// </summary>
-        public void UpdatePlaybackLevel() {
-            double next = PlaybackLevel * 0.85;
-            if (PlaybackManager.Inst.TryGetTrackPeak(track.TrackNo, out float peak)) {
-                next = Math.Max(next, Math.Min(1.0, peak));
-            } else {
-                next = 0;
+        public void UpdatePlaybackLevel() => UpdatePlaybackLevel(true);
+
+        internal void UpdatePlaybackLevel(bool visible) {
+            if (!PlaybackManager.Inst.TryGetTrackPeak(track.TrackNo, out float peak)) {
+                // Always clear the last displayed level, even on a hidden track.
+                meterLevel = 0;
+                if (PlaybackLevel != 0) PlaybackLevel = 0;
+                return;
             }
+            // Drain and decay off-screen peaks without refreshing a clipped binding.
+            meterLevel = Math.Max(meterLevel * 0.85, Math.Min(1.0, peak));
+            if (!visible) return;
+            double next = meterLevel < 0.002 ? 0 : meterLevel;
             if (Math.Abs(next - PlaybackLevel) > 0.002 || (PlaybackLevel > 0 && next == 0)) {
                 PlaybackLevel = next;
             }
@@ -281,8 +291,9 @@ namespace OpenUtau.App.ViewModels {
         }
 
         public void JudgeMuted() {
+            // Track commands and undo update the model before the header refreshes its bindings.
             bool muted = UTrack.ComputeMuted(
-                Solo, Mute, DocManager.Inst.Project.SoloTrackExist);
+                track.Solo, track.Mute, DocManager.Inst.Project.SoloTrackExist);
             // Keep model + VM in sync even when the VM value is unchanged
             // (otherwise a stale track.Muted can survive into the next Play).
             track.Muted = muted;

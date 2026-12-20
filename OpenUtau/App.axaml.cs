@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using OpenUtau.App.Controls;
 using OpenUtau.App.Views;
 using OpenUtau.Colors;
@@ -17,6 +19,8 @@ using Serilog;
 
 namespace OpenUtau.App {
     public class App : Application {
+        Task themeReady = Task.CompletedTask;
+
         public override void Initialize() {
             Log.Information("Initializing application.");
             AvaloniaXamlLoader.Load(this);
@@ -24,7 +28,8 @@ namespace OpenUtau.App {
             this.AttachDeveloperTools();
 #endif
             InitializeCulture();
-            InitializeTheme();
+            ViewModels.DeveloperViewModel.Sink.Inst.SetReverseOrder(Core.Util.Preferences.Default.ReverseLogOrder);
+            themeReady = InitializeTheme();
             InitializeUiScale();
             Log.Information("Initialized application.");
         }
@@ -36,21 +41,27 @@ namespace OpenUtau.App {
             WorkspaceScrollbarHelper.RegisterClassHandlers();
             if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) {
                 AgentModelCatalog.ImportShippedProviderPreset();
-                desktop.MainWindow = new SplashWindow();
+                AgentModelSync.Start();
+                if (OperatingSystem.IsWindows()) {
+                    // Start on the running dispatcher. The fast path needs no temporary
+                    // native window, rendering surface or animated progress bar.
+                    Dispatcher.UIThread.Post(() => SplashWindow.StartDesktop(desktop, themeReady));
+                } else {
+                    desktop.MainWindow = new SplashWindow(themeReady);
+                }
             }
 
             base.OnFrameworkInitializationCompleted();
-            UiFontManager.Apply();
         }
 
         public void InitializeCulture() {
             Log.Information("Initializing culture.");
             string sysLang = CultureInfo.InstalledUICulture.Name;
             string prefLang = Core.Util.Preferences.Default.Language;
-            var languages = GetLanguages();
-            if (languages.ContainsKey(prefLang)) {
+            var languages = GetLanguageCodes();
+            if (languages.Contains(prefLang)) {
                 SetLanguage(prefLang);
-            } else if (languages.ContainsKey(sysLang)) {
+            } else if (languages.Contains(sysLang)) {
                 SetLanguage(sysLang);
                 Core.Util.Preferences.Default.Language = sysLang;
                 Core.Util.Preferences.Save();
@@ -61,68 +72,43 @@ namespace OpenUtau.App {
             // Force using InvariantCulture to prevent issues caused by culture dependent string conversion, especially for floating point numbers.
             Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
             Thread.CurrentThread.CurrentUICulture = CultureInfo.InvariantCulture;
-            UiFontManager.Apply();
             Log.Information("Initialized culture.");
         }
 
+        // Listing languages should not instantiate every translation dictionary.
+        public static string[] GetLanguageCodes() => Current?.Resources.Keys.OfType<string>()
+            .Where(key => key.StartsWith("strings-", StringComparison.Ordinal))
+            .Select(key => key[8..]).ToArray() ?? [];
+
         public static Dictionary<string, IResourceProvider> GetLanguages() {
-            if (Current == null) {
-                return new();
-            }
             var result = new Dictionary<string, IResourceProvider>();
-            foreach (string key in Current.Resources.Keys.OfType<string>()) {
-                if (key.StartsWith("strings-") &&
-                    !key.StartsWith("lunai-strings-") &&
-                    Current.Resources.TryGetResource(key, ThemeVariant.Default, out var res) &&
-                    res is IResourceProvider rp) {
-                    result.Add(key.Replace("strings-", ""), rp);
-                }
+            foreach (var code in GetLanguageCodes()) {
+                if (Current!.Resources.TryGetResource("strings-" + code, ThemeVariant.Default, out var resource)
+                        && resource is IResourceProvider provider) result[code] = provider;
             }
             return result;
         }
 
-        static Dictionary<string, IResourceProvider> GetLunaiLanguages() {
-            if (Current == null) {
-                return new();
-            }
-            var result = new Dictionary<string, IResourceProvider>();
-            foreach (string key in Current.Resources.Keys.OfType<string>()) {
-                if (key.StartsWith("lunai-strings-") &&
-                    Current.Resources.TryGetResource(key, ThemeVariant.Default, out var res) &&
-                    res is IResourceProvider rp) {
-                    result.Add(key.Replace("lunai-strings-", ""), rp);
-                }
-            }
-            return result;
-        }
+        private readonly List<IResourceProvider> activeLanguages = new();
 
         public static void SetLanguage(string language) {
-            if (Current == null) {
-                return;
+            if (Current is not App app) return;
+            foreach (var dictionary in app.activeLanguages) app.Resources.MergedDictionaries.Remove(dictionary);
+            app.activeLanguages.Clear();
+            void Merge(string key) {
+                if (app.Resources.TryGetResource(key, ThemeVariant.Default, out var resource) && resource is IResourceProvider dictionary) {
+                    app.Resources.MergedDictionaries.Add(dictionary);
+                    app.activeLanguages.Add(dictionary);
+                }
             }
-            var languages = GetLanguages();
-            var lunaiLanguages = GetLunaiLanguages();
-            foreach (var res in languages.Values.Concat(lunaiLanguages.Values)) {
-                Current.Resources.MergedDictionaries.Remove(res);
-            }
-            // Upstream: en-US fallback, then selected locale.
-            if (language != "en-US") {
-                Current.Resources.MergedDictionaries.Add(languages["en-US"]);
-            }
-            if (languages.TryGetValue(language, out var res1)) {
-                Current.Resources.MergedDictionaries.Add(res1);
-            }
-            // Lunai overlay: English Lunai keys, then locale Lunai overrides.
-            if (lunaiLanguages.TryGetValue("en-US", out var lunaiEn)) {
-                Current.Resources.MergedDictionaries.Add(lunaiEn);
-            }
-            if (language != "en-US" && lunaiLanguages.TryGetValue(language, out var lunaiLocale)) {
-                Current.Resources.MergedDictionaries.Add(lunaiLocale);
-            }
+            Merge("strings-en-US");
+            if (language != "en-US") Merge("strings-" + language);
+            Merge("lunai-strings-en-US");
+            if (language != "en-US") Merge("lunai-strings-" + language);
             UiFontManager.Apply();
         }
 
-        static async void InitializeTheme() {
+        static async Task InitializeTheme() {
             Log.Information("Initializing theme.");
             try {
                 CustomTheme.ListThemes();
@@ -170,11 +156,9 @@ namespace OpenUtau.App {
             if (Current == null) {
                 return;
             }
-            var light = (IResourceDictionary) Current.Resources["themes-light"]!;
-            var dark = (IResourceDictionary) Current.Resources["themes-dark"]!;
             switch (themeName) {
                 case BuiltInThemeLoader.LightThemeName:
-                    ApplyTheme(light);
+                    ApplyTheme((IResourceDictionary)Current.Resources["themes-light"]!);
                     Current.RequestedThemeVariant = ThemeVariant.Light;
                     OpenUtau.Colors.ThemeTemperature.ApplyToCurrentResources(
                         Core.Util.Preferences.Default.ThemeTemperature);
@@ -183,7 +167,7 @@ namespace OpenUtau.App {
                         Core.Util.Preferences.Default.ThemeTintColor);
                     break;
                 case BuiltInThemeLoader.DarkThemeName:
-                    ApplyTheme(dark);
+                    ApplyTheme((IResourceDictionary)Current.Resources["themes-dark"]!);
                     Current.RequestedThemeVariant = ThemeVariant.Dark;
                     OpenUtau.Colors.ThemeTemperature.ApplyToCurrentResources(
                         Core.Util.Preferences.Default.ThemeTemperature);
@@ -216,8 +200,8 @@ namespace OpenUtau.App {
             SetUiScale(Core.Util.Preferences.Default.UiScale);
 
             Window.WindowOpenedEvent.AddClassHandler<Window>((window, args) => {
-                // MainWindow and PianoRollDetachedWindow already persist their own sizes.
-                if (window is Views.MainWindow || window is Views.PianoRollDetachedWindow) {
+                // Editor and tracking windows already handle their own bounds and monitor scale.
+                if (window is Views.MainWindow or Views.PianoRollDetachedWindow or Views.AgentTrackingWindow) {
                     return;
                 }
                 if (!scaledWindows.TryAdd(window, new object())) {

@@ -78,8 +78,8 @@ namespace OpenUtau.Core {
                     version = "230917",
                     mirrors = [
                         new RegistryMirror {
-                            url = "https://github.com/yqzhishen/RMVPE/releases/download/230917/rmvpe.oudep",
-                            hash = "sha256:186194e1fdfbf7c19366b90d79642caef0f785f12f56b2ec54994a364c494682",
+                            url = ModelCatalog.Get("rmvpe").Url,
+                            hash = "sha256:" + ModelCatalog.Get("rmvpe").Sha256,
                         },
                     ],
                 },

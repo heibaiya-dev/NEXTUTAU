@@ -28,6 +28,7 @@ namespace OpenUtau.App.Views {
         public event EventHandler<ThemeEditorFinishedEventArgs>? Finished;
 
         int scrollStyleApplyGeneration;
+        IDisposable? scrollStyleSubscription;
 
 
 
@@ -37,17 +38,19 @@ namespace OpenUtau.App.Views {
 
             AttachedToVisualTree += (_, _) => {
 
+                scrollStyleSubscription = MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
+                    .Subscribe(_ => ScheduleApplyScrollStyle());
                 ClosePanelButton.IsVisible = IsHostedInPianoRollDock();
 
                 ScheduleApplyScrollStyle();
 
             };
 
-            DetachedFromVisualTree += (_, _) => scrollStyleApplyGeneration++;
-
-            MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
-
-                .Subscribe(_ => ScheduleApplyScrollStyle());
+            DetachedFromVisualTree += (_, _) => {
+                scrollStyleApplyGeneration++;
+                scrollStyleSubscription?.Dispose();
+                scrollStyleSubscription = null;
+            };
 
         }
 
@@ -154,5 +157,4 @@ namespace OpenUtau.App.Views {
     }
 
 }
-
 

@@ -22,10 +22,16 @@ namespace OpenUtau.App.Views {
 
         public SingerHubPane() {
             InitializeComponent();
-            AttachedToVisualTree += (_, _) => ScheduleApplyScrollStyle();
-            DetachedFromVisualTree += (_, _) => scrollStyleApplyGeneration++;
-            MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
-                .Subscribe(_ => ScheduleApplyScrollStyle());
+            IDisposable? subscription = null;
+            AttachedToVisualTree += (_, _) => {
+                subscription = MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>().Subscribe(_ => ScheduleApplyScrollStyle());
+                ScheduleApplyScrollStyle();
+            };
+            DetachedFromVisualTree += (_, _) => {
+                scrollStyleApplyGeneration++;
+                subscription?.Dispose();
+                subscription = null;
+            };
         }
 
         void ScheduleApplyScrollStyle() {

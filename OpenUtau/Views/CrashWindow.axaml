@@ -1,0 +1,125 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="OpenUtau.App.Views.CrashWindow"
+        Title="崩溃了！" Width="660" Height="544" MinWidth="300" MinHeight="400"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource CrashCanvas}"
+        Foreground="{DynamicResource CrashText}">
+  <!-- Local resources keep this window independent of the editor and installed theme packages. -->
+  <Window.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="CrashCanvas" Color="#F3F5F8"/>
+          <SolidColorBrush x:Key="CrashCard" Color="#FFFFFF"/>
+          <SolidColorBrush x:Key="CrashStroke" Color="#DEE3EB"/>
+          <SolidColorBrush x:Key="CrashText" Color="#202B39"/>
+          <SolidColorBrush x:Key="CrashSecondary" Color="#536074"/>
+          <SolidColorBrush x:Key="CrashAlert" Color="#B44139"/>
+          <SolidColorBrush x:Key="CrashAlertFill" Color="#FBE3DE"/>
+          <SolidColorBrush x:Key="CrashSaved" Color="#14654F"/>
+          <SolidColorBrush x:Key="CrashSavedFill" Color="#E2F4EC"/>
+          <SolidColorBrush x:Key="CrashSavedStroke" Color="#BAE3D1"/>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="CrashCanvas" Color="#191C22"/>
+          <SolidColorBrush x:Key="CrashCard" Color="#242931"/>
+          <SolidColorBrush x:Key="CrashStroke" Color="#383F4A"/>
+          <SolidColorBrush x:Key="CrashText" Color="#EEF1F6"/>
+          <SolidColorBrush x:Key="CrashSecondary" Color="#BBC5D4"/>
+          <SolidColorBrush x:Key="CrashAlert" Color="#FFB8AB"/>
+          <SolidColorBrush x:Key="CrashAlertFill" Color="#492D2D"/>
+          <SolidColorBrush x:Key="CrashSaved" Color="#96E2C3"/>
+          <SolidColorBrush x:Key="CrashSavedFill" Color="#1A352F"/>
+          <SolidColorBrush x:Key="CrashSavedStroke" Color="#31554B"/>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Window.Resources>
+  <Window.Styles>
+    <Style Selector="Border.crashCard">
+      <Setter Property="Background" Value="{DynamicResource CrashCard}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource CrashStroke}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="14"/>
+      <Setter Property="Padding" Value="15,12"/>
+    </Style>
+    <Style Selector="Border.saved">
+      <Setter Property="Background" Value="{DynamicResource CrashSavedFill}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource CrashSavedStroke}"/>
+    </Style>
+    <Style Selector="Border.saved SelectableTextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource CrashSaved}"/>
+    </Style>
+    <Style Selector="Path.crashIcon">
+      <Setter Property="Width" Value="17"/>
+      <Setter Property="Height" Value="17"/>
+      <Setter Property="Stretch" Value="Uniform"/>
+      <Setter Property="StrokeThickness" Value="1.6"/>
+      <Setter Property="StrokeLineCap" Value="Round"/>
+      <Setter Property="StrokeJoin" Value="Round"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="CornerRadius" Value="9"/>
+      <Setter Property="Padding" Value="15,8"/>
+      <Setter Property="MinHeight" Value="36"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    </Style>
+  </Window.Styles>
+
+  <Grid Margin="20,18" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="14">
+    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="13">
+      <Border Width="46" Height="46" CornerRadius="15" Background="{DynamicResource CrashAlertFill}">
+        <Path Classes="crashIcon" Width="24" Height="24" Stroke="{DynamicResource CrashAlert}"
+              Data="M12 2 A10 10 0 1 1 11.99 2 Z M12 7 L12 13 M12 17 L12 17.2"/>
+      </Border>
+      <StackPanel Grid.Column="1" Spacing="3">
+        <TextBlock Text="崩溃了！" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource CrashText}"/>
+        <TextBlock x:Name="Summary" Text="NEXTUTAU 遇到错误，已停止运行。" FontSize="13"
+                   Foreground="{DynamicResource CrashSecondary}" TextWrapping="Wrap"/>
+      </StackPanel>
+    </Grid>
+
+    <Border x:Name="RecoveryCard" Grid.Row="1" Classes="crashCard">
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+        <Path x:Name="SavedIcon" Classes="crashIcon" VerticalAlignment="Top" Margin="0,3,0,0"
+              Stroke="{DynamicResource CrashSaved}" Data="M12 2 A10 10 0 1 1 11.99 2 Z M7 12 L10.5 15.5 17 9"/>
+        <Path x:Name="InfoIcon" Classes="crashIcon" VerticalAlignment="Top" Margin="0,3,0,0"
+              Stroke="{DynamicResource CrashSecondary}" Data="M12 2 A10 10 0 1 1 11.99 2 Z M12 7 L12 7.2 M12 11 L12 17"/>
+        <ScrollViewer Grid.Column="1" MaxHeight="88" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <SelectableTextBlock x:Name="RecoveryText" TextWrapping="Wrap" FontSize="14" LineHeight="22" FontWeight="Medium"/>
+        </ScrollViewer>
+      </Grid>
+    </Border>
+
+    <Border Grid.Row="2" Classes="crashCard">
+      <Grid RowDefinitions="Auto,*" RowSpacing="10">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+          <TextBlock Text="错误报告" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"
+                     TextWrapping="Wrap" Foreground="{DynamicResource CrashText}"/>
+          <Button Grid.Column="1" x:Name="ExportButton" Padding="10,5" MinHeight="32" Click="ExportClick"
+                  AutomationProperties.Name="导出错误报告">
+            <StackPanel Orientation="Horizontal" Spacing="7">
+              <Path Classes="crashIcon" Width="14" Height="14" Stroke="{DynamicResource CrashSecondary}"
+                    Data="M12 2 L12 15 M7 10 L12 15 17 10 M3 15 L3 19 Q3 21 5 21 L19 21 Q21 21 21 19 L21 15"/>
+              <TextBlock Text="导出错误报告" VerticalAlignment="Center" FontSize="13"/>
+            </StackPanel>
+          </Button>
+        </Grid>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False">
+          <SelectableTextBlock x:Name="ReportText" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas, Menlo, monospace"
+                               FontSize="12" LineHeight="19" Foreground="{DynamicResource CrashSecondary}"/>
+        </ScrollViewer>
+      </Grid>
+    </Border>
+
+    <StackPanel Grid.Row="3" Spacing="8">
+      <TextBlock x:Name="StatusText" IsVisible="False" TextWrapping="Wrap" Foreground="{DynamicResource CrashSecondary}"/>
+      <WrapPanel HorizontalAlignment="Right" ItemSpacing="10" LineSpacing="8">
+        <Button x:Name="CloseButton" Content="关闭应用" IsCancel="True" Click="CloseClick"/>
+        <Button x:Name="RestartButton" Content="重启应用" Classes="accent" FontWeight="SemiBold" Click="RestartClick"/>
+      </WrapPanel>
+    </StackPanel>
+  </Grid>
+</Window>

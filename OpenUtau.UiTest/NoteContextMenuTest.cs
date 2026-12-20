@@ -87,6 +87,8 @@ namespace OpenUtau.UiTest {
             var roll = Assert.IsType<PianoRoll>(window.Content);
             var host = new MainWindow { Width = 1100, Height = 750 };
             try {
+                // The assistant accepts note attachments only in an open project editor.
+                ((MainWindowViewModel)host.DataContext!).Page = 1;
                 host.Show(); HeadlessUi.Flush();
                 roll.MainWindow = host;
                 var (first, second) = (part.notes.First(), part.notes.Last());

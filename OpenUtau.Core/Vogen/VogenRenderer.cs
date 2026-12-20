@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -23,7 +23,7 @@ namespace OpenUtau.Core.Vogen {
         const float tailMs = 500;
         const float frameMs = 10;
 
-        static readonly object lockObj = new object();
+        static readonly SemaphoreSlim renderLock = new(1, 1);
 
         static readonly HashSet<string> supportedExp = new HashSet<string>(){
             Format.Ustx.DYN,
@@ -54,8 +54,9 @@ namespace OpenUtau.Core.Vogen {
         }
 
         public Task<RenderResult> Render(RenderPhrase phrase, Progress progress, int trackNo, CancellationTokenSource cancellation, bool isPreRender = false, RenderPhraseEvents? renderEvents = null) {
-            var task = Task.Run(() => {
-                lock (lockObj) {
+            var task = Task.Run(async () => {
+                await renderLock.WaitAsync(cancellation.Token);
+                try {
                     if (cancellation.IsCancellationRequested) {
                         return new RenderResult();
                     }
@@ -74,7 +75,11 @@ namespace OpenUtau.Core.Vogen {
                         }
                     }
                     if (result.samples == null) {
-                        result.samples = InvokeVogen(phrase);
+                        string language = phrase.phones.Any(p => p.phoneme.StartsWith("yue:", StringComparison.Ordinal))
+                            ? "yue" : "man";
+                        string f0Model = await ModelAssets.EnsureAsync($"Vogen/Data/f0.{language}.onnx", null, cancellation.Token);
+                        cancellation.Token.ThrowIfCancellationRequested();
+                        result.samples = InvokeVogen(phrase, f0Model);
                         Wave.WriteMono16Wav(wavPath, result.samples);
                     }
                     if (result.samples != null) {
@@ -82,12 +87,14 @@ namespace OpenUtau.Core.Vogen {
                     }
                     progress.Complete(phrase.phones.Length, progressInfo);
                     return result;
+                } finally {
+                    renderLock.Release();
                 }
             });
             return task;
         }
 
-        float[] InvokeVogen(RenderPhrase phrase) {
+        float[] InvokeVogen(RenderPhrase phrase, string f0Model) {
             const int pitchInterval = 5;
             int headFrames = (int)(headMs / frameMs);
             int tailFrames = (int)(tailMs / frameMs);
@@ -143,7 +150,7 @@ namespace OpenUtau.Core.Vogen {
                 new DenseTensor<string>(phonemes.ToArray(), new int[] { phonemes.Count })));
             inputs.Add(NamedOnnxValue.CreateFromTensor("phDurs",
                 new DenseTensor<long>(phDurs.ToArray(), new int[] { phonemes.Count })));
-            using (var session = Onnx.getInferenceSession(Data.VogenRes.f0_man, OnnxRunnerChoice.CPU)) {
+            using (var session = Onnx.getInferenceSession(f0Model, OnnxRunnerChoice.CPU)) {
                 using var outputs = session.Run(inputs);
                 var f0Out = outputs.First().AsTensor<float>();
                 var f0Path = Path.Join(PathManager.Inst.CachePath, $"vog-{phrase.hash:x16}-f0.npy");

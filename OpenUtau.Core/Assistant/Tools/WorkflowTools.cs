@@ -26,7 +26,9 @@ namespace OpenUtau.Core.Assistant.Tools {
             var selected = ReferenceEquals(ToolContext.Current.Part, part) ? ToolContext.Current.SelectedNotes.ToHashSet() : new HashSet<UNote>();
             int offset = ToolContext.ReadIndex(arguments, "offset") ?? 0;
             int limit = ToolArgs.RequireIntRange(ToolContext.ReadIndex(arguments, "limit") ?? 64, 1, 128, "分页长度");
-            var page = notes.Skip(offset).Take(limit).Select((note, index) => new {
+            var pageNotes = notes.Skip(offset).Take(limit);
+            AssistantPartActivityCapture.Current?.Read(part, pageNotes);
+            var page = pageNotes.Select((note, index) => new {
                 index = index + offset, note.position, note.duration, note.tone, note.lyric, selected = selected.Contains(note),
             }).ToArray();
             return AssistantToolResult.Success($"{part.name} · 共 {notes.Length} 个音符，本页 {page.Length} 个。",

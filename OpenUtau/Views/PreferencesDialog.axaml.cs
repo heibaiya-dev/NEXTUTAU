@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
@@ -19,6 +20,8 @@ namespace OpenUtau.App.Views {
 
         public PreferencesDialog() {
             InitializeComponent();
+            DrawerList.SelectionChanged += (_, _) => ContentScroll.ScrollToHome();
+            PageCarousel.PageTransition = FluentMotion.ReducedMotion ? null : new CrossFade(TimeSpan.FromMilliseconds(145));
             Opened += (_, _) => ApplyOverlayScrollbars();
             ContentScroll.AttachedToVisualTree += (_, _) => ApplyOverlayScrollbars();
             ShortcutsScroll.AttachedToVisualTree += (_, _) => ApplyOverlayScrollbars();

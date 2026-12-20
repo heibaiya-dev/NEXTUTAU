@@ -1,11 +1,13 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using OpenUtau.Core.Assistant.Extensions;
 
 namespace OpenUtau.Core.Assistant.Agents {
     /// <summary>Independent child context using the same engine as the main agent.</summary>
     public sealed class AutonomousAgentExecutor {
         public Func<AssistantStep,CancellationToken,Task<bool>>? ConfirmAction { get; init; }
+        public AgentMcpStore? McpStore { get; init; }
         readonly AgentModelClient model;
         readonly IAgentToolPort tools;
         readonly AgentTeamRuntime team;
@@ -30,6 +32,8 @@ namespace OpenUtau.Core.Assistant.Agents {
             var configuration = model.Configuration;
             var engine = new AgentConversationEngine {
                 IsMain = false,
+                ToolSource = AssistantToolSource.Child(task),
+                McpStore = McpStore,
                 ConfirmAction = ConfirmAction,
                 ContextProvider = () => tools is AssistantToolRegistryPort && !ReferenceEquals(context.Project, DocManager.Inst.Project)
                     ? throw new InvalidOperationException("工程已切换，停止处理旧任务。") : context,

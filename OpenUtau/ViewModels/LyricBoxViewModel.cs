@@ -98,7 +98,7 @@ namespace OpenUtau.App.ViewModels {
             return DiffSingerPhonemeBlend.Supports(CurrentSinger());
         }
 
-        private void UpdateSuggestion() {
+        internal void UpdateSuggestion() {
             if (Part == null || NoteOrPhoneme == null) {
                 Suggestions.Clear();
                 return;
@@ -128,17 +128,15 @@ namespace OpenUtau.App.ViewModels {
                     && !SuggestionFromBlend
                     && !string.IsNullOrEmpty(Text)
                     && Core.Util.ActiveLyricsHelper.Inst.Current != null) {
-                    string text = Core.Util.ActiveLyricsHelper.Inst.Current.Convert(Text);
-                    Suggestions.Add(new SuggestionItem() {
-                        Alias = text,
-                        Source = Core.Util.ActiveLyricsHelper.Inst.Current.Source,
-                    });
-                    if (Core.Util.Preferences.Default.LyricsHelperBrackets) {
-                        text = $"[{text}]";
-                        Suggestions.Add(new SuggestionItem() {
-                            Alias = text,
-                            Source = Core.Util.ActiveLyricsHelper.Inst.Current.Source,
-                        });
+                    var helper = Core.Util.ActiveLyricsHelper.Inst.Current;
+                    try {
+                        string text = helper.Convert(Text);
+                        Suggestions.Add(new SuggestionItem { Alias = text, Source = helper.Source });
+                        if (Core.Util.Preferences.Default.LyricsHelperBrackets) {
+                            Suggestions.Add(new SuggestionItem { Alias = $"[{text}]", Source = helper.Source });
+                        }
+                    } catch (ModelAssetMissingException) {
+                        // Keep matching singer aliases available while the pronunciation model downloads.
                     }
                 }
                 if (!task.IsFaulted) {

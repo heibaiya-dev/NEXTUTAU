@@ -8,6 +8,7 @@ using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.VisualTree;
+using OpenUtau.App.Controls;
 using OpenUtau.App.Views;
 using OpenUtau.Classic;
 using OpenUtau.Core;
@@ -91,6 +92,151 @@ namespace OpenUtau.UiTest {
         }
 
         [Fact]
+        public void PresetsPreviewAnActualNoteWithoutChangingItOrResettingTheSeed() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var project = Expr.Create();
+            project.tracks[0].RendererSettings.Renderer = new WorldlineRenderer(10);
+            var part = new UVoicePart { trackNo = 0, Duration = 1200 };
+            part.notes.Add(project.CreateNote(60, 0, 960));
+            project.parts.Add(part);
+            var dialog = new SmartPitchDialog(project, part, part.notes.ToArray());
+            try {
+                dialog.Show();
+                var plot = dialog.FindControl<PitchPreviewPlot>("PreviewPlot")!;
+                var seed = dialog.FindControl<TextBox>("Seed")!;
+                seed.Text = "42";
+                HeadlessUi.Flush();
+                int natural = plot.Preview!.PeakCents;
+                int Pick(string name) {
+                    dialog.FindControl<Button>(name)!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                    HeadlessUi.Flush();
+                    return plot.Preview!.PeakCents;
+                }
+                Assert.True(Pick("StrongButton") > natural);
+                Assert.True(Pick("GentleButton") < natural);
+                Assert.Equal(natural, Pick("NaturalButton"));
+                Assert.Equal("42", seed.Text);
+                Assert.Empty(part.curves);
+                Assert.False(dialog.FindControl<CheckBox>("ReplaceExisting")!.IsChecked);
+            } finally { dialog.Close(); }
+        });
+
+        [Fact]
+        public void DirectDrawingAndFormulaAreScopedAtomicAndUndoable() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var project = Expr.Create();
+            var part = new UVoicePart { position = 960, trackNo = 0, Duration = 2400 };
+            part.notes.Add(project.CreateNote(60, 20, 241));
+            part.notes.Add(project.CreateNote(62, 261, 120));
+            part.notes.Add(project.CreateNote(64, 720, 481));
+            project.parts.Add(part);
+            DocManager.Inst.ExecuteCmd(new LoadProjectNotification(project));
+            project.tracks[0].RendererSettings.Renderer = new WorldlineRenderer(10);
+            using var context = AssistantToolRegistryPort.Shared.PushContext(new AssistantContext { Project = project });
+            var before = new UCurve(project.expressions[Expr.PITD]) { xs = { 0, 19, 261, 400, 719 }, ys = { 1, 1, 1, 1, 1 } };
+            part.curves.Add(before);
+            const string draw = "draw_pitch_curve", formula = "apply_pitch_formula";
+            AssistantToolResult Run(string name, string args) {
+                var result = AssistantToolRegistry.InvokeJson(name, args);
+                Assert.True(result.Ok, result.Summary);
+                return result;
+            }
+            string points = """
+                {"part":0,"note_indices":[0,2],"interpolation":"smooth","points":[{"t":0,"cents":0},{"t":0.5,"cents":-40},{"t":1,"cents":8}]}
+                """;
+            Assert.False(AssistantToolRegistry.InvokeJson(formula, """{"formula":"20"}""").Ok);
+            Assert.False(AssistantToolRegistry.InvokeJson(formula, """{"formula":"20","all":true,"dryrun":true}""").Ok);
+            Assert.False(AssistantToolRegistry.InvokeJson(draw,
+                """{"all":true,"points":[{"tick":20,"cents":4},{"tick":50,"cents":8}]}""").Ok);
+            Assert.False(AssistantToolRegistry.InvokeJson(draw,
+                """{"points":[{"tick":20,"cents":4},{"tick":20,"cents":8}]}""").Ok);
+            var preview = Run(draw, points.Insert(1, "\"dry_run\":true,"));
+            Assert.True(preview.PitchPreview!.DryRun);
+            Assert.Equal(40, preview.PitchPreview.PeakCents);
+            Assert.InRange(preview.PitchPreview.Points.Count, 2, 82);
+            Assert.Contains(preview.PitchPreview.Points, p => p.Tick >= 130 && p.Tick <= 150 && p.Cents == -40);
+            Assert.Same(before, Assert.Single(part.curves));
+            Run(draw, points);
+            var painted = Assert.Single(part.curves);
+            Assert.Equal(-40, painted.Sample(140));
+            Assert.Equal(-40, painted.Sample(960));
+            Assert.Equal(8, painted.Sample(260));
+            Assert.Equal(1, painted.Sample(261));
+            Assert.Equal(1, painted.Sample(530));
+            var check = Run("inspect_pitch_curve", """{"part":0,"note_indices":[2,0],"samples":3}""");
+            using var inspection = JsonDocument.Parse(check.Detail!);
+            var examples = inspection.RootElement.GetProperty("examples");
+            Assert.Equal(0, examples[0].GetProperty("note_index").GetInt32());
+            Assert.Equal(2, examples[1].GetProperty("note_index").GetInt32());
+            Assert.Equal(64, examples[1].GetProperty("tone").GetDouble());
+            Assert.False(AssistantToolRegistry.InvokeJson(formula,
+                """{"start_tick":0,"end_tick":100,"formula":"tone-60"}""").Ok);
+
+            Assert.False(AssistantToolRegistry.InvokeJson(formula,
+                """{"all":true,"formula":"1/(tick-960)"}""").Ok);
+            Assert.False(AssistantToolRegistry.InvokeJson(formula,
+                """{"all":true,"formula":"20","dry_run":true,"dry_run":false}""").Ok);
+            Assert.False(AssistantToolRegistry.InvokeJson(formula,
+                """{"note_indices":[0,2],"formula":"tick*5"}""").Ok);
+            Assert.Same(painted, Assert.Single(part.curves));
+            Run(formula, """{"note_indices":[0],"formula":"p*1.5 + 8*sin(pi*t)"}""");
+            var edited = Assert.Single(part.curves);
+            Assert.Equal(-52, edited.Sample(140));
+            Assert.Equal(-40, edited.Sample(960));
+            Assert.Equal(1, edited.Sample(261));
+            Run(formula, """{"note_indices":[0],"formula":"p"}""");
+            Assert.Same(edited, Assert.Single(part.curves));
+            var batch = Run(formula, """{"note_indices":[2,0],"formula":"(tone-60)+20*i+n","dry_run":true}""");
+            using var batchResult = JsonDocument.Parse(batch.Detail!);
+            Assert.Equal(2, batchResult.RootElement.GetProperty("min_cents").GetInt32());
+            Assert.Equal(26, batchResult.RootElement.GetProperty("max_cents").GetInt32());
+            Assert.Same(edited, Assert.Single(part.curves));
+            var report = Run("inspect_pitch_curve", """{"start_tick":20,"end_tick":261,"samples":3}""");
+            using var detail = JsonDocument.Parse(report.Detail!);
+            Assert.Equal(-52, detail.RootElement.GetProperty("examples")[0].GetProperty("samples")[1][1].GetInt32());
+            DocManager.Inst.Undo();
+            Assert.Same(painted, Assert.Single(part.curves));
+            DocManager.Inst.Undo();
+            Assert.Same(before, Assert.Single(part.curves));
+        });
+
+        [Fact]
+        public void AbsolutePointsIncludeBothEndsAndSecondsFollowProjectTempoChanges() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var project = Expr.Create();
+            project.tempos.Add(new UTempo(1440, 60));
+            project.timeAxis.BuildSegments(project);
+            var part = new UVoicePart { trackNo = 0, position = 960, Duration = 1440 };
+            part.notes.Add(project.CreateNote(60, 0, 1200));
+            project.parts.Add(part);
+            DocManager.Inst.ExecuteCmd(new LoadProjectNotification(project));
+            project.tracks[0].RendererSettings.Renderer = new WorldlineRenderer(10);
+            using var scope = AssistantToolRegistryPort.Shared.PushContext(new AssistantContext { Project = project });
+            var draw = AssistantToolRegistry.InvokeJson("draw_pitch_curve",
+                """{"part":0,"points":[{"tick":120,"cents":-25},{"tick":480,"cents":35},{"tick":720,"cents":10}]}""");
+            Assert.True(draw.Ok, draw.Summary);
+            var curve = Assert.Single(part.curves);
+            Assert.Equal(0, curve.Sample(119));
+            Assert.Equal(-25, curve.Sample(120));
+            Assert.Equal(5, curve.Sample(300));
+            Assert.Equal(35, curve.Sample(480));
+            Assert.Equal(10, curve.Sample(720));
+            Assert.Equal(0, curve.Sample(721));
+            var add = AssistantToolRegistry.InvokeJson("apply_pitch_formula",
+                """{"part":0,"start_tick":0,"end_tick":1000,"mode":"add","formula":"100*s"}""");
+            Assert.True(add.Ok, add.Summary);
+            var after = Assert.Single(part.curves);
+            Assert.Equal(85, after.Sample(480));
+            Assert.Equal(110, after.Sample(720));
+            Assert.Equal(150, after.Sample(960));
+            Assert.Equal(0, after.Sample(1000));
+            DocManager.Inst.Undo();
+            Assert.Same(curve, Assert.Single(part.curves));
+            DocManager.Inst.Undo();
+            Assert.Empty(part.curves);
+        });
+
+        [Fact]
         public void DialogAndAgentGenerateTheSameSeededCurveAndCanUndo() => HeadlessUi.Run(() => {
             MainWindowTest.InitCore();
             var project = Expr.Create();
@@ -129,6 +275,8 @@ namespace OpenUtau.UiTest {
             DocManager.Inst.Undo();
             Assert.Same(before, Assert.Single(part.curves));
 
+            // Undo revalidates singerless tracks and may select a preference-dependent fallback.
+            project.tracks[0].RendererSettings.Renderer = new WorldlineRenderer(10);
             var owner = new Window();
             var dialog = new SmartPitchDialog(project, part, part.notes.ToArray());
             try {

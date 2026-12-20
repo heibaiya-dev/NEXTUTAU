@@ -19,7 +19,8 @@ namespace OpenUtau.App.Controls {
         private TextBox box;
         private TextBox? blendBox;
         private ListBox listBox;
-        private DispatcherTimer? focusTimer;
+        private IDisposable? focusTimer;
+        private IDisposable? scrollStyleSubscription;
         private int scrollStyleApplyGeneration;
         private bool selectAllOnNextGotFocus;
         private bool restoringInputFocus;
@@ -37,11 +38,28 @@ namespace OpenUtau.App.Controls {
                 InputElement.PointerPressedEvent,
                 Suggestions_PointerPressed,
                 RoutingStrategies.Tunnel);
-            AttachedToVisualTree += (_, _) => ScheduleApplyScrollStyle();
+            AttachedToVisualTree += (_, _) => {
+                ModelAssets.Installed += OnModelInstalled;
+                scrollStyleSubscription = MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
+                    .Subscribe(_ => ScheduleApplyScrollStyle());
+                ScheduleApplyScrollStyle();
+            };
             Loaded += (_, _) => ScheduleApplyScrollStyle();
-            DetachedFromVisualTree += (_, _) => scrollStyleApplyGeneration++;
-            MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
-                .Subscribe(_ => ScheduleApplyScrollStyle());
+            DetachedFromVisualTree += (_, _) => {
+                ModelAssets.Installed -= OnModelInstalled;
+                scrollStyleApplyGeneration++;
+                scrollStyleSubscription?.Dispose();
+                scrollStyleSubscription = null;
+                focusTimer?.Dispose();
+                focusTimer = null;
+            };
+        }
+
+        void OnModelInstalled(string id) {
+            if (!id.StartsWith("G2p/Data/", StringComparison.Ordinal)) return;
+            Dispatcher.UIThread.Post(() => {
+                if (IsEffectivelyVisible && viewModel.IsVisible) viewModel.UpdateSuggestion();
+            });
         }
 
         void ScheduleApplyScrollStyle() {
@@ -275,20 +293,8 @@ namespace OpenUtau.App.Controls {
             viewModel.IsVisible = true;
             selectAllOnNextGotFocus = true;
             ScheduleApplyScrollStyle();
-            focusTimer = new DispatcherTimer(
-                TimeSpan.FromMilliseconds(15),
-                DispatcherPriority.Normal,
-                FocusTimer_Tick);
-            focusTimer.Start();
-        }
-
-        private void FocusTimer_Tick(object? sender, System.EventArgs e) {
-            box.Focus();
-            if (focusTimer != null) {
-                focusTimer.Tick -= FocusTimer_Tick;
-                focusTimer.Stop();
-                focusTimer = null;
-            }
+            focusTimer?.Dispose();
+            focusTimer = DispatcherTimer.RunOnce(() => box.Focus(), TimeSpan.FromMilliseconds(15), DispatcherPriority.Normal);
         }
 
         /// <summary>
@@ -296,6 +302,8 @@ namespace OpenUtau.App.Controls {
         /// Pass true to commit (Save / Enter). Default discards (click outside / Escape).
         /// </summary>
         public void EndEdit(bool commit = false) {
+            focusTimer?.Dispose();
+            focusTimer = null;
             if (!viewModel.IsVisible) {
                 return;
             }

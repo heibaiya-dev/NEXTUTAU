@@ -97,11 +97,9 @@ namespace OpenUtau.Core.Assistant.Agents {
             task.AppendLog($"规划完成：{SafeSummary(plan)}（共 {steps.Count} 步）");
             Notify(task);
 
+            var source = AssistantToolSource.Child(task);
             await projectGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            IDisposable? contextScope = null;
             try {
-                // 执行段内把本任务的上下文钉住，避免并发子代理互相看到对方的选中状态。
-                contextScope = tools.PushContext(context);
                 for (int i = 0; i < steps.Count; i++) {
                     cancellationToken.ThrowIfCancellationRequested();
                     var step = steps[i];
@@ -113,7 +111,7 @@ namespace OpenUtau.Core.Assistant.Agents {
 
                     AssistantToolResult result;
                     try {
-                        result = await InvokeStepAsync(step, cancellationToken).ConfigureAwait(false);
+                        result = await InvokeStepAsync(step, context, source, cancellationToken).ConfigureAwait(false);
                     } catch (OperationCanceledException) {
                         throw;
                     } catch (AssistantToolException e) {
@@ -140,7 +138,6 @@ namespace OpenUtau.Core.Assistant.Agents {
                 FinishCancelled(task);
                 return;
             } finally {
-                contextScope?.Dispose();
                 projectGate.Release();
             }
 
@@ -154,31 +151,14 @@ namespace OpenUtau.Core.Assistant.Agents {
 
         /// <summary>把单步调用投递到 UI 线程；被取消的排队动作直接丢弃。</summary>
         async Task<AssistantToolResult> InvokeStepAsync(
-                AssistantStep step, CancellationToken cancellationToken) {
+                AssistantStep step, AssistantContext context, AssistantToolSource source, CancellationToken cancellationToken) {
             if (step == null || string.IsNullOrWhiteSpace(step.ToolName)) {
                 return AssistantToolResult.Failure("计划里出现了空的工具调用。");
             }
 
-            AssistantToolResult? captured = null;
-            bool executed = false;
-            void Body() {
-                cancellationToken.ThrowIfCancellationRequested();
-                executed = true;
-                captured = tools.Invoke(step.ToolName, step.Arguments);
-            }
-
-            if (dispatch == null) {
-                Body();
-            } else {
-                await dispatch(Body).ConfigureAwait(false);
-            }
-
-            if (!executed) {
-                cancellationToken.ThrowIfCancellationRequested();
-                return AssistantToolResult.Failure($"工具 {step.ToolName} 没有被执行。");
-            }
-            return captured ?? AssistantToolResult.Failure(
-                $"工具 {step.ToolName} 没有返回结果。");
+            // 离线配方已在外层锁定整个步骤序列，不能在同一任务内重复取锁。
+            return await tools.InvokeOnEditorAsync(step.ToolName, step.Arguments, () => context,
+                source, dispatch, null, cancellationToken).ConfigureAwait(false);
         }
 
         string StepTitle(AssistantStep step) {

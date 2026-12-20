@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
 using OpenUtau.Core.Assistant.Tools;
 using Serilog;
 
@@ -38,6 +39,9 @@ namespace OpenUtau.Core.Assistant {
                 new SetPhraseExpressionTool(),
                 new SetPitchCurveTool(),
                 new SmartPitchTool(),
+                new InspectPitchCurveTool(),
+                new DrawPitchCurveTool(),
+                new ApplyPitchFormulaTool(),
                 new ResetPitchTool(),
                 new InspectPhonemeErrorsTool(),
                 new SetPhonemeTimingTool(),
@@ -92,6 +96,7 @@ namespace OpenUtau.Core.Assistant {
         static AssistantToolSpec AddPartAndNoteSelectors(AssistantToolSpec spec) {
             bool targetsNotes = spec.Name is "delete_notes" or "move_notes" or "resize_notes" or "transpose_notes" or "set_lyrics" or "duplicate_notes"
                 or "set_vibrato" or "clear_vibrato" or "set_note_expression" or "set_phrase_expression" or "set_pitch_curve" or "generate_smart_pitch" or "reset_pitch"
+                or InspectPitchCurveTool.Name or DrawPitchCurveTool.Name or ApplyPitchFormulaTool.Name
                 or "set_expression_curve" or "set_phoneme_timing" or "clear_phoneme_timing" or "quantize_selection" or "legato_selection" or "apply_whisper_tuning" or "copy_notes";
             if (!targetsNotes && spec.Name is not ("add_notes" or "inspect_selection" or "rename_voice_part" or "move_voice_part" or "paste_notes")) return spec;
             var schema = JsonNode.Parse(spec.ParametersSchemaJson)!.AsObject();
@@ -113,19 +118,15 @@ namespace OpenUtau.Core.Assistant {
         /// 为 null 时工具会按「选中的音符 → 第一个声乐片段」自动推断。
         /// </summary>
         public static AssistantContext? Context { get; set; }
-        public static event Action<IReadOnlyList<UCommand>, JsonElement>? EditCompleted;
 
-        sealed class EditCapture : ICmdSubscriber {
-            internal readonly List<UCommand> Commands = new();
-            public void OnNext(UCommand cmd, bool isUndo) {
-                if (cmd is UNotification) return;
-                if (isUndo) Commands.Remove(cmd);
-                else Commands.Add(cmd);
-            }
-        }
+        /// <summary>在 UI 线程同步报告一次成功工具调用涉及的每个声乐片段。</summary>
+        public static event Action<AssistantPartActivity>? PartActivity;
 
         /// <summary>按名字调用工具。未知工具返回中文失败，不抛异常。</summary>
-        public static AssistantToolResult Invoke(string name, JsonElement arguments) {
+        public static AssistantToolResult Invoke(string name, JsonElement arguments) =>
+            Invoke(name, arguments, AssistantToolSource.Lead(), default);
+
+        internal static AssistantToolResult Invoke(string name, JsonElement arguments, AssistantToolSource source, CancellationToken token) {
             if (string.IsNullOrWhiteSpace(name)) {
                 return AssistantToolResult.Failure("未知工具: (空)");
             }
@@ -134,19 +135,18 @@ namespace OpenUtau.Core.Assistant {
             if (!tools.TryGetValue(key, out var tool)) {
                 return AssistantToolResult.Failure($"未知工具: {name}");
             }
-            var report = EditCompleted;
-            if (report == null) return tool.Invoke(arguments);
-            var doc = DocManager.Inst;
-            var capture = new EditCapture();
-            AssistantToolResult result;
-            doc.AddSubscriber(capture);
-            try {
-                result = tool.Invoke(arguments);
-            } finally {
-                doc.RemoveSubscriber(capture);
-            }
-            if (result.Ok && capture.Commands.Count != 0) report(capture.Commands, arguments);
-            return result;
+            token.ThrowIfCancellationRequested();
+            var report = PartActivity;
+            return report == null ? tool.Invoke(arguments)
+                : AssistantPartActivityCapture.Invoke(tool, arguments, source, token, report);
+        }
+
+        /// <summary>同步工具和后台计算的提交阶段共用追踪入口，预览与失败不会触发选区跳转。</summary>
+        internal static AssistantToolResult InvokeTracked(string name, Func<AssistantToolResult> action,
+                AssistantToolSource source, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
+            var report = PartActivity;
+            return report == null ? action() : AssistantPartActivityCapture.Invoke(name, action, source, token, report);
         }
 
         /// <summary>按名字 + JSON 字符串调用工具。JSON 非法时返回中文失败。</summary>

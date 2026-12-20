@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using OpenUtau.Core;
+using OpenUtau.Core.PhonemizerExtension;
 using OpenUtau.Core.Ustx;
 using Serilog;
 
@@ -18,6 +19,9 @@ namespace OpenUtau.Api {
         public Phonemizer[] phonemizers; 
         public int[] notePhonemizerIndices; 
         public TimeAxis timeAxis;
+        public PhonemizerRequest[]? languageRuns;
+        public UTrack? memberTrack;
+        public Exception? setupError;
     }
 
     internal class PhonemizerResponse {
@@ -116,9 +120,26 @@ namespace OpenUtau.Api {
             }, null, CancellationToken.None, TaskCreationOptions.None, mainScheduler);
         }
 
-        static PhonemizerResponse Phonemize(PhonemizerRequest request) {
+        internal static PhonemizerResponse Phonemize(PhonemizerRequest request) {
             var notes = request.notes;
             var phonemizers = request.phonemizers;
+
+            if (request.languageRuns != null) {
+                // Each run has its own singer and neighbours. Publish one response so a later
+                // edit can supersede the whole part, never just one of its languages.
+                return new PhonemizerResponse {
+                    part = request.part, timestamp = request.timestamp, noteIndexes = request.noteIndexes,
+                    phonemes = request.languageRuns.SelectMany(run => Phonemize(run).phonemes).ToArray(),
+                };
+            }
+            if (request.setupError != null) {
+                return new PhonemizerResponse {
+                    part = request.part, timestamp = request.timestamp, noteIndexes = request.noteIndexes,
+                    phonemes = notes.Select(group => new[] { new Phonemizer.Phoneme {
+                        phoneme = "error", position = group[0].position, error = request.setupError,
+                    } }).ToArray(),
+                };
+            }
 
             if (request.singer == null || phonemizers == null || phonemizers.Length == 0) {
                 return new PhonemizerResponse() {
@@ -131,6 +152,8 @@ namespace OpenUtau.Api {
             // The pass competes with these CPU models for cores, and the phonemes produced
             // here invalidate it anyway.
             using var preRenderHold = PlaybackManager.Inst.HoldPreRender();
+            // SetUp may replace the lyric with a romanized form. Cache by the original text.
+            var originalNotes = PhonemizerExtensionService.IsEnabled ? notes.Select(group => group[0]).ToArray() : null;
             foreach (var p in phonemizers) {
                 p.SetUpException = null;
                 try {
@@ -142,48 +165,49 @@ namespace OpenUtau.Api {
                 p.SetTiming(request.timeAxis);
                 if (p.SetUpException == null) {
                     try {
-                        p.SetUp(notes, DocManager.Inst.Project, DocManager.Inst.Project.tracks[request.part.trackNo]);
+                        p.SetUp(notes, DocManager.Inst.Project, request.memberTrack ?? DocManager.Inst.Project.tracks[request.part.trackNo]);
                     } catch (Exception e) {
                         Log.Error(e, $"phonemizer failed to setup.");
                         p.SetUpException = e;
                     }
                 }
             }
-            var result = new List<Phonemizer.Phoneme[]>();
+            // Process back to front for end pushback, but store each group in its final
+            // slot. Prepending to a list shifts every later group on every iteration.
+            var result = new Phonemizer.Phoneme[notes.Length][];
             for (int i = notes.Length - 1; i >= 0; i--) {
                 var phonemizer = phonemizers[request.notePhonemizerIndices[i]];
                 if (phonemizer.SetUpException != null) {
                     // Short-circuit: return an error phoneme for this note group
-                    result.Insert(0, new Phonemizer.Phoneme[] {
+                    result[i] = new Phonemizer.Phoneme[] {
                         new Phonemizer.Phoneme {
                             phoneme = "error",
                             position = notes[i][0].position,
                             error = phonemizer.SetUpException
                         }
-                    });
+                    };
                     continue; // Skip processing and go to the next note
                 }
                 Phonemizer.Result phonemizerResult;
                 bool prevIsNeighbour = false;
                 bool nextIsNeighbour = false;
-                Phonemizer.Note[] prevs = null;
+                Phonemizer.Note[] prevs = Array.Empty<Phonemizer.Note>();
                 Phonemizer.Note? prev = null;
                 Phonemizer.Note? next = null;
                 if (i > 0) {
                     prevs = notes[i - 1];
                     prev = notes[i - 1][0];
-                    var prevLast = notes[i - 1].Last();
+                    var prevLast = prevs[^1];
                     prevIsNeighbour = prevLast.position + prevLast.duration >= notes[i][0].position;
                 }
                 if (i < notes.Length - 1) {
                     next = notes[i + 1][0];
-                    var thisLast = notes[i].Last();
-                    nextIsNeighbour = thisLast.position + thisLast.duration >= next.Value.position;
-                }
-                if (next != null && result.Count > 0 && result[0].Length > 0) {
-                    var end = notes[i].Last().position + notes[i].Last().duration;
-                    int endPushback = Math.Min(0, result[0][0].position - end);
-                    notes[i][notes[i].Length - 1].duration += endPushback;
+                    var thisLast = notes[i][^1];
+                    int end = thisLast.position + thisLast.duration;
+                    nextIsNeighbour = end >= next.Value.position;
+                    if (result[i + 1].Length > 0) {
+                        notes[i][^1].duration += Math.Min(0, result[i + 1][0].position - end);
+                    }
                 }
                 try {
                     phonemizerResult = phonemizer.Process(
@@ -192,7 +216,7 @@ namespace OpenUtau.Api {
                         next,
                         prevIsNeighbour ? prev : null,
                         nextIsNeighbour ? next : null,
-                        (prevIsNeighbour ? prevs : null) ?? new Phonemizer.Note[0]);
+                        prevIsNeighbour ? prevs : Array.Empty<Phonemizer.Note>());
                 } catch (Exception e) {
                     Log.Error(e, $"phonemizer error {notes[i][0].lyric}");
                     phonemizerResult = new Phonemizer.Result() {
@@ -204,18 +228,38 @@ namespace OpenUtau.Api {
                         }
                     };
                 }
+                phonemizerResult.phonemes ??= Array.Empty<Phonemizer.Phoneme>();
                 if (phonemizer.LegacyMapping) {
                     for (var k = 0; k < phonemizerResult.phonemes.Length; k++) {
                         var phoneme = phonemizerResult.phonemes[k];
+                        if (phoneme.error != null || string.IsNullOrWhiteSpace(phoneme.phoneme)) continue;
                         if (request.singer.TryGetMappedOto(phoneme.phoneme, notes[i][0].tone, out var oto)) {
                             phonemizerResult.phonemes[k].phoneme = oto.Alias;
                         }
                     }
                 }
+                if (originalNotes != null && !phonemizerResult.phonemes.Any(p => p.error?.GetBaseException() is ModelAssetMissingException)) {
+                    var original = originalNotes[i];
+                    original.duration = notes[i][0].duration;
+                    int tailTicks = 0;
+                    if (JapaneseAliasBridge.Supports(request.singer, phonemizer)) {
+                        // 在延音组末尾分配短韵尾，已有独立韵尾音符时保留原分配。
+                        int endTick = notes[i][^1].position + notes[i][^1].duration;
+                        original.duration = endTick - original.position;
+                        double endMs = request.timeAxis.TickPosToMsPos(endTick);
+                        tailTicks = endTick - request.timeAxis.MsPosToTickPos(endMs - 85);
+                        original.hasWrittenTail = nextIsNeighbour &&
+                            JapaneseAliasBridge.HasWrittenTail(original.lyric, originalNotes[i + 1].lyric);
+                    }
+                    phonemizerResult = PhonemizerExtensionService.Resolve(request.singer, phonemizer,
+                        original, phonemizerResult, request.part, request.timestamp,
+                        prevIsNeighbour ? originalNotes[i - 1] : null, tailTicks);
+                }
                 for (var j = 0; j < phonemizerResult.phonemes.Length; j++) {
+                    phonemizerResult.phonemes[j].phoneme ??= string.Empty;
                     phonemizerResult.phonemes[j].position += notes[i][0].position;
                 }
-                result.Insert(0, phonemizerResult.phonemes);
+                result[i] = phonemizerResult.phonemes;
             } 
             foreach (var p in phonemizers) {
                 try {
@@ -228,7 +272,7 @@ namespace OpenUtau.Api {
             return new PhonemizerResponse() {
                 noteIndexes = request.noteIndexes,
                 part = request.part,
-                phonemes = result.ToArray(),
+                phonemes = result,
                 timestamp = request.timestamp,
             };
         }

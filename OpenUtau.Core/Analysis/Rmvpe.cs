@@ -435,7 +435,7 @@ public class RmvpeTranscriber : IDisposable {
     }
 
     public static bool IsInstalled() {
-        return File.Exists(ResolveModelPath());
+        return new FileInfo(ResolveModelPath()) is { Exists: true, Length: > 0 };
     }
 
     public static string GetModelPath() {
@@ -453,7 +453,7 @@ public class RmvpeTranscriber : IDisposable {
             Path.Combine(PathManager.Inst.RootPath, "Dependencies", "rmvpe", "rmvpe.onnx"),
             Path.Combine(PathManager.Inst.RootPath, "Dependencies", "RMVPE", "rmvpe.onnx"),
         };
-        return candidates.FirstOrDefault(File.Exists)
+        return candidates.FirstOrDefault(path => new FileInfo(path) is { Exists: true, Length: > 0 })
             ?? Path.Combine(PathManager.Inst.DependencyPath, "rmvpe", "rmvpe.onnx");
     }
 

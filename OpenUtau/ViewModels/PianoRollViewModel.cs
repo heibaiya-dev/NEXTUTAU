@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reactive;
+using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using Avalonia;
 using Avalonia.Controls;
@@ -50,8 +51,11 @@ namespace OpenUtau.App.ViewModels {
         }
     }
 
-    public partial class PianoRollViewModel : ViewModelBase, ICmdSubscriber {
+    public partial class PianoRollViewModel : ViewModelBase, ICmdSubscriber, IDisposable {
+        readonly CompositeDisposable subscriptions = new();
         DispatcherTimer? progressSmoothTimer;
+        ProgressBarNotification? pendingProgress;
+        bool progressQueued;
         double progressTarget;
 
         [Reactive] public partial NotesViewModel NotesViewModel { get; set; }
@@ -122,8 +126,15 @@ namespace OpenUtau.App.ViewModels {
 
         public PreferencesViewModel AppearancePreferences =>
             appearancePreferences ??= sharedAppearancePreferences ??= new PreferencesViewModel();
-        public ExpressionDefaultsViewModel ExpressionDefaults =>
-            expressionDefaults ??= new ExpressionDefaultsViewModel { Notes = NotesViewModel };
+        public ExpressionDefaultsViewModel ExpressionDefaults {
+            get {
+                if (expressionDefaults == null) {
+                    expressionDefaults = new ExpressionDefaultsViewModel { Owner = this };
+                    expressionDefaults.AttachPart(NotesViewModel.Part);
+                }
+                return expressionDefaults;
+            }
+        }
         public GridLength AppearancePanelLeadingGapWidth =>
             UsesExpandedPianoRollLayout || !IsLeftDockPanelVisible ? new GridLength(0) : new GridLength(8);
         public GridLength AppearancePanelColumnWidth =>
@@ -233,6 +244,7 @@ namespace OpenUtau.App.ViewModels {
             AppearancePanelWidth = WorkspaceDockPanelMetrics.ClampWidth(Preferences.Default.AppearancePanelWidth);
             ThemeEditorPanelWidth = WorkspaceDockPanelMetrics.ClampWidth(Preferences.Default.ThemeEditorPanelWidth);
             this.WhenAnyValue(vm => vm.AppearancePanelWidth)
+                .Skip(1)
                 .Subscribe(width => {
                     var clamped = WorkspaceDockPanelMetrics.ClampWidth(width);
                     if (Math.Abs(clamped - width) > 0.5) {
@@ -244,6 +256,7 @@ namespace OpenUtau.App.ViewModels {
                     this.RaisePropertyChanged(nameof(AppearancePanelColumnWidth));
                 });
             this.WhenAnyValue(vm => vm.ThemeEditorPanelWidth)
+                .Skip(1)
                 .Subscribe(width => {
                     var clamped = WorkspaceDockPanelMetrics.ClampWidth(width);
                     if (Math.Abs(clamped - width) > 0.5) {
@@ -257,14 +270,13 @@ namespace OpenUtau.App.ViewModels {
             ApplyDiffSingerQualityPresetCommand = ReactiveCommand.Create(() => ApplyDiffSingerRenderPreset(0));
             ApplyDiffSingerMediumPresetCommand = ReactiveCommand.Create(() => ApplyDiffSingerRenderPreset(1));
             ApplyDiffSingerLowPresetCommand = ReactiveCommand.Create(() => ApplyDiffSingerRenderPreset(2));
-            WarmUpAppearancePreferences();
-            GetSharedPreferencesViewModel()
+            subscriptions.Add(GetSharedPreferencesViewModel()
                 .WhenAnyValue(
                     p => p.DiffSingerSteps,
                     p => p.DiffSingerStepsVariance,
                     p => p.DiffSingerStepsPitch)
                 .ObserveOn(AvaloniaUiScheduler.Instance)
-                .Subscribe(_ => UpdateDiffSingerPresetHighlight());
+                .Subscribe(_ => UpdateDiffSingerPresetHighlight()));
             UpdateDiffSingerPresetHighlight();
             this.WhenAnyValue(vm => vm.ShowAppearancePanel)
                 .Subscribe(show => {
@@ -296,7 +308,7 @@ namespace OpenUtau.App.ViewModels {
                     Preferences.Save();
                     if (show && !suppressDockPanelExclusion) {
                         CloseOtherLeftDockPanels(exceptExpressionDefaults: true);
-                        ExpressionDefaults.AttachPart(NotesViewModel.Part as UVoicePart);
+                        expressionDefaults?.AttachPart(NotesViewModel.Part);
                     }
                     if (show) {
                         CloseThemeEditor();
@@ -305,18 +317,19 @@ namespace OpenUtau.App.ViewModels {
                 });
             this.WhenAnyValue(vm => vm.ShowThemeEditorPanel)
                 .Subscribe(_ => RaiseThemeEditorLayoutProperties());
-            MessageBus.Current.Listen<OpenDockedThemeEditorEvent>()
+            subscriptions.Add(MessageBus.Current.Listen<OpenDockedThemeEditorEvent>()
                 .ObserveOn(AvaloniaUiScheduler.Instance)
-                .Subscribe(e => OpenThemeEditor(e.Path));
-            MessageBus.Current.Listen<CloseDockedThemeEditorEvent>()
+                .Subscribe(e => OpenThemeEditor(e.Path)));
+            subscriptions.Add(MessageBus.Current.Listen<CloseDockedThemeEditorEvent>()
                 .ObserveOn(AvaloniaUiScheduler.Instance)
-                .Subscribe(_ => CloseThemeEditor());
+                .Subscribe(_ => CloseThemeEditor()));
 
             this.WhenAnyValue(vm => vm.ToolIndex)
                 .Subscribe(index => EditTool.BaseTool = index);
             this.WhenAnyValue(vm => vm.PenToolIndex)
                 .Subscribe(index => EditTool.PenToolVariation = index);
             this.WhenAnyValue(vm => vm.PitchOverwrite)
+                .Skip(1)
                 .Subscribe(val => { EditTool.OverwritePitch = val; Preferences.Default.EditTool.OverwritePitch = val; Preferences.Save(); });
             this.WhenAnyValue(vm => vm.ToolIndex, vm => vm.PitchOverwrite)
                 .Subscribe(_ => UpdatePitchFocusDim());
@@ -407,14 +420,35 @@ namespace OpenUtau.App.ViewModels {
                 }
             });
             LoadLegacyPlugins();
-            MessageBus.Current.Listen<ShortcutsRefreshEvent>()
-                .Subscribe(_ => ReloadShortcuts());
-            NotesViewModel.WhenAnyValue(vm => vm.Part)
-                .Subscribe(_ => UpdateDiffSingerTrackVisibility());
-            MessageBus.Current.Listen<DiffSingerPhonemePanelAutoApplyEvent>()
-                .Subscribe(_ => UpdateDiffSingerTrackVisibility());
-            UpdateDiffSingerTrackVisibility();
+            subscriptions.Add(MessageBus.Current.Listen<ShortcutsRefreshEvent>()
+                .Subscribe(_ => ReloadShortcuts()));
+            subscriptions.Add(NotesViewModel.WhenAnyValue(vm => vm.Part)
+                .Subscribe(_ => UpdateDiffSingerTrackVisibility()));
+            subscriptions.Add(MessageBus.Current.Listen<DiffSingerPhonemePanelAutoApplyEvent>()
+                .Subscribe(_ => UpdateDiffSingerTrackVisibility()));
+            SetUndoState();
             DocManager.Inst.AddSubscriber(this);
+        }
+
+        public void Dispose() {
+            if (subscriptions.IsDisposed) return;
+            DocManager.Inst.RemoveSubscriber(this);
+            subscriptions.Dispose();
+            progressSmoothTimer?.Stop();
+            pendingProgress = null;
+            if (expressionDefaults != null) DocManager.Inst.RemoveSubscriber(expressionDefaults);
+            CurveViewModel.Dispose();
+            NotesViewModel.Dispose();
+        }
+
+        internal void SetEditorVisible(bool visible) {
+            NotesViewModel.SetEditorVisible(visible);
+            if (!visible) {
+                progressSmoothTimer?.Stop();
+                Progress = progressTarget;
+            } else if (UsesExpandedPianoRollLayout) {
+                ApplyPendingProgress();
+            }
         }
 
         private void SetUndoState() {
@@ -691,15 +725,24 @@ namespace OpenUtau.App.ViewModels {
             }
             if (cmd is ProgressBarNotification progressBarNotification) {
                 if (UsesExpandedPianoRollLayout) {
-                    Dispatcher.UIThread.InvokeAsync(() => {
-                        ApplyProgressNotification(progressBarNotification);
-                    }, DispatcherPriority.Background);
+                    pendingProgress = progressBarNotification;
+                    if (NotesViewModel.IsEditorVisible && !progressQueued) {
+                        progressQueued = true;
+                        Dispatcher.UIThread.Post(() => {
+                            progressQueued = false;
+                            ApplyPendingProgress();
+                        }, DispatcherPriority.Background);
+                    }
                 }
             }
-            SetUndoState();
+            // The undo queues change on project load and at group commit / undo / redo.
+            if (cmd is LoadProjectNotification or PreRenderNotification) SetUndoState();
         }
 
-        void ApplyProgressNotification(ProgressBarNotification progressBarNotification) {
+        void ApplyPendingProgress() {
+            if (!NotesViewModel.IsEditorVisible || pendingProgress == null) return;
+            var progressBarNotification = pendingProgress;
+            pendingProgress = null;
             ProgressText = ThemeManager.ExpandTranslateTags(progressBarNotification.Info);
             if (progressBarNotification.Progress <= 0 && string.IsNullOrEmpty(progressBarNotification.Info)) {
                 progressTarget = 0;
@@ -713,6 +756,11 @@ namespace OpenUtau.App.ViewModels {
 
         void AnimateProgressTo(double target) {
             progressTarget = Math.Clamp(target, 0, 100);
+            if (Math.Abs(progressTarget - Progress) < 0.4) {
+                Progress = progressTarget;
+                progressSmoothTimer?.Stop();
+                return;
+            }
             if (Progress <= 0.01 && progressTarget > 0) {
                 Progress = Math.Max(1.0, progressTarget * 0.04);
             }
@@ -724,9 +772,7 @@ namespace OpenUtau.App.ViewModels {
                     double delta = progressTarget - Progress;
                     if (Math.Abs(delta) < 0.4) {
                         Progress = progressTarget;
-                        if (progressTarget <= 0) {
-                            progressSmoothTimer?.Stop();
-                        }
+                        progressSmoothTimer?.Stop();
                         return;
                     }
                     Progress += delta * 0.22;

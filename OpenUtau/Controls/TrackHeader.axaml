@@ -53,11 +53,70 @@
     <Style Selector="Border.trackNoStripe:pointerover">
       <Setter Property="Opacity" Value="0.9"/>
     </Style>
+    <Style Selector="Border.trackSelection, Path.trackGrip">
+      <Setter Property="Opacity" Value="0"/>
+      <Setter Property="Transitions">
+        <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.12"/></Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Border.trackSelection.selected, Border.trackNoStripe:pointerover Path.trackGrip">
+      <Setter Property="Opacity" Value="0.85"/>
+    </Style>
+    <Style Selector="Button.trackHeaderTextButton, Button.trackChip, ToggleButton.trackChip">
+      <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="Button.trackHeaderTextButton /template/ ContentPresenter#PART_ContentPresenter,
+                     Button.trackChip /template/ ContentPresenter#PART_ContentPresenter,
+                     ToggleButton.trackChip /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Transitions">
+        <Transitions><BrushTransition Property="Background" Duration="0:0:0.11"/></Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Button.trackChip /template/ ContentPresenter#PART_ContentPresenter,
+                     ToggleButton.trackChip /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="Margin" Value="0"/>
+      <Setter Property="BorderThickness" Value="0"/>
+    </Style>
+    <Style Selector="Button.trackChip:not(.fxOn) /template/ ContentPresenter#PART_ContentPresenter,
+                     ToggleButton.trackChip:not(:checked) /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource WorkspaceCanvasBrush}"/>
+    </Style>
+    <Style Selector="Button.trackHeaderTextButton:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     Button.trackChip:not(.fxOn):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     ToggleButton.trackChip:not(:checked):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
+    </Style>
+    <Style Selector="Button.trackSelector">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="ContentTemplate">
+        <DataTemplate>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+            <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+            <Path Grid.Column="1" Width="9" Height="6" Stretch="Uniform" VerticalAlignment="Center"
+                  Data="M1 1L5 5L9 1" Stroke="{DynamicResource MutedIconBrush}" StrokeThickness="1.3" StrokeLineCap="Round" StrokeJoin="Round"/>
+          </Grid>
+        </DataTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.trackSelector:not(.muted)">
+      <Setter Property="Foreground" Value="{DynamicResource ForegroundBrushSecondary}"/>
+    </Style>
+    <Style Selector="Button.trackHeaderTextButton:not(.muted):pointerover">
+      <Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/>
+    </Style>
+    <Style Selector="TextBlock.trackHeaderFaderLabel:not(.muted):pointerover">
+      <Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/>
+      <Setter Property="Cursor" Value="Ibeam"/>
+    </Style>
     <Style Selector="TextBlock.trackHeaderFaderLabel.muted">
       <Setter Property="Foreground" Value="{DynamicResource MutedIconBrush}"/>
     </Style>
   </UserControl.Styles>
   <UserControl.Resources>
+    <!-- TrackHeaderViewModel keeps a transparent 1 × 1 bitmap in the empty avatar slot. -->
+    <x:Int32 x:Key="EmptyAvatarWidth">1</x:Int32>
     <ContextMenu x:Key="PhonemizersMenuRes" Classes="context" Name="PhonemizersMenu" Placement="BottomEdgeAlignedLeft"
                  HorizontalOffset="-3" ItemsSource="{Binding PhonemizerMenuItems}">
       <ContextMenu.Resources>
@@ -161,8 +220,10 @@
   </UserControl.Resources>
   <Border Margin="2,1,2,1" BorderThickness="0" ClipToBounds="True"
            Background="{Binding HeaderBackgroundBrush}"
-           CornerRadius="6,0,0,6" PointerPressed="HeaderPointerPressed">
+           CornerRadius="7" PointerPressed="HeaderPointerPressed">
     <Grid ColumnDefinitions="16,auto,*,auto" Background="Transparent" ClipToBounds="True">
+      <Border Grid.ColumnSpan="4" Classes="trackSelection" Classes.selected="{Binding IsSelected}"
+              BorderBrush="{Binding TrackAccentColor}" BorderThickness="1" CornerRadius="7" IsHitTestVisible="False" ZIndex="2"/>
       <Border x:Name="TrackNoStripe" Grid.Column="0" Classes="trackNoStripe"
               Width="16" VerticalAlignment="Stretch"
               Background="{Binding TrackAccentColor}" CornerRadius="6,0,0,6"
@@ -179,32 +240,47 @@
           <TextBlock Text="{Binding TrackNo}" Foreground="White" FontWeight="SemiBold" FontSize="11"
                      Width="16" TextAlignment="Center" HorizontalAlignment="Left"
                      VerticalAlignment="Top" Margin="0,4,0,0" ZIndex="1"/>
+          <Path Classes="trackGrip" Data="M1 1h0.1M5 1h0.1 M1 5h0.1M5 5h0.1 M1 9h0.1M5 9h0.1"
+                Width="6" Height="10" Stroke="White" StrokeThickness="2" StrokeLineCap="Round" IsHitTestVisible="False"
+                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,7"/>
         </Panel>
       </Border>
       <Border x:Name="AvatarChrome" Grid.Column="1" VerticalAlignment="Top"
-              ClipToBounds="True" UseLayoutRounding="True">
-        <Image Source="{Binding Avatar}" Stretch="Uniform"
-               HorizontalAlignment="Center" VerticalAlignment="Center"
-               ToolTip.Tip="{Binding Singer}"/>
+              ClipToBounds="True" UseLayoutRounding="True" Padding="6">
+        <Border CornerRadius="8" ClipToBounds="True">
+          <Grid>
+            <Border Background="{Binding TrackAccentColor}" Opacity="0.09" IsHitTestVisible="False"/>
+            <Path Data="M8 5a4 4 0 1 1 8 0v6a4 4 0 1 1-8 0Z M4 10v1a8 8 0 1 0 16 0v-1 M12 19v4 M8 23h8"
+                  IsVisible="{Binding Avatar.PixelSize.Width, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={StaticResource EmptyAvatarWidth}, FallbackValue=True}"
+                  Stroke="{Binding TrackAccentColor}" StrokeThickness="1.7" StrokeLineCap="Round" StrokeJoin="Round"
+                  Width="23" Height="23" Stretch="Uniform" Opacity="0.9" IsHitTestVisible="False"/>
+            <Image Source="{Binding Avatar}" Stretch="Uniform"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip.Tip="{Binding Singer}"/>
+          </Grid>
+        </Border>
       </Border>
       <Grid x:Name="ContentHost" Grid.Column="2">
         <Grid ColumnDefinitions="*,auto" RowDefinitions="auto,auto">
         <StackPanel Grid.Column="0" Grid.Row="0">
-          <Button Classes="clear trackHeaderTextButton" Classes.muted="{Binding Muted}" Grid.Row="0" Grid.Column="2" Grid.ColumnSpan="2" Margin="1" Padding="2,1,0,0" Height="17"
-                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Focusable="False"
-                  FontWeight="SemiBold" FontSize="13" Content="{Binding TrackName}" Click="TrackNameButtonClicked"/>
+          <Button Classes="clear trackHeaderTextButton" Classes.muted="{Binding Muted}" Margin="1" Padding="3,0" Height="17"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Focusable="False" ToolTip.Tip="{Binding TrackName}"
+                  FontWeight="SemiBold" FontSize="13" Content="{Binding TrackName}" Click="TrackNameButtonClicked">
+            <Button.ContentTemplate>
+              <DataTemplate><TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/></DataTemplate>
+            </Button.ContentTemplate>
+          </Button>
           <StackPanel x:Name="SingerPhonemizerPanel">
-          <Button Name="SingerButton" Classes="clear trackHeaderTextButton" Classes.muted="{Binding Muted}" Margin="1" Padding="2,1,0,0" Height="17" IsVisible="{Binding IsSingerVisible}"
-                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Focusable="False"
+          <Button Name="SingerButton" Classes="clear trackHeaderTextButton trackSelector" Classes.muted="{Binding Muted}" Margin="1" Padding="3,0,6,0" Height="17" IsVisible="{Binding IsSingerVisible}"
+                  HorizontalAlignment="Stretch" Focusable="False"
                   Content="{Binding Singer, TargetNullValue={StaticResource tracks.selectsinger}}" Click="SingerButtonClicked"
                   ContextRequested="SingerButtonContextRequested" ToolTip.Tip="{Binding Singer}"/>
-          <Button Classes="clear trackHeaderTextButton" Classes.muted="{Binding Muted}" Margin="1" Padding="2,1,0,0" Height="17" IsVisible="{Binding IsPhonemizerVisible}"
-                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Focusable="False"
+          <Button Classes="clear trackHeaderTextButton trackSelector" Classes.muted="{Binding Muted}" Margin="1" Padding="3,0,6,0" Height="17" IsVisible="{Binding IsPhonemizerVisible}"
+                  HorizontalAlignment="Stretch" Focusable="False"
                   Content="{Binding PhonemizerTag}" Click="PhonemizerButtonClicked" ContextRequested="PhonemizerButtonContextRequested"
                   ToolTip.Tip="{Binding Phonemizer}" ContextMenu="{StaticResource PhonemizerMenuRes}"/>
           </StackPanel>
         </StackPanel>
-        <Grid Grid.Column="0" Grid.Row="1" Grid.ColumnSpan="2" ColumnDefinitions="3,2*,2,28,5,*,2,26">
+        <Grid Grid.Column="0" Grid.Row="1" Grid.ColumnSpan="2" ColumnDefinitions="3,2*,2,32,4,*,2,25">
           <Grid.Styles>
             <Style Selector="Slider, TextBlock, TextBox">
               <Setter Property="VerticalAlignment" Value="Center"/>
@@ -217,7 +293,7 @@
                   ContextRequested="VolumeFaderContextRequested" IsEnabled="{Binding !Muted}"/>
           <TextBlock Grid.Column="3" Classes="trackHeaderFaderLabel" Classes.muted="{Binding Muted}"
                     HorizontalAlignment="Stretch" Background="Transparent"
-                    TextAlignment="Left" FontSize="9" FontFamily="monospace" PointerPressed="VolumePointerPressed">
+                    TextAlignment="Left" FontSize="10" FontFamily="Cascadia Mono, Consolas, monospace" PointerPressed="VolumePointerPressed">
             <TextBlock.Text>
               <MultiBinding StringFormat="{}{0:+#00.0;-#00.0}">
                 <Binding Path="Volume"/>
@@ -231,7 +307,7 @@
                   HorizontalAlignment="Stretch" VerticalContentAlignment="Center"
                   BorderThickness="0" IsVisible="False" IsEnabled="False"
                   Padding="0" Margin="0"
-                  TextAlignment="Left" FontSize="9" FontFamily="monospace"
+                  TextAlignment="Left" FontSize="10" FontFamily="Cascadia Mono, Consolas, monospace"
                   KeyDown="VolumeOrPanTextBoxKeyDown" LostFocus="VolumeOrPanTextBoxLostFocus"/>
           <Slider Grid.Column="5" Name="PanSlider" HorizontalAlignment="Stretch"
                   Classes="fader" Minimum="-100" Maximum="100" Value="{Binding Pan}"
@@ -239,7 +315,7 @@
                   ContextRequested="PanFaderContextRequested" IsEnabled="{Binding !Muted}"/>
           <TextBlock Grid.Column="7" Classes="trackHeaderFaderLabel" Classes.muted="{Binding Muted}"
                     HorizontalAlignment="Stretch" Background="Transparent"
-                    TextAlignment="Left" FontSize="9" FontFamily="monospace" PointerPressed="PanPointerPressed">
+                    TextAlignment="Left" FontSize="10" FontFamily="Cascadia Mono, Consolas, monospace" PointerPressed="PanPointerPressed">
             <TextBlock.Text>
               <MultiBinding StringFormat="{}{0:00R;00L;C}">
                 <Binding Path="Pan"/>
@@ -249,11 +325,12 @@
           <TextBox Grid.Column="7" Name="PanTextBox" MinWidth="0" HorizontalAlignment="Stretch"
                   VerticalContentAlignment="Center" BorderThickness="0" IsVisible="False" IsEnabled="False"
                   Padding="0" Margin="0"
-                  TextAlignment="Left" FontSize="9" FontFamily="monospace"
+                  TextAlignment="Left" FontSize="10" FontFamily="Cascadia Mono, Consolas, monospace"
                   KeyDown="VolumeOrPanTextBoxKeyDown" LostFocus="VolumeOrPanTextBoxLostFocus"/>
         </Grid>
         <Button Name="MoreButton" Grid.Column="1" Grid.Row="0" Classes="clear" Height="17" Width="17" Margin="1" Padding="0"
-                VerticalAlignment="Center" Content="⋯" IsVisible="{Binding !IsPhonemizerVisible}">
+                VerticalAlignment="Center" Content="⋯" IsVisible="{Binding !IsPhonemizerVisible}"
+                ToolTip.Tip="{DynamicResource tracks.more}" AutomationProperties.Name="{DynamicResource tracks.more}">
           <Button.Flyout>
             <Flyout>
               <StackPanel Spacing="2">
@@ -281,7 +358,7 @@
       <Grid x:Name="ChipLayoutGrid" Grid.Column="3" ClipToBounds="True"
             RowDefinitions="Auto,Auto,Auto,Auto" ColumnDefinitions="Auto,Auto,Auto,Auto">
         <ToggleButton x:Name="MuteChip" Grid.Row="0" Grid.Column="0" Classes="trackChip trackMuteChip" Margin="1" Padding="0"
-                      IsChecked="{Binding Mute, Mode=OneWay}" Command="{Binding ToggleMute}">
+                      IsChecked="{Binding Mute, Mode=OneWay}" Command="{Binding ToggleMute}" AutomationProperties.Name="{DynamicResource tracks.mute}">
           <ToolTip.Tip>
             <TextBlock Text="{DynamicResource tracks.mute}" Foreground="{DynamicResource ToolTipForegroundBrush}"/>
           </ToolTip.Tip>
@@ -297,7 +374,7 @@
           </ToggleButton.ContextMenu>
         </ToggleButton>
         <ToggleButton x:Name="SoloChip" Grid.Row="1" Grid.Column="0" Classes="trackChip trackSoloChip" Margin="1" Padding="0"
-                      IsChecked="{Binding Solo, Mode=OneWay}" Command="{Binding ToggleSolo}">
+                      IsChecked="{Binding Solo, Mode=OneWay}" Command="{Binding ToggleSolo}" AutomationProperties.Name="{DynamicResource tracks.solo}">
           <ToolTip.Tip>
             <TextBlock Text="{DynamicResource tracks.solo}" Foreground="{DynamicResource ToolTipForegroundBrush}"/>
           </ToolTip.Tip>
@@ -312,7 +389,7 @@
           </ToggleButton.ContextMenu>
         </ToggleButton>
         <Button x:Name="FxChip" Grid.Row="2" Grid.Column="0" Classes="trackChip trackFxChip" Margin="1" Padding="0"
-                Classes.fxOn="{Binding MixFxEnabled}"
+                Classes.fxOn="{Binding MixFxEnabled}" AutomationProperties.Name="{DynamicResource tracks.mixfx}"
                 Command="{Binding OpenMixFxDialog}">
           <ToolTip.Tip>
             <TextBlock Text="{DynamicResource tracks.mixfx}" Foreground="{DynamicResource ToolTipForegroundBrush}"/>
@@ -327,7 +404,11 @@
         </Button>
       </Grid>
       <Grid.ContextMenu>
-        <ContextMenu>
+        <ContextMenu Opening="TrackMenuOpening">
+          <MenuItem Classes="context" Name="RemoveVocalsItem" Header="{DynamicResource context.part.removevocals}"
+                    IsVisible="False" Click="SeparateTrackClicked"/>
+          <MenuItem Classes="context" Name="RemoveAccompanimentItem" Header="{DynamicResource context.part.removeaccompaniment}"
+                    IsVisible="False" Click="SeparateTrackClicked"/>
           <MenuItem Classes="context" Header="{DynamicResource tracks.remove}" Command="{Binding Remove}"/>
           <MenuItem Classes="context" Header="{DynamicResource tracks.moveup}" Command="{Binding MoveUp}"/>
           <MenuItem Classes="context" Header="{DynamicResource tracks.movedown}" Command="{Binding MoveDown}"/>

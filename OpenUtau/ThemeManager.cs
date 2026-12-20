@@ -219,7 +219,7 @@ namespace OpenUtau.App {
             }
             if (resDict.TryGetResource("FinalPitchBrush", themeVariant, out outVar)) {
                 FinalPitchBrush = (IBrush)outVar!;
-                FinalPitchPen = new Pen(FinalPitchBrush, 1);
+                FinalPitchPen = new Pen(FinalPitchBrush, 1.35) { LineJoin = PenLineJoin.Round };
                 s_defaultFinalPitchPen = FinalPitchPen;
             }
             if (resDict.TryGetResource("RealCurveFillBrush", themeVariant, out outVar)) {
@@ -305,7 +305,7 @@ namespace OpenUtau.App {
                         resDict["CenterKeyColorRight"] = tcolor.AccentColorCenterKey.Color;
                         resDict["BlackKeyColorLeft"] = tcolor.AccentColorDark.Color;
                         resDict["BlackKeyColorRight"] = tcolor.AccentColorLight.Color;
-                        FinalPitchPen = new Pen(tcolor.AccentColorDark, 1);
+                        FinalPitchPen = new Pen(tcolor.AccentColorDark, 1.35) { LineJoin = PenLineJoin.Round };
                     }
 
                     NoteBrush = new SolidColorBrush(tcolor.NoteColor.Color) { Opacity = noteOpacity };

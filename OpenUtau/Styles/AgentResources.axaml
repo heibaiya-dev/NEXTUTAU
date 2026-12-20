@@ -3,13 +3,13 @@
   <!-- Agents 与主界面共用的 Fluent 表面层级；颜色由动态主题刷驱动。 -->
   <SolidColorBrush x:Key="AgentSurfaceBrush" Color="{DynamicResource WorkspaceCardColor}"/>
   <SolidColorBrush x:Key="AgentCardBrush" Color="{DynamicResource BackgroundColor}"/>
-  <SolidColorBrush x:Key="AgentSubtleBrush" Color="{DynamicResource BackgroundColorPointerOver}" Opacity="0.58"/>
-  <SolidColorBrush x:Key="AgentHoverBrush" Color="{DynamicResource BackgroundColorPointerOver}"/>
+  <SolidColorBrush x:Key="AgentSubtleBrush" Color="{DynamicResource ForegroundColor}" Opacity="0.045"/>
+  <SolidColorBrush x:Key="AgentHoverBrush" Color="{DynamicResource ForegroundColor}" Opacity="0.07"/>
   <SolidColorBrush x:Key="AgentStrokeBrush" Color="{DynamicResource ForegroundColor}" Opacity="0.09"/>
   <SolidColorBrush x:Key="AgentAccentBrush" Color="{DynamicResource SystemAccentColor}"/>
   <SolidColorBrush x:Key="AgentAccentSoftBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.11"/>
-  <SolidColorBrush x:Key="AgentSuccessBrush" Color="#107C10"/>
+  <SolidColorBrush x:Key="AgentSuccessBrush" Color="#159366"/>
   <SolidColorBrush x:Key="AgentDividerBrush" Color="{DynamicResource ForegroundColor}" Opacity="0.14"/>
-  <SolidColorBrush x:Key="AgentComposerBrush" Color="{DynamicResource BackgroundColorPointerOver}" Opacity="0.48"/>
-  <SolidColorBrush x:Key="AgentBubbleBrush" Color="{DynamicResource BackgroundColorPointerOver}"/>
+  <SolidColorBrush x:Key="AgentComposerBrush" Color="{DynamicResource WorkspaceElevatedSurfaceColor}"/>
+  <SolidColorBrush x:Key="AgentBubbleBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.105"/>
 </ResourceDictionary>

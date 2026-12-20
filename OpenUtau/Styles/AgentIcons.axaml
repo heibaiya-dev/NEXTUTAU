@@ -1,7 +1,7 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <StreamGeometry x:Key="AgentIconNew">M9 2h2v7h7v2h-7v7H9v-7H2V9h7z</StreamGeometry>
   <StreamGeometry x:Key="AgentIconClose">M3 4.4 4.4 3 10 8.6 15.6 3 17 4.4 11.4 10 17 15.6 15.6 17 10 11.4 4.4 17 3 15.6 8.6 10z</StreamGeometry>
-  <StreamGeometry x:Key="AgentIconSend">M2 2 19 10 2 18 4 11 13 10 4 9z</StreamGeometry>
+  <StreamGeometry x:Key="AgentIconSend">M9 18V5.4L3.7 10.7a1 1 0 0 1-1.4-1.4l7-7a1 1 0 0 1 1.4 0l7 7a1 1 0 0 1-1.4 1.4L11 5.4V18a1 1 0 0 1-2 0Z</StreamGeometry>
   <StreamGeometry x:Key="AgentIconStop">M3 3h14v14H3z</StreamGeometry>
   <StreamGeometry x:Key="AgentIconHistory">M10 1a9 9 0 1 1-8 13l1.7-1a7 7 0 1 0 .3-6H7v2H1V3h2v2A9 9 0 0 1 10 1z M9 5h2v5l4 2-1 1.8-5-2.8z</StreamGeometry>
   <StreamGeometry x:Key="AgentIconSliders">M2 4 H7 V2 H9 V4 H18 V6 H9 V8 H7 V6 H2 Z M2 9 H13 V7 H15 V9 H18 V11 H15 V13 H13 V11 H2 Z M2 14 H5 V12 H7 V14 H18 V16 H7 V18 H5 V16 H2 Z</StreamGeometry>

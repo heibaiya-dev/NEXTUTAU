@@ -10,6 +10,9 @@ namespace OpenUtau.App.Views {
 
         public ProjectHome() {
             InitializeComponent();
+            LibraryNav.SelectionChanged += (_, _) => {
+                if (HubNav.IsSelected) SingerHubHost.Content ??= new SingerHubPane();
+            };
             SizeChanged += (_, e) => LayoutRoot.Classes.Set("compact", e.NewSize.Width < 680);
         }
 

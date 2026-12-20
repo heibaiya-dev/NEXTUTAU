@@ -11,8 +11,10 @@
         Background="Transparent" GotFocus="OnPianoRollFocus">
   <UserControl.Styles>
     <StyleInclude Source="/Styles/PianoRollStyles.axaml"/>
+    <StyleInclude Source="/Styles/PianoRollEditorStyles.axaml"/>
   </UserControl.Styles>
   <Grid Background="{DynamicResource WorkspaceCanvasBrush}"
+        Classes.rollMotion="{Binding !AppearancePreferences.ReduceAnimations}"
         ClipToBounds="False"
         PointerMoved="BackgroundPointerMoved">
     <Grid.ColumnDefinitions>
@@ -87,7 +89,7 @@
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="16"/>
       </Grid.ColumnDefinitions>
-      <ScrollBar Name="HScrollBar" Classes="overlay" Grid.Row="2" Grid.Column="1" ZIndex="350"
+      <ScrollBar Name="HScrollBar" Classes="overlay rollAxis" Grid.Row="2" Grid.Column="1" ZIndex="350"
                  VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
                  Height="10" Margin="{Binding NotesViewModel.PianoRollHScrollBottomMargin}"
                  Orientation="Horizontal" AllowAutoHide="False"
@@ -97,39 +99,8 @@
                  Value="{Binding NotesViewModel.TickOffset}"
                  ViewportSize="{Binding NotesViewModel.ViewportTicks}"
                  LargeChange="{Binding NotesViewModel.ViewportTicks}"
-                 SmallChange="{Binding NotesViewModel.SmallChangeX}" PointerWheelChanged="HScrollPointerWheelChanged">
-        <ScrollBar.Styles>
-          <Style Selector="Thumb">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="0" />
-            <Setter Property="Template">
-              <ControlTemplate TargetType="Thumb">
-                <Border x:Name="PART_Border"
-                        Height="8"
-                        MinHeight="8"
-                        MaxHeight="8"
-                        VerticalAlignment="Center"
-                        HorizontalAlignment="Stretch"
-                        Background="{DynamicResource ScrollBarThumbBrush}"
-                        Opacity="0.85"
-                        CornerRadius="4"
-                        BorderThickness="0"
-                        ClipToBounds="True"/>
-              </ControlTemplate>
-            </Setter>
-          </Style>
-          <Style Selector="Thumb:pointerover /template/ Border#PART_Border">
-            <Setter Property="Opacity" Value="1" />
-            <Setter Property="Background" Value="#C4C4C4" />
-          </Style>
-          <Style Selector="Thumb:pressed /template/ Border#PART_Border">
-            <Setter Property="Opacity" Value="1" />
-            <Setter Property="Background" Value="#D9D9D9" />
-          </Style>
-        </ScrollBar.Styles>
-      </ScrollBar>
-      <ScrollBar Name="VScrollBar" Classes="overlay" Grid.Row="2" Grid.Column="1" ZIndex="400"
+                 SmallChange="{Binding NotesViewModel.SmallChangeX}" PointerWheelChanged="HScrollPointerWheelChanged"/>
+      <ScrollBar Name="VScrollBar" Classes="overlay rollAxis" Grid.Row="2" Grid.Column="1" ZIndex="400"
                  HorizontalAlignment="Right" VerticalAlignment="Stretch"
                  Width="10" Margin="0,0,3,0" Orientation="Vertical" AllowAutoHide="False"
                  Padding="0" ClipToBounds="True"
@@ -137,49 +108,21 @@
                  Value="{Binding NotesViewModel.TrackOffset}"
                  ViewportSize="{Binding NotesViewModel.ViewportTracks}"
                  LargeChange="{Binding NotesViewModel.ViewportTracks}"
-                 SmallChange="{Binding NotesViewModel.SmallChangeY}" PointerWheelChanged="VScrollPointerWheelChanged">
-        <ScrollBar.Styles>
-          <Style Selector="Thumb">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="0" />
-            <Setter Property="Template">
-              <ControlTemplate TargetType="Thumb">
-                <Border x:Name="PART_Border"
-                        Width="8"
-                        MinWidth="8"
-                        MaxWidth="8"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Stretch"
-                        Background="{DynamicResource ScrollBarThumbBrush}"
-                        Opacity="0.85"
-                        CornerRadius="4"
-                        BorderThickness="0"
-                        ClipToBounds="True"/>
-              </ControlTemplate>
-            </Setter>
-          </Style>
-          <Style Selector="Thumb:pointerover /template/ Border#PART_Border">
-            <Setter Property="Opacity" Value="1" />
-            <Setter Property="Background" Value="#C4C4C4" />
-          </Style>
-          <Style Selector="Thumb:pressed /template/ Border#PART_Border">
-            <Setter Property="Opacity" Value="1" />
-            <Setter Property="Background" Value="#D9D9D9" />
-          </Style>
-        </ScrollBar.Styles>
-      </ScrollBar>
+                 SmallChange="{Binding NotesViewModel.SmallChangeY}" PointerWheelChanged="VScrollPointerWheelChanged"/>
       <Border Name="PartNameCorner" Grid.Row="1" Grid.Column="0"
               Background="{Binding NotesViewModel.TrackNoteColor}"
+              BorderBrush="{Binding NotesViewModel.TrackAccentColor}" BorderThickness="3,0,0,0"
+              ToolTip.Tip="{Binding NotesViewModel.PartDisplayName}"
               ClipToBounds="True" Padding="4,0" Cursor="IBeam"
               DoubleTapped="PartNameCornerDoubleTapped">
         <TextBlock Text="{Binding NotesViewModel.PartDisplayName}"
                    VerticalAlignment="Center" HorizontalAlignment="Stretch"
                    TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                   FontSize="12" Foreground="{DynamicResource ForegroundColor}"/>
+                   FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
       </Border>
       <Border Grid.Row="1" Grid.Column="1"
               Background="{DynamicResource PianoRollTimelineStripBrush}"
+              BorderBrush="{DynamicResource RollHairlineBrush}" BorderThickness="0,1"
               IsHitTestVisible="False"/>
       <c:TrackBackground Grid.Column="0" Grid.Row="2" IsPianoRoll="True" IsKeyboard="True"
                          Background="{DynamicResource SystemRegionBrush}"
@@ -329,19 +272,19 @@
                    IsHitTestVisible="False" IsVisible="False"
                    ZIndex="999"/>
       </Canvas>
-      <Border Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="3" Classes="pianoRollTopBar"
+      <Border Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="3" Classes="pianoRollTopBar" Padding="8,8,8,2"
             HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ClipToBounds="True">
       <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*" MinWidth="0"/>
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
-        <Grid Grid.Column="0" MinWidth="0">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="Auto"/>
-          <ColumnDefinition Width="12"/>
-          <ColumnDefinition Width="*" MinWidth="0"/>
-        </Grid.ColumnDefinitions>
+        <!-- Keep the dock controls pinned. The overflow bar fits in the existing bottom inset. -->
+        <ScrollViewer Grid.Column="0" Classes="rollToolsViewport"
+                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                      Focusable="False" IsTabStop="False" VerticalContentAlignment="Top">
+        <Grid ColumnDefinitions="Auto,12,Auto" Height="32" VerticalAlignment="Top">
+        <Border Grid.Column="1" Classes="rollToolDivider"/>
         <Border Grid.Column="0">
           <Menu Background="Transparent"
                 Closed="OnMenuClosed" PointerExited="OnMenuPointerLeave">
@@ -587,12 +530,12 @@
                 </ListBox.Items>
             </ListBox>
             <Border Width="12"/>
-            <Button Classes="topBarTextChip" Margin="0" Padding="0" Click="OnSnapDivMenuButton">
+            <Button Classes="topBarTextChip" Margin="0" Padding="6,0" Click="OnSnapDivMenuButton">
               <ToolTip.Tip>
                 <TextBlock Text="{DynamicResource pianoroll.snapdiv}" Foreground="{DynamicResource ToolTipForegroundBrush}"/>
               </ToolTip.Tip>
               <TextBlock Classes="topBarTextChipLabel" Text="{Binding NotesViewModel.SnapDivText}"
-                         TextAlignment="Center" FontFamily="monospace" FontSize="10"
+                         TextAlignment="Center" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11" FontWeight="Medium"
                          VerticalAlignment="Center"/>
               <Button.ContextMenu>
                 <ContextMenu Name="SnapDivMenu" Classes="WithCommand" Placement="BottomEdgeAlignedLeft"
@@ -605,7 +548,8 @@
           </StackPanel>
         </Border>
         </Grid>
-        <Border Grid.Column="1" VerticalAlignment="Center" Classes="pianoRollTopBarPriorityOverlay">
+        </ScrollViewer>
+        <Border Grid.Column="1" VerticalAlignment="Top" Classes="pianoRollTopBarPriorityOverlay">
           <StackPanel Orientation="Horizontal" Spacing="0" VerticalAlignment="Center">
           <ToggleButton Name="PianoRollFullscreenToggle" Classes="sideToolbarToggle pianoRollFullscreenToggle" Margin="0" Padding="0"
                         IsVisible="{Binding !PianoRollDetached}"
@@ -714,11 +658,13 @@
       </Border>
     </Grid>
     </Border>
-        <Border Grid.Row="1" Background="Transparent" Cursor="SizeNorthSouth"
+        <Border Grid.Row="1" Classes="rollResize" Background="Transparent" Cursor="SizeNorthSouth"
                 IsVisible="{Binding NotesViewModel.PhonemePanelResizeEnabled}" Focusable="False"
                 PointerPressed="PhonemePanelResizePointerPressed"
                 PointerMoved="PhonemePanelResizePointerMoved"
-                PointerReleased="PhonemePanelResizePointerReleased"/>
+                PointerReleased="PhonemePanelResizePointerReleased">
+          <Border Classes="rollGrip" Width="32" Height="3"/>
+        </Border>
         <Border x:Name="PhonemePanelBorder" Grid.Row="2" Classes="workspaceCard workspaceDockPianoRollPhoneme"
                 Classes.FlushRight="{Binding NotesViewModel.NotePropsHidden}"
                 IsVisible="{Binding NotesViewModel.PhonemePanelDetached}">
@@ -728,7 +674,13 @@
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="16"/>
         </Grid.ColumnDefinitions>
-        <Border Grid.Column="0" Background="{DynamicResource WorkspaceCardBrush}"/>
+        <Border Grid.Column="0" Background="{DynamicResource RollInsetBrush}"
+                BorderBrush="{DynamicResource RollHairlineBrush}" BorderThickness="0,0,1,0"
+                ToolTip.Tip="{DynamicResource pianoroll.toggle.phoneme}">
+          <Path Width="18" Height="12" Stretch="Uniform" Stroke="{DynamicResource FluentAccentBrush}"
+                StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" IsHitTestVisible="False"
+                Data="M1 11 L5 2 H13 L17 11 M1 14 H17"/>
+        </Border>
         <Grid x:Name="PhonemeNotesArea" Grid.Column="1" Background="{DynamicResource WorkspaceCardBrush}" ClipToBounds="True">
           <Canvas x:Name="PortraitLayerPhoneme" ZIndex="1"
                   HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
@@ -759,12 +711,14 @@
       </Grid>
         </Border>
       </Grid>
-      <GridSplitter Grid.Row="1" ResizeDirection="Rows" Height="8" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                    Background="Transparent" IsVisible="{Binding NotesViewModel.ShowExpressions}"
+      <GridSplitter x:Name="ExpressionSplitter" Grid.Row="1" ResizeDirection="Rows" Height="8" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                    Background="Transparent" IsVisible="{Binding NotesViewModel.ExpPanelVisible}"
                     Focusable="False" Cursor="SizeNorthSouth"/>
+      <Border Grid.Row="1" Classes="rollGrip" Width="32" Height="3"
+              Classes.hot="{Binding #ExpressionSplitter.IsPointerOver}" IsVisible="{Binding NotesViewModel.ExpPanelVisible}"/>
     <Border x:Name="ExpPanelBorder" Grid.Row="2" Classes="workspaceCard workspaceDockPianoRollExp"
             Classes.FlushRight="{Binding NotesViewModel.NotePropsHidden}"
-            IsVisible="{Binding NotesViewModel.ShowExpressions}">
+            IsVisible="{Binding NotesViewModel.ExpPanelVisible}">
       <Grid x:Name="ExpPanelGrid">
         <Grid.RowDefinitions>
           <RowDefinition Height="24"/>
@@ -813,6 +767,10 @@
                               SnapDiv="{Binding NotesViewModel.SnapDiv, Mode=OneWay}"
                               SnapTicks="{Binding NotesViewModel.SnapTicks}"
                               ShowBar="True"/>
+            <!-- Cover the first tempo label completely when only the settings button is shown. -->
+            <ScrollViewer HorizontalAlignment="Left" MinWidth="44" Background="{DynamicResource WorkspaceCardBrush}"
+                          HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
+                          Focusable="False" IsTabStop="False">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
               <Button Classes="expToolButton" Width="24" Height="24" Margin="0" Padding="0"
                       Click="OnExpButtonClick"
@@ -820,7 +778,7 @@
                 <Path Classes="filled" Width="24" Height="24"
                       Data="m 12.001453,14.34 a 2.35,2.35 0 0 1 -2.34,-2.34 2.35,2.35 0 0 1 2.34,-2.34 2.35,2.35 0 0 1 2.35,2.34 2.35,2.35 0 0 1 -2.35,2.35 m 4.98,-1.7 a 5.2,5.2 0 0 0 0,-1.32 l 1.41,-1.1 c 0.13,-0.1 0.16,-0.27 0.08,-0.42 l -1.34,-2.32 a 0.33,0.33 0 0 0 -0.4,-0.15 l -1.67,0.67 a 4.86,4.86 0 0 0 -1.14,-0.65 l -0.25,-1.78 a 0.34,0.34 0 0 0 -0.33,-0.28 h -2.68 c -0.17,0 -0.3,0.12 -0.33,0.28 l -0.25,1.78 c -0.42,0.16 -0.79,0.4 -1.14,0.65 l -1.66,-0.67 a 0.33,0.33 0 0 0 -0.41,0.15 l -1.34,2.32 a 0.33,0.33 0 0 0 0.08,0.43 l 1.41,1.09 a 5.73,5.73 0 0 0 0,1.32 l -1.41,1.11 a 0.33,0.33 0 0 0 -0.08,0.43 l 1.34,2.32 c 0.08,0.15 0.26,0.2 0.4,0.15 l 1.67,-0.68 c 0.35,0.27 0.71,0.5 1.14,0.66 l 0.25,1.78 c 0.02,0.16 0.16,0.28 0.33,0.28 h 2.68 c 0.17,0 0.3,-0.12 0.33,-0.28 l 0.25,-1.78 c 0.42,-0.17 0.79,-0.4 1.14,-0.66 l 1.66,0.68 c 0.15,0.05 0.33,0 0.41,-0.15 l 1.34,-2.32 a 0.34,0.34 0 0 0 -0.08,-0.43 l -1.41,-1.1 z"/>
               </Button>
-              <Border Width="12"/>
+              <Border Classes="rollToolDivider" Margin="5,0,6,0" IsVisible="{Binding NotesViewModel.ShowCurveToolbar}"/>
               <ListBox HorizontalAlignment="Left" VerticalAlignment="Center" Classes="toolbar expToolStrip" Padding="0"
                        SelectedIndex="{Binding CurveViewModel.CurveToolIndex}" IsVisible="{Binding NotesViewModel.ShowCurveToolbar, Mode=OneWay}">
                 <ListBox.ItemsPanel>
@@ -840,6 +798,7 @@
                 </ListBox.Items>
               </ListBox>
             </StackPanel>
+            </ScrollViewer>
           </Grid>
         </Border>
         <Grid x:Name="ExpNotesArea" Grid.Row="1" Grid.Column="1" Background="{DynamicResource BackgroundBrush}" ClipToBounds="True">
@@ -890,21 +849,23 @@
     </Border>
       <Canvas Name="ValueTipCanvas" Grid.Row="0" Grid.RowSpan="3" ZIndex="500"
               IsHitTestVisible="False" ClipToBounds="True">
-        <Border Name="ValueTip" BorderThickness="1"
-                BorderBrush="{DynamicResource NeutralAccentBrush}"
-                Background="{DynamicResource SystemControlBackgroundAltHighBrush}">
-          <TextBlock Name="ValueTipText" Margin="2"/>
+        <Border Name="ValueTip" BorderThickness="1" CornerRadius="6"
+                BorderBrush="{DynamicResource RollAccentStrokeBrush}"
+                Background="{DynamicResource WorkspaceElevatedSurfaceBrush}">
+          <TextBlock Name="ValueTipText" Margin="5,2" FontWeight="Medium"/>
         </Border>
       </Canvas>
     </Grid>
-    <Border Grid.Column="7" Background="Transparent" Cursor="SizeWestEast"
-            IsVisible="{Binding NotesViewModel.ShowNoteParams}"
+    <Border Grid.Column="7" Classes="rollResize" Background="Transparent" Cursor="SizeWestEast"
+            IsVisible="{Binding !NotesViewModel.NotePropsHidden}"
             PointerPressed="NotePropsPanelResizePointerPressed"
             PointerMoved="NotePropsPanelResizePointerMoved"
-            PointerReleased="NotePropsPanelResizePointerReleased"/>
+            PointerReleased="NotePropsPanelResizePointerReleased">
+      <Border Classes="rollGrip" Width="3" Height="32"/>
+    </Border>
     <Border Grid.Column="8" Classes="workspaceCard workspaceDockNoteProps"
             IsEnabled="{Binding NotesViewModel.ShowNoteParams}"
-            IsVisible="{Binding NotesViewModel.ShowNoteParams}">
+            IsVisible="{Binding !NotesViewModel.NotePropsHidden}">
       <c:NotePropertiesControl x:Name="NoteProperties"/>
     </Border>
     <c:RenderProgressPanel Grid.Column="6" ZIndex="1000"

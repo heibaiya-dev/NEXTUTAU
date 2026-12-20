@@ -82,6 +82,7 @@ namespace OpenUtau.App.Controls {
         NotesViewModel? notesViewModel;
         IDisposable? previewSubscription;
         IDisposable? playPosSubscription;
+        IDisposable? settingsSubscription;
 
         static PitchFollowPathCanvas() {
             AffectsRender<PitchFollowPathCanvas>(
@@ -109,7 +110,7 @@ namespace OpenUtau.App.Controls {
                         CoalescedInvalidate.Request(this);
                     }
                 });
-            MessageBus.Current.Listen<PlaybackPitchFollowSettingsChangedEvent>()
+            settingsSubscription = MessageBus.Current.Listen<PlaybackPitchFollowSettingsChangedEvent>()
                 .Subscribe(_ => {
                     if (ShowPath) {
                         CoalescedInvalidate.Request(this);
@@ -123,6 +124,8 @@ namespace OpenUtau.App.Controls {
             previewSubscription = null;
             playPosSubscription?.Dispose();
             playPosSubscription = null;
+            settingsSubscription?.Dispose();
+            settingsSubscription = null;
         }
 
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {

@@ -289,7 +289,18 @@ namespace OpenUtau.Core {
         public Audio.IAudioOutput AudioOutput { get; set; } = new Audio.DummyAudioOutput();
         public bool OutputActive => AudioOutput.PlaybackState == PlaybackState.Playing;
         public bool StartingToPlay { get; private set; }
-        public bool PlayingMaster { get; private set; }
+        // Master playback can start on the caller or render thread. Wake a sleeping
+        // UI clock on entry, including warm resumes. Preview tones do not use it.
+        public event Action? MasterPlaybackStarted;
+        private volatile bool playingMaster;
+        public bool PlayingMaster {
+            get => playingMaster;
+            private set {
+                bool started = value && !playingMaster;
+                playingMaster = value;
+                if (started) MasterPlaybackStarted?.Invoke();
+            }
+        }
         public bool MetronomeEnabled { get; private set; }
 
         public void PlayTestSound() {

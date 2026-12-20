@@ -201,12 +201,35 @@ namespace OpenUtau.Core.Ustx {
                 curve.abbr != DiffSinger.DiffSingerUtils.AF0Z;
         }
 
+        [YamlIgnore] internal string? NuSingerId => Singer switch {
+            Nu.NuSinger nu => nu.Id,
+            { Found: false, Name: { } id } when id.StartsWith("nu:", StringComparison.Ordinal) => id,
+            _ => null,
+        };
+
         public void OnSingerRefreshed() {
-            if (Singer != null && Singer.Loaded && !SingerManager.Inst.Singers.ContainsKey(Singer.Id)) {
+            if (NuSingerId is string id) {
+                Singer = SingerManager.Inst.GetSinger(id) ?? USinger.CreateMissing(id);
+                if (Singer.Found && RendererSettings.Renderer?.SingerType != Singer.SingerType) {
+                    RendererSettings = new URenderSettings();
+                }
+            } else if (Singer != null && Singer.Loaded && !SingerManager.Inst.Singers.ContainsKey(Singer.Id)) {
                 Singer = USinger.CreateMissing(Singer.Name);
             }
             VoiceColorExp = null;
             VoiceColor2Exp = null;
+        }
+
+        // Preserve the track's colour indices and expression overrides. Never switch the actual
+        // project track while phonemizing or preparing a render for one language.
+        internal UTrack ForNuMember(USinger voice) {
+            var track = (UTrack)MemberwiseClone();
+            track.singer_ = voice;
+            track.singer = voice.Id;
+            track.RendererSettings = RendererSettings.Renderer?.SingerType == voice.SingerType
+                ? RendererSettings.Clone() : new URenderSettings();
+            track.RendererSettings.Validate(track);
+            return track;
         }
 
         public void Validate(ValidateOptions options, UProject project) {
@@ -268,7 +291,7 @@ namespace OpenUtau.Core.Ustx {
         }
 
         public void BeforeSave() {
-            singer = Singer?.Id;
+            singer = NuSingerId ?? Singer?.Id;
             phonemizer = Phonemizer.Id;
             if (Singer != null && Singer.Found && VoiceColorExp != null && VoiceColorExp.options.Length > 0) {
                 VoiceColorNames = VoiceColorExp.options.ToArray();

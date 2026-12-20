@@ -34,13 +34,13 @@ namespace OpenUtau.Core.Pipeline {
 
         internal NoteSource(
                 int index, UNote note, TimeAxis axis, int partPosition,
-                int prev, int next, int extends) {
+                int prev, int next, int extends, Nu.NuSinger? aggregate = null) {
             Index = index;
             Position = note.position;
             Duration = note.duration;
             End = note.End;
             ExtendedDuration = note.ExtendedDuration;
-            Lyric = note.lyric;
+            Lyric = aggregate?.Resolve(note.lyric).Lyric ?? note.lyric;
             Tone = note.tone;
             Tuning = note.tuning;
             AdjustedTone = note.AdjustedTone;
@@ -314,12 +314,11 @@ namespace OpenUtau.Core.Pipeline {
             }
             Flags = phoneme.GetResamplerFlags(project, track);
             string voiceColor = phoneme.GetVoiceColor(project, track);
-            Suffix = track.Singer.Subbanks
-                .FirstOrDefault(subbank => subbank.Color == voiceColor)?.Suffix ?? string.Empty;
+            // 声库缺失或切换中，旧音素可能仍在编辑器内，不能假定已有子音库列表。
+            Suffix = track.Singer?.Subbanks?.FirstOrDefault(subbank => subbank.Color == voiceColor)?.Suffix ?? string.Empty;
             string targetColor = xsyAvailable ? phoneme.GetVoiceColor2(project, track) : null;
             if (!string.IsNullOrEmpty(targetColor)) {
-                Suffix2 = track.Singer.Subbanks
-                    .FirstOrDefault(subbank => subbank.Color == targetColor)?.Suffix ?? string.Empty;
+                Suffix2 = track.Singer?.Subbanks?.FirstOrDefault(subbank => subbank.Color == targetColor)?.Suffix ?? string.Empty;
             }
             Volume = phoneme.GetExpression(project, track, Format.Ustx.VOL).Item1 * 0.01f;
             float vel = phoneme.GetExpression(project, track, Format.Ustx.VEL).Item1;
@@ -480,13 +479,16 @@ namespace OpenUtau.Core.Pipeline {
         public readonly PhonemeSource[] Phonemes;
         /// <summary>Half-open [start, end) index ranges into <see cref="Phonemes"/>.</summary>
         public readonly (int Start, int End)[] PhraseGroups;
+        internal record MemberVoice(USinger Singer, IRenderer Renderer, string Wavtool, bool ModpSupported);
+        internal readonly Dictionary<int, MemberVoice>? MemberVoices;
         // Shared by graph contexts for this immutable snapshot; unused graphs pay no indexing cost.
         internal readonly Lazy<int[][]> PhraseNoteIndex;
 
         internal PhraseSource(
                 PartId partId, DocRevision revision, long generation,
                 UProject project, UTrack track, UVoicePart part,
-                List<UPhoneme> phonemes, (int Start, int End)[] groups) {
+                List<UPhoneme> phonemes, (int Start, int End)[] groups,
+                Dictionary<USinger, UTrack>? memberTracks = null) {
             PartId = partId;
             Revision = revision;
             Generation = generation;
@@ -513,7 +515,7 @@ namespace OpenUtau.Core.Pipeline {
                 Notes[i] = new NoteSource(i, n, Axis, part.position,
                     n.Prev != null ? noteIndexByNote[n.Prev] : -1,
                     n.Next != null ? noteIndexByNote[n.Next] : -1,
-                    n.Extends != null ? noteIndexByNote[n.Extends] : -1);
+                    n.Extends != null ? noteIndexByNote[n.Extends] : -1, Singer as Nu.NuSinger);
             }
             Curves = part.curves
                 .Select(c => new CurveSource(
@@ -521,7 +523,8 @@ namespace OpenUtau.Core.Pipeline {
                 .ToArray();
             // The supported project curve descriptors, in document order.
             CurveDescriptors = project.expressions.Values
-                .Where(d => d.type == UExpressionType.Curve && Renderer.SupportsExpression(d))
+                .Where(d => d.type == UExpressionType.Curve && (Renderer.SupportsExpression(d)
+                    || memberTracks?.Values.Any(t => t.RendererSettings.Renderer.SupportsExpression(d)) == true))
                 .ToArray();
             CurveDescriptorDefaults = CurveDescriptors
                 .Select(d => Util.ExpressionDefaultResolver.GetEffectiveDefaultInt(project, track, d.abbr))
@@ -567,11 +570,23 @@ namespace OpenUtau.Core.Pipeline {
                 Phonemes = new PhonemeSource[phonemes.Count];
                 for (int i = 0; i < phonemes.Count; i++) {
                     var p = phonemes[i];
+                    var voiceTrack = memberTracks != null ? memberTracks[p.MemberSinger!] : track;
                     Phonemes[i] = new PhonemeSource(p,
                         p.Parent != null ? noteIndexByNote[p.Parent] : -1,
-                        Axis, part.position, track, project, Resampler, XsyAvailable, graphExpressions);
+                        Axis, part.position, voiceTrack, project, voiceTrack.RendererSettings.resampler, XsyAvailable, graphExpressions);
                 }
                 PhraseGroups = groups;
+                if (memberTracks != null) {
+                    // Snapshot concrete renderers on the UI thread. The worker must never
+                    // load a singer or change a track when it encounters a language boundary.
+                    MemberVoices = new();
+                    foreach (var group in groups) {
+                        var voice = phonemes[group.Start].MemberSinger!;
+                        var settings = memberTracks[voice].RendererSettings;
+                        MemberVoices[group.Start] = new MemberVoice(voice, settings.Renderer, settings.wavtool,
+                            modp != null && settings.Renderer.SupportsExpression(modp));
+                    }
+                }
             }
             PhraseNoteIndex = new Lazy<int[][]>(() => PhraseGroups
                 .Select(g => PhraseNotes(g.Start, g.End).ToArray()).ToArray());
@@ -601,6 +616,15 @@ namespace OpenUtau.Core.Pipeline {
                 .ToList();
             var renderer = track.RendererSettings.Renderer;
             bool sine = renderer is SineRenderer;
+            Dictionary<USinger, UTrack>? members = null;
+            if (!sine && track.Singer is Nu.NuSinger) {
+                members = new();
+                phonemes.RemoveAll(p => p.MemberSinger is not { Loaded: true });
+                foreach (var p in phonemes) {
+                    var voice = p.MemberSinger!;
+                    if (!members.ContainsKey(voice)) members.Add(voice, track.ForNuMember(voice));
+                }
+            }
             if (sine ? part.notes.Count == 0 : phonemes.Count == 0) {
                 return null;
             }
@@ -609,6 +633,11 @@ namespace OpenUtau.Core.Pipeline {
             if (!sine) {
                 int start = 0;
                 for (int i = 1; i < phonemes.Count; ++i) {
+                    if (members != null && !ReferenceEquals(phonemes[i - 1].MemberSinger, phonemes[i].MemberSinger)) {
+                        groups.Add((start, i));
+                        start = i;
+                        continue;
+                    }
                     if (phonemes[i - 1].End == phonemes[i].position) {
                         continue;   // No gap: same phrase
                     }
@@ -616,7 +645,8 @@ namespace OpenUtau.Core.Pipeline {
                     // adjacent phrases together when their padded audio would overlap
                     // (e.g. DiffSinger input padding). The merged phrase is capped so a run
                     // of short gaps cannot chain into one huge render unit.
-                    bool merge = renderer.ShouldMergePhrases(project, track, phonemes[i - 1], phonemes[i])
+                    var voiceTrack = members != null ? members[phonemes[i].MemberSinger!] : track;
+                    bool merge = voiceTrack.RendererSettings.Renderer.ShouldMergePhrases(project, voiceTrack, phonemes[i - 1], phonemes[i])
                         && (maxMergeMs <= 0 || phonemes[i].EndMs - phonemes[start].PositionMs <= maxMergeMs);
                     if (!merge) {
                         groups.Add((start, i));
@@ -629,7 +659,7 @@ namespace OpenUtau.Core.Pipeline {
                 part.Id,
                 DocManager.Inst.Revision,
                 generation, project, track, part, phonemes,
-                groups.Select(g => (g.Item1, g.Item2)).ToArray());
+                groups.Select(g => (g.Item1, g.Item2)).ToArray(), members);
         }
 
         // The musical notes of a phrase, including extension notes but not pitch-context neighbors.

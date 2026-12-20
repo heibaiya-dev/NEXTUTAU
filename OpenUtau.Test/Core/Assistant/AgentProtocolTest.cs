@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -31,6 +32,7 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
         sealed class MockHandler : HttpMessageHandler {
             readonly Func<int, CancellationToken, Task<HttpResponseMessage>> respond;
             public List<string> Bodies { get; } = new();
+            public string Path { get; set; } = "/chat/completions";
 
             public MockHandler(Func<int, CancellationToken, Task<HttpResponseMessage>> respond) {
                 this.respond = respond;
@@ -39,7 +41,7 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
             protected override async Task<HttpResponseMessage> SendAsync(
                     HttpRequestMessage request, CancellationToken cancellationToken) {
                 Assert.Equal(HttpMethod.Post, request.Method);
-                Assert.Equal("https://unit.invalid/v1/chat/completions", request.RequestUri!.ToString());
+                Assert.Equal("https://unit.invalid/v1" + Path, request.RequestUri!.ToString());
                 Bodies.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
                 return await respond(Bodies.Count, cancellationToken);
             }
@@ -179,7 +181,9 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
         [InlineData(AgentExecutionMode.Plan, false)]
         public async Task DirectCurveEditingIsAdvertisedOnlyInWritableModes(AgentExecutionMode mode, bool advertised) {
             var spec = Assert.Single(AssistantToolRegistry.Specs, spec => spec.Name == "set_expression_curve");
-            var port = new DelegateToolPort(new[] { spec }, (_, _) => throw new InvalidOperationException("No edit requested"));
+            var port = new DelegateToolPort(AssistantToolRegistry.Specs.Where(s =>
+                s.Name is "set_expression_curve" or "draw_pitch_curve" or "apply_pitch_formula" or "generate_smart_pitch"
+                    or "inspect_pitch_curve").ToArray(), (_, _) => throw new InvalidOperationException("No edit requested"));
             var handler = Sequence(FinalAnswer);
             using var http = new HttpClient(handler);
             using var model = new AgentModelClient(TestConfiguration, http);
@@ -193,6 +197,16 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
                 using var request = JsonDocument.Parse(Assert.Single(handler.Bodies));
                 string body = request.RootElement.GetRawText();
                 Assert.Equal(advertised, body.Contains("set_expression_curve", StringComparison.Ordinal));
+                var tools = request.RootElement.GetProperty("tools").EnumerateArray()
+                    .Select(t => t.GetProperty("function")).ToDictionary(t => t.GetProperty("name").GetString()!);
+                Assert.Contains("inspect_pitch_curve", tools.Keys);
+                foreach (string pitch in new[] { "draw_pitch_curve", "apply_pitch_formula", "generate_smart_pitch" }) {
+                    Assert.Equal(advertised, tools.ContainsKey(pitch));
+                    if (!advertised) continue;
+                    var parameters = tools[pitch].GetProperty("parameters").GetProperty("properties");
+                    foreach (string key in new[] { "part", "track", "all", "note_indices", "dry_run" })
+                        Assert.True(parameters.TryGetProperty(key, out _), key);
+                }
                 if (advertised) {
                     using var schema = JsonDocument.Parse(spec.ParametersSchemaJson);
                     var props = schema.RootElement.GetProperty("properties");
@@ -372,6 +386,159 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
         }
 
         [Theory]
+        [InlineData("gateway/DeepSeek-V4.1-Flash", "DeepSeek V4.1 Flash", 1000000, 128000, "low", "max_tokens")]
+        [InlineData("openai/gpt-5.4-2026-03-05", "GPT-5.4", 1050000, 128000, "medium", "max_output_tokens")]
+        [InlineData("gpt-4o", "GPT-4o", 128000, 16384, null, "max_output_tokens")]
+        public async Task ModelProfilesFillDraftAndBothTransports(string id, string name, int context,
+                int output, string? effort, string parameter) {
+            var channel = new AgentModelChannel("profiles", "Profiles", TestConfiguration.Endpoint);
+            var draft = channel.CreateModelDraft(id);
+            Assert.Equal(name, draft.DisplayName);
+            Assert.Equal(context, draft.ContextWindow);
+            Assert.Equal(output, draft.MaxOutputTokens);
+            Assert.Equal(effort, draft.ReasoningEffort);
+            var roundTrip = JsonSerializer.Deserialize<AgentModelConfiguration>(JsonSerializer.Serialize(draft))!;
+            var config = channel.Resolve(roundTrip) with { ApiKey = "unit-test" };
+            var answer = parameter == "max_output_tokens" ? ResponsesAnswer : FinalAnswer;
+            var handler = Sequence(answer, answer);
+            if (parameter == "max_output_tokens") handler.Path = "/responses";
+            using var http = new HttpClient(handler);
+            using var agent = new AgentModelClient(config, http);
+            await agent.CompleteAsync([AgentMessage.User("test")], [], CancellationToken.None);
+            await HttpChatPlanner.FromConfiguration(config, http: http).PlanAsync("test", AssistantContext.Empty, CancellationToken.None);
+            Assert.Equal(2, handler.Bodies.Count);
+            foreach (var body in handler.Bodies) {
+                using var document = JsonDocument.Parse(body);
+                var root = document.RootElement;
+                Assert.Equal(id, root.GetProperty("model").GetString());
+                Assert.Equal(output, root.GetProperty(parameter).GetInt32());
+                if (parameter == "max_output_tokens") {
+                    Assert.True(root.TryGetProperty("input", out _));
+                    Assert.False(root.TryGetProperty("messages", out _));
+                    Assert.False(root.TryGetProperty("reasoning_effort", out _));
+                    Assert.Equal(effort, root.TryGetProperty("reasoning", out var obj) ? obj.GetProperty("effort").GetString() : null);
+                } else Assert.Equal(effort, root.TryGetProperty("reasoning_effort", out var sent) ? sent.GetString() : null);
+            }
+        }
+
+        const string ResponsesAnswer = """
+            {"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}],"usage":{"input_tokens":21,"output_tokens":4,"total_tokens":25}}
+            """;
+
+        [Theory]
+        [InlineData("chatgpt-4o-latest", true)]
+        [InlineData("openai/GPT-6.3-astra", true)]
+        [InlineData("gpt-5.3-codex", true)]
+        [InlineData("o3-mini", true)]
+        [InlineData("gpt-oss-20b", false)]
+        [InlineData("gpt-image-1", false)]
+        [InlineData("deepseek-v4.1-flash", false)]
+        [InlineData("alias-gpt-4o", false)]
+        public void ResponsesRoutingUsesApiIdOnly(string id, bool expected) {
+            Assert.Equal(expected, (TestConfiguration with { Model = id, DisplayName = "ChatGPT" }).UsesResponses);
+            Assert.Equal(TestConfiguration.Endpoint, AgentModelConfiguration.BaseEndpoint("https://unit.invalid/v1/responses/"));
+        }
+
+        [Fact]
+        public async Task ResponsesStreamsAndReplaysCallsWithoutDuplicateDeltas() {
+            const string events = """
+                event: response.output_text.delta
+                data: {"type":"response.output_text.delta","delta":"好"}
+
+                data: {"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"opaque-test"}}
+
+                data: {"type":"response.output_item.done","output_index":1,"item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"好"}]}}
+
+                data: {"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","name":"edit_note","call_id":"call_a","arguments":"{\"value\":2}"}}
+
+                data: {"type":"response.completed","response":{"status":"completed","output":[]}}
+
+                """;
+            var handler = new MockHandler((index, _) => Task.FromResult(index == 1
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(events + "\n", Encoding.UTF8, "text/event-stream") }
+                : Response(ResponsesAnswer))) { Path = "/responses" };
+            using var http = new HttpClient(handler);
+            using var agent = new AgentModelClient(TestConfiguration with {
+                Model = "chatgpt-4o-latest", Endpoint = TestConfiguration.Endpoint + "/chat/completions",
+                ExtraBodyJson = """{"max_tokens":1200,"stream_options":{},"input":"override","store":true}""",
+            }, http);
+            var deltas = new List<AgentStreamDelta>();
+            var tools = DelegateToolPort.Names("edit_note").Specs;
+            var first = await agent.StreamAsync([AgentMessage.User("test")], tools, deltas.Add, CancellationToken.None);
+            Assert.Equal("好", first.Text);
+            Assert.Equal(2, deltas.Count);
+            Assert.Equal(AgentStreamKind.Finished, deltas.Last().Kind);
+            Assert.Equal("call_a", Assert.Single(first.ToolCalls).Id);
+            var previous = AgentMessage.Assistant(first);
+            Assert.DoesNotContain("opaque-test", JsonSerializer.Serialize(previous));
+            var last = await agent.CompleteAsync([AgentMessage.User("test"), previous, AgentMessage.Tool("call_a", "edit_note", "ok")], tools, CancellationToken.None);
+            Assert.Equal(new AgentTokenUsage(21, 4, 25), last.Usage);
+            Assert.Equal("OK", last.Text);
+            using var body = JsonDocument.Parse(handler.Bodies[1]);
+            var root = body.RootElement;
+            Assert.False(root.GetProperty("store").GetBoolean());
+            Assert.Equal(1200, root.GetProperty("max_output_tokens").GetInt32());
+            Assert.False(root.TryGetProperty("max_tokens", out _));
+            Assert.False(root.TryGetProperty("stream_options", out _));
+            Assert.Equal("edit_note", root.GetProperty("tools")[0].GetProperty("name").GetString());
+            var input = root.GetProperty("input");
+            Assert.Equal("opaque-test", input[1].GetProperty("encrypted_content").GetString());
+            Assert.Equal("function_call", input[3].GetProperty("type").GetString());
+            Assert.Equal("function_call_output", input[4].GetProperty("type").GetString());
+            Assert.Equal("call_a", input[4].GetProperty("call_id").GetString());
+            Assert.Equal("ok", input[4].GetProperty("output").GetString());
+        }
+
+        [Fact]
+        public async Task ResponsesGatewayCanFinishWithArgumentEvents() {
+            const string events = """
+                data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call_1","name":"inspect_selection","arguments":""}}
+
+                data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{"}
+
+                data: {"type":"response.function_call_arguments.done","output_index":0,"arguments":"{}"}
+
+                data: {"type":"response.completed","response":{"status":"completed","output":[]}}
+
+                """;
+            var handler = new MockHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent(events + "\n", Encoding.UTF8, "text/event-stream"),
+            })) { Path = "/responses" };
+            using var http = new HttpClient(handler);
+            using var agent = new AgentModelClient(TestConfiguration with { Model = "gpt-5.4" }, http);
+            var turn = await agent.StreamAsync([AgentMessage.User("test")], DelegateToolPort.Names("inspect_selection").Specs,
+                _ => {}, CancellationToken.None);
+            Assert.Equal("{}", Assert.Single(turn.ToolCalls).ArgumentsJson);
+        }
+
+        [Fact]
+        public async Task ResponsesStreamNeverExecutesIncompleteToolsOrRetriesAsChat() {
+            const string partial = "data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"name\":\"edit_note\",\"call_id\":\"c\",\"arguments\":\"{}\"}}\n\ndata: [DONE]\n\n";
+            var handler = new MockHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent(partial, Encoding.UTF8, "text/event-stream"),
+            })) { Path = "/responses" };
+            using var http = new HttpClient(handler);
+            using var agent = new AgentModelClient(TestConfiguration with { Model = "gpt-5" }, http);
+            await Assert.ThrowsAsync<AgentModelException>(() => agent.StreamAsync([AgentMessage.User("test")], [], _ => {}, CancellationToken.None));
+            Assert.Single(handler.Bodies);
+        }
+
+        [Fact]
+        public void ProfilesRespectUserOverridesAndAvoidSubstringMatches() {
+            Assert.Null(AgentModelProfile.Find("unknown-gpt-5.4-image"));
+            Assert.Null(AgentModelProfile.Find("gpt-5.4-not-a-real-model"));
+            var custom = TestConfiguration with {
+                Model = "glm-5.3", DisplayName = "My GLM", ExtraBodyJson = "{\"max_tokens\":5678}",
+                ReasoningEfforts = ["high"], ReasoningEffort = "high", ContextWindow = 12000,
+            };
+            Assert.Equal(custom, AgentModelProfile.Fill(custom));
+            var preset = new AgentModelChannel("profiles", "Profiles", TestConfiguration.Endpoint);
+            var legacy = new AgentModelConfiguration("", "glm-5.3", "", true);
+            Assert.Equal(131072, preset.Resolve(legacy).MaxOutputTokens);
+            Assert.Equal(0, preset.Resolve(legacy with { ProfileConfigured = true }).MaxOutputTokens);
+        }
+
+        [Theory]
         [InlineData("LOW")]
         [InlineData("minimal")]
         [InlineData(" high ")]
@@ -392,6 +559,45 @@ namespace OpenUtau.Core.Assistant.Agents.Tests {
             var json = Newtonsoft.Json.JsonConvert.SerializeObject(defaults);
             var restored = Newtonsoft.Json.JsonConvert.DeserializeObject<OpenUtau.Core.Util.Preferences.SerializablePreferences>(json);
             Assert.Equal("high", restored!.AssistantLlmReasoningEffort);
+        }
+
+        [Fact]
+        public async Task InterleavedPitchCallsPreserveFormulaFragmentsAndRepeatedProviderLabels() {
+            const string stream = """
+                data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","type":"function","function":{"name":"apply_pitch_formula","arguments":"{\"formula\":\"p*1."}},{"index":1,"id":"b","type":"function","function":{"name":"inspect_pitch_","arguments":"{\"part\":"}}]}}]}
+
+                data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"name":"curve","arguments":"0}"}},{"index":0,"id":"a","function":{"name":"apply_pitch_formula","arguments":"4\",\"dry_run\":true}"}}]},"finish_reason":"tool_calls"}]}
+
+                data: [DONE]
+
+                """;
+            var handler = new MockHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent(stream, Encoding.UTF8, "text/event-stream"),
+            }));
+            using var http = new HttpClient(handler);
+            using var model = new AgentModelClient(TestConfiguration, http);
+            var turn = await model.StreamAsync(new[] { AgentMessage.User("检查音高") },
+                AssistantToolRegistry.Specs, _ => { }, CancellationToken.None);
+            Assert.Equal(2, turn.ToolCalls.Count);
+            Assert.Equal("a", turn.ToolCalls[0].Id);
+            Assert.Equal("apply_pitch_formula", turn.ToolCalls[0].Name);
+            Assert.Equal("""{"formula":"p*1.4","dry_run":true}""", turn.ToolCalls[0].ArgumentsJson);
+            Assert.Equal("b", turn.ToolCalls[1].Id);
+            Assert.Equal("inspect_pitch_curve", turn.ToolCalls[1].Name);
+            Assert.Equal("""{"part":0}""", turn.ToolCalls[1].ArgumentsJson);
+        }
+
+        [Fact]
+        public void PreviewPointsAreLocalAndSurviveTranscriptSerialization() {
+            var plot = new OpenUtau.Core.Editing.SmartPitchPreview(1, 35, false,
+                [new(480, 0), new(610, -35), new(959, 0)], true, 42);
+            var result = AssistantToolResult.Success("预览") with { PitchPreview = plot };
+            Assert.DoesNotContain("PitchPreview", JsonSerializer.Serialize(result));
+            var entry = AgentTranscriptItem.Create("tool_result", "预览") with { PitchPreview = plot };
+            var saved = JsonSerializer.Deserialize<AgentTranscriptItem>(JsonSerializer.Serialize(entry))!;
+            Assert.True(saved.PitchPreview!.DryRun);
+            Assert.Equal(42, saved.PitchPreview.Seed);
+            Assert.Equal(plot.Points.ToArray(), saved.PitchPreview.Points.ToArray());
         }
 
         [Fact]

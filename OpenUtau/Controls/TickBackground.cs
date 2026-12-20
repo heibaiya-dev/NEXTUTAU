@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Reactive.Disposables;
 using Avalonia;
 using Avalonia.Controls.Primitives;
 using Avalonia.Media;
@@ -91,20 +92,28 @@ namespace OpenUtau.App.Controls {
         private Pen penBeatUnit = null!;
         private Pen penDanshed = null!;
 
-        public TickBackground() {
+        private readonly CompositeDisposable subscriptions = new();
+
+        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
+            base.OnAttachedToVisualTree(e);
             RebuildPens();
-            MessageBus.Current.Listen<ThemeChangedEvent>()
+            subscriptions.Add(MessageBus.Current.Listen<ThemeChangedEvent>()
                 .Subscribe(_ => {
                     RebuildPens();
                     CoalescedInvalidate.Request(this);
-                });
-            MessageBus.Current.Listen<TickGridLinesStyleChangedEvent>()
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<TickGridLinesStyleChangedEvent>()
                 .Subscribe(_ => {
                     RebuildPens();
                     CoalescedInvalidate.Request(this);
-                });
-            MessageBus.Current.Listen<TimeAxisChangedEvent>()
-                .Subscribe(_ => CoalescedInvalidate.Request(this));
+                }));
+            subscriptions.Add(MessageBus.Current.Listen<TimeAxisChangedEvent>()
+                .Subscribe(_ => CoalescedInvalidate.Request(this)));
+        }
+
+        protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) {
+            subscriptions.Clear();
+            base.OnDetachedFromVisualTree(e);
         }
 
         void RebuildPens() {

@@ -16,21 +16,24 @@ using ReactiveUI;
 namespace OpenUtau.App.Views {
     public partial class ExpressionDefaultsPane : UserControl {
         int scrollStyleApplyGeneration;
+        IDisposable? scrollStyleSubscription;
 
         ExpressionDefaultsViewModel? Vm => DataContext as ExpressionDefaultsViewModel;
 
         public ExpressionDefaultsPane() {
             InitializeComponent();
             AttachedToVisualTree += (_, _) => {
+                scrollStyleSubscription = MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
+                    .Subscribe(_ => ScheduleApplyScrollStyle());
                 ClosePanelButton.IsVisible = IsHostedInPianoRollDock();
                 ScheduleApplyScrollStyle();
                 Vm?.RefreshStyles();
             };
             DetachedFromVisualTree += (_, _) => {
                 scrollStyleApplyGeneration++;
+                scrollStyleSubscription?.Dispose();
+                scrollStyleSubscription = null;
             };
-            MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
-                .Subscribe(_ => ScheduleApplyScrollStyle());
         }
 
         void OnProjectModePressed(object? sender, PointerPressedEventArgs e) {

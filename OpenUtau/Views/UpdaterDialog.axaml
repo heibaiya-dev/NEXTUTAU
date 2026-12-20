@@ -16,12 +16,19 @@
         <c:LunaiBrandBanner/>
       </Border>
       <TextBlock TextAlignment="Center" TextWrapping="Wrap"
-                 Text="{DynamicResource updater.description}"/>
+                 Text="{DynamicResource updater.desktop.description}"/>
     </StackPanel>
 
     <Grid Grid.Row="1" Margin="0,16,0,16" RowDefinitions="Auto,*">
-      <TextBlock TextAlignment="Center" TextWrapping="Wrap" FontWeight="Bold"
-                 Text="{Binding UpdaterStatus}"/>
+      <StackPanel Spacing="6">
+        <TextBlock TextAlignment="Center" TextWrapping="Wrap" FontWeight="Bold" Text="{Binding UpdaterStatus}"/>
+        <TextBlock HorizontalAlignment="Center" FontSize="12" Text="{Binding Mirror}"
+                   IsVisible="{Binding Mirror, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+        <CheckBox IsVisible="{Binding CanAutoCheck}" IsChecked="{Binding AutoCheck, Mode=TwoWay}"
+                  Content="{DynamicResource updater.auto}"/>
+        <CheckBox IsVisible="{Binding HasOffer}" IsChecked="{Binding SkipVersion, Mode=TwoWay}"
+                  Content="{DynamicResource updater.skip}"/>
+      </StackPanel>
       <Border Grid.Row="1" Margin="0,12,0,0" Padding="12,10"
               Background="{DynamicResource WorkspaceElevatedSurfaceBrush}"
               CornerRadius="10" MaxHeight="220"
@@ -42,9 +49,9 @@
 
     <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="20">
       <Button Width="120" Content="{DynamicResource updater.github}" Command="{Binding OnGithub}"/>
-      <Button Width="120" Content="{DynamicResource updater.update}" Command="{Binding OnUpdate}"
+      <Button MinWidth="150" Content="{Binding ActionLabel}" Command="{Binding OnUpdate}"
               IsEnabled="{Binding UpdateAvailable}"
-              FontWeight="{Binding UpdateButtonFontWeight}"/>
+              FontWeight="SemiBold"/>
     </StackPanel>
     </Grid>
   </Grid>

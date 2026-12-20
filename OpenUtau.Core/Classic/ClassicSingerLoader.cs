@@ -1,11 +1,11 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
 using OpenUtau.Core;
 using OpenUtau.Core.Ustx;
 
 namespace OpenUtau.Classic {
     public static class ClassicSingerLoader {
-        static USinger AdjustSingerType(Voicebank v) {
+        public static USinger CreateSinger(Voicebank v) {
             switch (v.SingerType) {
                 case USingerType.Enunu:
                     return new Core.Enunu.EnunuSinger(v) as USinger;
@@ -22,7 +22,7 @@ namespace OpenUtau.Classic {
             foreach (var path in PathManager.Inst.SingersPaths) {
                 var loader = new VoicebankLoader(path);
                 singers.AddRange(loader.SearchAll()
-                    .Select(AdjustSingerType));
+                    .Select(CreateSinger));
             }
             return singers;
         }

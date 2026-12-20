@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using System.Reactive.Linq;
 using Avalonia;
@@ -79,7 +80,8 @@ namespace OpenUtau.App.ViewModels {
         }
     }
 
-    public partial class TracksViewModel : ViewModelBase, ICmdSubscriber {
+    public partial class TracksViewModel : ViewModelBase, ICmdSubscriber, IDisposable {
+        private readonly System.Reactive.Disposables.CompositeDisposable subscriptions = new();
         public UProject Project => DocManager.Inst.Project;
         [Reactive] public partial Rect Bounds { get; set; }
         public int TickCount => Math.Max(Project.timeAxis.BarBeatToTickPos(32, 0), Project.EndTick + 23040);
@@ -114,7 +116,12 @@ namespace OpenUtau.App.ViewModels {
             }
         }
 
+        (bool playing, bool range, bool modern)? lastHighlightState;
+
         public void RefreshPlaybackHighlightVisibility() {
+            var state = (PlaybackManager.Inst.PlayingMaster, HasRangeSelection, UseModernPlayhead);
+            if (lastHighlightState == state) return;
+            lastHighlightState = state;
             this.RaisePropertyChanged(nameof(ShowPlaybackBarHighlight));
             this.RaisePropertyChanged(nameof(ShowClassicPlayPosMarker));
             this.RaisePropertyChanged(nameof(ShowModernPlayPosMarker));
@@ -129,10 +136,12 @@ namespace OpenUtau.App.ViewModels {
         [Reactive] public partial double PianoRollViewTickOffset { get; set; }
         /// <summary>Piano roll viewport width in part-local ticks.</summary>
         [Reactive] public partial double PianoRollViewViewportTicks { get; set; }
-        public double ViewportTicks => viewportTicks.Value;
-        public double ViewportTracks => viewportTracks.Value;
-        public double SmallChangeX => smallChangeX.Value;
-        public double SmallChangeY => smallChangeY.Value;
+        // Geometry is read synchronously while zooming around the pointer. Keep it
+        // derived from the current scale rather than a separate observable cache.
+        public double ViewportTicks => TickWidth > 0 ? Bounds.Width / TickWidth : 0;
+        public double ViewportTracks => TrackHeight > 0 ? Bounds.Height / TrackHeight : 0;
+        public double SmallChangeX => ViewportTicks / 8;
+        public double SmallChangeY => ViewportTracks / 8;
         public double HScrollBarMax => Math.Max(0, TickCount - ViewportTicks);
         public double VScrollBarMax => Math.Max(0, TrackCount - ViewportTracks);
         public ObservableCollectionExtended<UPart> Parts { get; } = new ObservableCollectionExtended<UPart>();
@@ -151,73 +160,84 @@ namespace OpenUtau.App.ViewModels {
         // These values could be better named so as to make the code more readable.
         private double playPosXToTickOffset => Bounds.Width != 0 ? ViewportTicks / Bounds.Width : 0;
 
-        private readonly ObservableAsPropertyHelper<double> viewportTicks;
-        private readonly ObservableAsPropertyHelper<double> viewportTracks;
-        private readonly ObservableAsPropertyHelper<double> smallChangeX;
-        private readonly ObservableAsPropertyHelper<double> smallChangeY;
-
         public readonly List<UPart> SelectedParts = new List<UPart>();
         public readonly List<UTrack> SelectedTracks = new List<UTrack>();
         private readonly HashSet<UPart> TempSelectedParts = new HashSet<UPart>();
 
         public TracksViewModel() {
-            viewportTicks = this.WhenAnyValue(x => x.Bounds, x => x.TickWidth)
-                .Select(v => v.Item1.Width / v.Item2)
-                .ToProperty(this, x => x.ViewportTicks);
-            viewportTracks = this.WhenAnyValue(x => x.Bounds, x => x.TrackHeight)
-                .Select(v => v.Item1.Height / v.Item2)
-                .ToProperty(this, x => x.ViewportTracks);
-            smallChangeX = this.WhenAnyValue(x => x.ViewportTicks)
-                .Select(w => w / 8)
-                .ToProperty(this, x => x.SmallChangeX);
-            smallChangeY = this.WhenAnyValue(x => x.ViewportTracks)
-                .Select(h => h / 8)
-                .ToProperty(this, x => x.SmallChangeY);
-            this.WhenAnyValue(x => x.Bounds)
-                .Subscribe(_ => {
-                    OnXZoomed(new Point(), 0);
-                    OnYZoomed(new Point(), 0);
-                });
-
-            this.WhenAnyValue(x => x.TickWidth)
-                .Subscribe(tickWidth => {
-                    UpdateSnapDiv();
-                    SetPlayPos(DocManager.Inst.playPosTick, false);
-                });
-            this.WhenAnyValue(x => x.TickOffset)
-                .Subscribe(tickOffset => {
-                    SetPlayPos(DocManager.Inst.playPosTick, false);
-                });
-
             TickWidth = ViewConstants.TickWidthDefault;
             TrackHeight = ViewConstants.TrackHeightDefault;
-            Notify();
+            UseModernPlayhead = Preferences.Default.UseModernPlayhead;
+            UpdateSnapDiv();
+            SetPlayPos(DocManager.Inst.playPosTick, false);
+            PropertyChanged += OnGeometryChanged;
 
-            MessageBus.Current.Listen<PianoRollOpenPartChangedEvent>()
+            subscriptions.Add(MessageBus.Current.Listen<PianoRollOpenPartChangedEvent>()
                 .Subscribe(e => {
                     PianoRollOpenPart = e.Part;
                     PianoRollHighlightTrackNo = e.Part != null && e.Part.trackNo >= 0
                         ? e.Part.trackNo
                         : -1;
-                });
+                }));
 
-            MessageBus.Current.Listen<PianoRollViewportChangedEvent>()
+            subscriptions.Add(MessageBus.Current.Listen<PianoRollViewportChangedEvent>()
                 .Subscribe(e => {
                     PianoRollViewTickOffset = e.TickOffset;
                     PianoRollViewViewportTicks = e.ViewportTicks;
-                });
+                }));
 
-            UseModernPlayhead = Preferences.Default.UseModernPlayhead;
-            MessageBus.Current.Listen<NotesViewModel.PlayheadModeChangedEvent>()
+            subscriptions.Add(MessageBus.Current.Listen<NotesViewModel.PlayheadModeChangedEvent>()
                 .Subscribe(e => {
                     UseModernPlayhead = e.UseModernPlayhead;
-                    this.RaisePropertyChanged(nameof(ShowClassicPlayPosMarker));
-                    this.RaisePropertyChanged(nameof(ShowModernPlayPosMarker));
-                    RefreshPlaybackHighlightVisibility();
                     SetPlayPos(DocManager.Inst.playPosTick, false);
-                });
+                }));
 
             DocManager.Inst.AddSubscriber(this);
+        }
+
+        public void Dispose() {
+            PropertyChanged -= OnGeometryChanged;
+            subscriptions.Dispose();
+            DocManager.Inst.RemoveSubscriber(this);
+        }
+
+        private void OnGeometryChanged(object? sender, PropertyChangedEventArgs e) {
+            switch (e.PropertyName) {
+                case nameof(Bounds):
+                    // Resizing may also change scale to fit the project. In that case
+                    // the nested scale notification already refreshed that axis.
+                    double width = TickWidth, height = TrackHeight;
+                    OnXZoomed(default, 0);
+                    SetTrackHeight(height);
+                    if (width == TickWidth) NotifyHorizontal();
+                    if (height == TrackHeight) NotifyVertical();
+                    break;
+                case nameof(TickWidth):
+                    if (TickWidth > 0) {
+                        UpdateSnapDiv();
+                        SetPlayPos(DocManager.Inst.playPosTick, false);
+                    }
+                    NotifyHorizontal();
+                    break;
+                case nameof(TrackHeight):
+                    NotifyVertical();
+                    break;
+                case nameof(TickOffset):
+                    SetPlayPos(DocManager.Inst.playPosTick, false);
+                    break;
+            }
+        }
+
+        private void NotifyHorizontal() {
+            this.RaisePropertyChanged(nameof(ViewportTicks));
+            this.RaisePropertyChanged(nameof(SmallChangeX));
+            this.RaisePropertyChanged(nameof(HScrollBarMax));
+        }
+
+        private void NotifyVertical() {
+            this.RaisePropertyChanged(nameof(ViewportTracks));
+            this.RaisePropertyChanged(nameof(SmallChangeY));
+            this.RaisePropertyChanged(nameof(VScrollBarMax));
         }
 
         private void UpdateSnapDiv() {
@@ -249,7 +269,6 @@ namespace OpenUtau.App.ViewModels {
                     ? center - position.X * ViewportTicks
                     : TickOffset;
             TickOffset = Math.Clamp(tickOffset, 0, HScrollBarMax);
-            Notify();
         }
 
         public void OnYZoomed(Point position, double delta) {
@@ -261,16 +280,13 @@ namespace OpenUtau.App.ViewModels {
             trackHeight = Math.Max(trackHeight, TrackCount);
             TrackHeight = trackHeight;
             TrackOffset = Math.Clamp(TrackOffset, 0, VScrollBarMax);
-            Notify();
         }
 
         private void Notify() {
             this.RaisePropertyChanged(nameof(TickCount));
             this.RaisePropertyChanged(nameof(HScrollBarMax));
-            this.RaisePropertyChanged(nameof(ViewportTicks));
             this.RaisePropertyChanged(nameof(TrackCount));
             this.RaisePropertyChanged(nameof(VScrollBarMax));
-            this.RaisePropertyChanged(nameof(ViewportTracks));
         }
 
         public int PointToTick(Point point) {
@@ -504,7 +520,7 @@ namespace OpenUtau.App.ViewModels {
             PlayPosWaitingRendering = waitingRendering;
             PlayPosX = TickTrackToPoint(tick, 0).X;
             UpdateHighlight();
-            this.RaisePropertyChanged(nameof(ShowThinPlayPosLine));
+            RefreshPlaybackHighlightVisibility();
         }
 
         private void UpdateHighlight() {
@@ -589,6 +605,8 @@ namespace OpenUtau.App.ViewModels {
                     if (!setPlayPosTick.pause || Preferences.Default.LockStartTime == 1) {
                         MaybeAutoScroll();
                     }
+                    // Moving the cursor does not resize the project or either viewport.
+                    return;
                 } else if (cmd is SetRangeSelectionNotification) {
                     UpdateHighlight();
                     RefreshPlaybackHighlightVisibility();
@@ -614,6 +632,7 @@ namespace OpenUtau.App.ViewModels {
 
         private void AutoScroll() {
             double scrollDelta = GetScrollValueDelta();
+            if (scrollDelta == 0 && TickOffset == 0) return;
             TickOffset = Math.Clamp(TickOffset + scrollDelta, 0, HScrollBarMax);
         }
 

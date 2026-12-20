@@ -23,13 +23,42 @@ namespace OpenUtau.App.Views {
             AgentModelCatalog.MigrateChannelsIfPossible();
             AgentModelCatalog.ImportShippedProviderPreset();
             CandidatesList.ItemsSource = candidates;
+            Yegou.SessionChanged += () => { SaveSlots(); Refresh(); };
+            Yegou.Changed += () => UseYegouButton.IsEnabled = Yegou.Ready;
+            Yegou.AutoUseRequested += () => {
+                if (!AgentModelCatalog.Models.Any(m => m.IsValid)) ActivateYegou();
+            };
+            SyncStatus.Text = AgentModelSync.Status;
+            AgentModelSync.Updated += UpdateSyncStatus;
+            Closed += (_, _) => {
+                AgentModelSync.Updated -= UpdateSyncStatus;
+                Yegou.Clear();
+            };
             Refresh();
         }
+        void UpdateSyncStatus() => Avalonia.Threading.Dispatcher.UIThread.Post(() => SyncStatus.Text = AgentModelSync.Status);
+        void OpenYegou(object? sender, RoutedEventArgs e) => Yegou.RefreshSession();
+        void CloseYegou(object? sender, RoutedEventArgs e) => Yegou.Clear();
+        void SaveYegou(object? sender, RoutedEventArgs e) => ActivateYegou();
+        void ActivateYegou() {
+            try {
+                SaveSlots();
+                var model = Yegou.Selection(save: true);
+                if (AgentModelCatalog.Select(model.Id) == null) throw new ArgumentException("请检查分组和模型。");
+                YegouSection.IsExpanded = false;
+                Refresh();
+                ServiceStatus.Text = $"已自动配置野狗 API，默认使用 {model.Name}。";
+            } catch (ArgumentException error) { ServiceStatus.Text = error.Message; }
+            catch (Exception) { ServiceStatus.Text = "无法保存，请检查系统密钥保护和本地设置目录。"; }
+        }
+        static string ChannelStatus(AgentModelChannel ch) => !ch.Enabled ? "已禁用"
+            : YegouApi.IsManaged(ch) ? YegouApi.IsConnectedChannel(ch) ? "账号已授权" : "请连接对应的野狗 API 账号"
+            : ch.AllowAnonymous ? "无需密钥" : ch.HasKey ? "已配置密钥" : "缺少密钥";
         void Refresh() {
             var models = AgentModelCatalog.Models;
             var channels = AgentModelCatalog.Channels;
             ChannelList.ItemsSource = channels.Select((ch, i) => new ChannelRow(ch.Id, ch.Name, ch.Endpoint, ch.Enabled,
-                $"{models.Count(m => m.ChannelId == ch.Id)} 个模型 · " + (!ch.Enabled ? "已禁用" : ch.AllowAnonymous ? "无需密钥" : ch.HasKey ? "已配置密钥" : "缺少密钥"),
+                $"{models.Count(m => m.ChannelId == ch.Id)} 个模型 · " + ChannelStatus(ch),
                 i > 0, i < channels.Count - 1)).ToArray();
             EmptyChannels.IsVisible = channels.Count == 0;
             LegacyList.ItemsSource = models.Where(model => string.IsNullOrEmpty(model.ChannelId)).ToArray();

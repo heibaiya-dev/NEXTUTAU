@@ -1,7 +1,6 @@
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -31,6 +30,13 @@ namespace OpenUtau.UiTest {
         static Point Center(Control control, TopLevel window) =>
             control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
 
+        static void OpenGraphs(ExpressionsDialog window) {
+            var tab = window.FindControl<TabItem>("GraphsTab")!;
+            window.FindControl<TabControl>("Tabs")!.SelectedItem = tab;
+            HeadlessUi.Flush();
+            Assert.True(tab.IsSelected);
+        }
+
         static void Drag(Window window, Point from, Point to) {
             window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
             HeadlessUi.Flush();
@@ -54,8 +60,7 @@ namespace OpenUtau.UiTest {
                 HeadlessUi.Flush();
                 HeadlessUi.SaveScreenshot(window, "ExpressionsTab");
                 // The graphs share the expressions window, on their own tab.
-                window.FindControl<TabStrip>("Tabs")!.SelectedIndex = 2;
-                HeadlessUi.Flush();
+                OpenGraphs(window);
                 var editor = window.FindControl<ExpressionGraphEditor>("GraphEditor")!;
                 var canvas = editor.FindControl<ExpressionGraphCanvas>("Canvas")!;
                 var status = editor.FindControl<TextBlock>("Status")!;
@@ -140,8 +145,7 @@ namespace OpenUtau.UiTest {
             var window = new ExpressionsDialog { Width = 1100, Height = 640 };
             try {
                 window.Show();
-                window.FindControl<TabStrip>("Tabs")!.SelectedIndex = 2;
-                HeadlessUi.Flush();
+                OpenGraphs(window);
                 var editor = window.FindControl<ExpressionGraphEditor>("GraphEditor")!;
                 var canvas = editor.FindControl<ExpressionGraphCanvas>("Canvas")!;
                 var status = editor.FindControl<TextBlock>("Status")!;
@@ -174,7 +178,7 @@ namespace OpenUtau.UiTest {
             var window = new ExpressionsDialog { Width = 1100, Height = 640 };
             try {
                 window.Show();
-                window.FindControl<TabStrip>("Tabs")!.SelectedIndex = 2;
+                OpenGraphs(window);
                 ExpressionGraphEdits.Apply(project, draft => {
                     var graph = new UExpressionGraph { id = "g", name = "Rate", renderer = Renderers.WORLDLINE_R2 };
                     var node = new UGraphNode { id = 1, type = GraphNodeTypes.Slew };
@@ -235,7 +239,8 @@ namespace OpenUtau.UiTest {
                 dialog.Show();
                 HeadlessUi.Flush();
                 // The renderer's default, then the graphs made for this renderer only.
-                var box = dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.IsVisible);
+                var box = dialog.FindControl<ComboBox>("GraphBox")!;
+                Assert.True(box.IsEffectivelyVisible);
                 Assert.Equal(new[] { $"{ThemeManagerString("tracks.expressiongraph.default")} (Graph A)", "Graph A", "Graph B" },
                     box.Items.Select(i => i!.ToString()));
                 Assert.Equal(0, box.SelectedIndex);

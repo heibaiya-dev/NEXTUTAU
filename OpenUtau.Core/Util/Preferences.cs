@@ -420,8 +420,12 @@ namespace OpenUtau.Core.Util {
             public string? SortingOrder = null;
             public List<string> RecentFiles = new List<string>();
             public string SkipUpdate = string.Empty;
+            public bool CheckForUpdatesOnStartup = true;
             public string AdditionalSingerPath = string.Empty;
             public bool InstallToAdditionalSingersPath = true;
+            // Independent opt-in. The provider and credentials stay in the shared model catalog.
+            public PhonemizerExtension.PhonemizerExtensionMode PhonemizerExtensionMode;
+            public string PhonemizerExtensionModelId = string.Empty;
             // NEXTUTAU Agents：可选的 OpenAI 兼容大模型。Key 仅存本机用户配置。
             public bool AssistantUseLlm = false;
             public string AssistantLlmEndpoint = string.Empty;
@@ -763,6 +767,7 @@ namespace OpenUtau.Core.Util {
 errors.txt
 ";
             public string RecoveryPath = string.Empty;
+            public bool WelcomeGuideCompleted;
             public bool DetachPianoRoll = false;
 
             /// <summary>Connect DAW plugin instances as soon as they are advertised.</summary>

@@ -24,6 +24,13 @@ namespace OpenUtau.App.Views {
             Close();
         }
 
+        async void DownloadAlgorithm(object? sender, RoutedEventArgs e) {
+            if (DataContext is not TranscribeViewModel vm || sender is not Button { Tag: string id }) return;
+            if (!await ModelResourcePrompt.EnsureAsync(this, [id]) || !IsVisible) return;
+            vm.RefreshAlgorithms();
+            vm.SelectedAlgorithm = id == "some" ? TranscribeAlgorithm.SOME : TranscribeAlgorithm.GAME;
+        }
+
         void OnRmvpeRowPressed(object? sender, PointerPressedEventArgs e) {
             e.Handled = true;
             _ = HandleRmvpeRowClick();

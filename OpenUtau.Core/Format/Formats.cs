@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -133,7 +134,9 @@ namespace OpenUtau.Core.Format {
             UProject project = ReadProject(files);
             if (project != null) {
                 string originalPath = project.FilePath.Replace("-autosave.ustx", ".ustx").Replace("-backup.ustx", ".ustx");
-                if (File.Exists(originalPath)) {
+                // The crash copy can be the only surviving version. Save recovered edits
+                // under a new name and leave both the copy and the original untouched.
+                if (!project.FilePath.EndsWith(Util.CrashRecovery.Suffix, StringComparison.OrdinalIgnoreCase) && File.Exists(originalPath)) {
                     project.FilePath = originalPath;
                 } else {
                     project.FilePath = string.Empty;

@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
+using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using OpenUtau.Core;
@@ -20,59 +20,19 @@ namespace OpenUtau.App.Views {
         CancellationTokenSource? assistantMotionCancellation;
         bool assistantOpen;
 
-        void OnAssistantEditCompleted(IReadOnlyList<UCommand> commands, JsonElement arguments) {
-            if (!AssistantPanel.TrackAssistantEdits || viewModel.Page != 1) return;
-            var project = DocManager.Inst.Project;
-            int? requestedTick = arguments.ValueKind == JsonValueKind.Object
-                && arguments.TryGetProperty("start_tick", out var tick) && tick.ValueKind == JsonValueKind.Number
-                && tick.TryGetInt32(out int start) ? start : null;
-            var targets = commands.Select(command => {
-                var part = command is ReplacePartCommand replacement ? replacement.newPart as UVoicePart
-                    : (command.Impact.Part ?? (command as PartCommand)?.part) as UVoicePart;
-                IEnumerable<UNote> notes = command switch {
-                    NoteCommand edit => edit.Notes,
-                    SetNotesSameExpressionCommand edit => edit.notes,
-                    SetPhonemeExpressionCommand edit => edit.phoneme.Parent is UNote parent ? new[] { parent } : Array.Empty<UNote>(),
-                    ExpCommand { Note: UNote note } => new[] { note },
-                    _ => Array.Empty<UNote>(),
-                };
-                return (Part: part, Notes: notes, Tick: (command as ExpCommand)?.EditStartTick);
-            }).Where(edit => edit.Part != null && project.parts.Contains(edit.Part))
-                .GroupBy(edit => edit.Part!).Select(group => {
-                    // Keep the position of deleted notes too, so we can show their former location.
-                    var editedNotes = group.SelectMany(edit => edit.Notes).OrderBy(n => n.position).ToArray();
-                    int? editTick = group.Select(edit => edit.Tick).Min();
-                    int targetTick = editedNotes.FirstOrDefault()?.position ?? editTick ?? requestedTick ?? 0;
-                    var note = editedNotes.FirstOrDefault(group.Key.notes.Contains);
-                    if (note == null && (editedNotes.Length != 0 || editTick != null || requestedTick != null)) {
-                        note = group.Key.notes.FirstOrDefault(n => n.position <= targetTick && targetTick < n.End)
-                            ?? group.Key.notes.MinBy(n => Math.Abs((long)n.position - targetTick));
-                    }
-                    return (Part: group.Key, Tick: targetTick, Note: note);
-                }).ToArray();
-            if (targets.Length == 0) return;
-            Dispatcher.UIThread.Post(() => {
-                if (!AssistantPanel.TrackAssistantEdits || viewModel.Page != 1 || !ReferenceEquals(project, DocManager.Inst.Project)) return;
-                for (int i = 0; i < targets.Length; i++) {
-                    var (part, at, note) = targets[i];
-                    var notes = OpenPianoRoll(part, part.position + at, detached: true, maximize: true,
-                        activate: i == targets.Length - 1)?.ViewModel.NotesViewModel;
-                    if (notes == null) continue;
-                    // Wait for maximized bounds before centering in the editor viewport.
-                    Dispatcher.UIThread.Post(() => {
-                        if (!ReferenceEquals(notes.Part, part)) return;
-                        if (note != null && part.notes.Contains(note)) {
-                            notes.SelectNote(note);
-                            notes.FocusNote(note);
-                        } else {
-                            notes.TickOffset = notes.ClampTickOffset(at - notes.ViewportTicks / 2);
-                        }
-                    }, DispatcherPriority.Background);
-                }
-            }, DispatcherPriority.Normal);
+        void SizeDockedAssistant(double width) {
+            if (tracking != null) return;
+            bool overlay = width < 960;
+            Grid.SetColumn(AssistantPanel, overlay ? 0 : 1);
+            Grid.SetColumnSpan(AssistantPanel, overlay ? 2 : 1);
+            AssistantPanel.Width = Math.Clamp(width - 12, 0, 460);
         }
 
         async void OnToggleAssistantSidebar(object? sender, RoutedEventArgs args) {
+            if (tracking != null) {
+                tracking.BringForward();
+                return;
+            }
             await SetAssistantSidebarVisibleAsync(!assistantOpen);
         }
 
@@ -82,6 +42,7 @@ namespace OpenUtau.App.Views {
 
         async void OnAssistantQuestionRequested(object? sender, EventArgs e) {
             await SetAssistantSidebarVisibleAsync(true);
+            tracking?.BringForward();
         }
 
         public async void AddPianoRollNotesToAssistant(UVoicePart part, IReadOnlyList<UNote> notes) {
@@ -94,7 +55,8 @@ namespace OpenUtau.App.Views {
             await SetAssistantSidebarVisibleAsync(true);
             if (!assistantOpen || !ReferenceEquals(project, DocManager.Inst.Project) || !project.parts.Contains(part)) return;
             AssistantPanel.ViewModel.Chat.AttachNotes(new AssistantContext { Project = project, Part = part, SelectedNotes = selected });
-            Activate();
+            if (tracking != null) tracking.BringForward();
+            else Activate();
             AssistantPanel.FocusInput();
         }
 
@@ -102,6 +64,7 @@ namespace OpenUtau.App.Views {
             if ((show && viewModel.Page != 1) || assistantOpen == show) {
                 return;
             }
+            if (!show) StopTracking();
             assistantOpen = show;
             AssistantToggleButton.Classes.Set("active", show);
             double x = AssistantPanel.IsVisible ? FluentMotion.EnsureTransform(AssistantPanel).X : 20;
@@ -113,6 +76,8 @@ namespace OpenUtau.App.Views {
             assistantMotionCancellation = cancellation;
             try {
                 if (show) {
+                    AssistantPanel.ViewModel.Chat.RefreshContext = RefreshAssistantContext;
+                    AssistantPanel.ViewModel.Chat.RefreshModelStatus();
                     AssistantPanel.IsVisible = true;
                     RefreshAssistantContext();
                     StartAssistantContextPump();
@@ -142,13 +107,14 @@ namespace OpenUtau.App.Views {
         }
 
         void HideAssistantImmediately() {
+            StopTracking();
             assistantMotionCancellation?.Cancel();
             assistantContextPump?.Stop();
             assistantOpen = false;
             AssistantToggleButton.Classes.Set("active", false);
             AssistantPanel.IsVisible = false;
             AssistantPanel.Opacity = 0;
-            AssistantPanel.ViewModel.Transcribe.Cancel();
+            if (AssistantPanel.HasContent) AssistantPanel.ViewModel.Transcribe.Cancel();
         }
 
         /// <summary>

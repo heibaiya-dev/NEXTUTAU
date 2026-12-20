@@ -11,6 +11,7 @@ namespace OpenUtau.App.Controls {
             var target = notes.Selection.IsEmpty ? part.notes.ToArray() : notes.Selection.ToArray();
             if (await new SmartPitchDialog(notes.Project, part, target).ShowDialog<bool>(RootWindow)) {
                 notes.ShowPitch = true;
+                notes.ShowFinalPitch = true;
             }
         }
     }

@@ -69,7 +69,7 @@ namespace OpenUtau.App.ViewModels {
             public ObservableCollectionExtended<LogEvent> LogEvents =
                 new ObservableCollectionExtended<LogEvent>();
 
-            private bool reverseLogOrder = Preferences.Default.ReverseLogOrder;
+            private bool reverseLogOrder;
 
             public void ReverseOrder() {
                 if (!reverseLogOrder) {

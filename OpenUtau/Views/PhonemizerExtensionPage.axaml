@@ -1,0 +1,75 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:OpenUtau.App.Controls"
+             x:Class="OpenUtau.App.Views.PhonemizerExtensionPage">
+  <UserControl.Styles>
+    <Style Selector="TextBlock.heading">
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style Selector="TextBlock.note">
+      <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="LineSpacing" Value="2"/>
+    </Style>
+    <Style Selector="ComboBox.workspacePanelCombo">
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="MaxDropDownHeight" Value="300"/>
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="MinHeight" Value="34"/>
+    </Style>
+  </UserControl.Styles>
+
+  <!-- PreferencesDialog owns the heading and scroll viewer. -->
+  <StackPanel Spacing="16" Margin="0,0,0,8">
+    <StackPanel Spacing="6">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <TextBlock Classes="heading" Text="AI 补音模式"/>
+        <c:WorkspacePanelComboBox x:Name="ModeBox" Grid.Column="1" Width="126" Classes="workspacePanelCombo"
+                                  AutomationProperties.Name="AI 补音模式" SelectionChanged="OnSelectionChanged">
+          <ComboBoxItem Content="关闭"/>
+          <ComboBoxItem Content="正常"/>
+          <ComboBoxItem Content="活跃"/>
+        </c:WorkspacePanelComboBox>
+      </Grid>
+      <TextBlock Classes="note" Text="正常模式只补整词缺失、返回为空或报错的音符。活跃模式还会逐个补齐缺失的音素，保留已有发音和时间位置。"/>
+      <TextBlock Classes="note" Text="优先查找当前声库的发音，跳过手动注音，不修改歌词。日语 VCV 缺音时，会结合前音韵尾匹配中文单字和混合采样别名。"/>
+    </StackPanel>
+
+    <StackPanel Spacing="7">
+      <TextBlock Classes="heading" Text="补音模型"/>
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <c:WorkspacePanelComboBox x:Name="ModelBox" Classes="workspacePanelCombo" HorizontalAlignment="Stretch"
+                                  AutomationProperties.Name="补音模型" SelectionChanged="OnSelectionChanged">
+          <ComboBox.ItemTemplate>
+            <DataTemplate>
+              <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Label}"/>
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </c:WorkspacePanelComboBox>
+        <Button x:Name="ManageModelsButton" Grid.Column="1" Content="管理模型…" Click="OnManageModels"/>
+      </Grid>
+      <TextBlock x:Name="ModelStatus" Classes="note"/>
+      <Border Padding="10,5" Margin="0,2,0,0" BorderThickness="3,0,0,0" BorderBrush="{DynamicResource FluentAccentBrush}">
+        <TextBlock TextWrapping="Wrap" LineSpacing="2"
+                   Text="开启后，若本地找不到发音，会自动向所选模型发送该音符的歌词、音素器标签和语言、候选发音。日语 VCV 还会提供相邻前音的末元音，活跃模式会发送本音符已命中的音素。不会上传工程文件或音频。"/>
+      </Border>
+    </StackPanel>
+
+    <Border BorderBrush="{DynamicResource FluentControlStrokeBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+      <StackPanel Spacing="6">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <StackPanel Spacing="4">
+            <TextBlock Classes="heading" Text="本地缓存"/>
+            <TextBlock x:Name="CacheStatus" TextWrapping="Wrap"/>
+          </StackPanel>
+          <Button x:Name="ClearCacheButton" Grid.Column="1" VerticalAlignment="Center" Content="清空缓存" Click="OnClearCache"/>
+        </Grid>
+        <TextBlock Classes="note" Text="仅保存通过声库校验的发音，按声库、音素器、歌词和模型区分。清空时会取消待处理请求。"/>
+        <TextBlock x:Name="OutcomeText" Classes="note" IsVisible="False"/>
+      </StackPanel>
+    </Border>
+  </StackPanel>
+</UserControl>

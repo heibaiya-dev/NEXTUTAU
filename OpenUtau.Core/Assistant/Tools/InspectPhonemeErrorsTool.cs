@@ -34,6 +34,9 @@ namespace OpenUtau.Core.Assistant.Tools {
                 throw new AssistantToolException("指定的声乐片段不在该轨道上。");
 
             var errors = new List<PhonemeError>();
+            // A project or track scan has no specific piano roll to follow.
+            var capture = partIndex.HasValue ? AssistantPartActivityCapture.Current : null;
+            var errorNotes = capture == null ? null : new List<UNote>();
             int total = 0, checkedParts = 0, pendingParts = 0, noPhonemeParts = 0;
             for (int i = 0; i < project.parts.Count; i++) {
                 if ((partIndex.HasValue && i != partIndex) || project.parts[i] is not UVoicePart voice
@@ -53,6 +56,7 @@ namespace OpenUtau.Core.Assistant.Tools {
                     if (!phoneme.Error) continue;
                     int errorIndex = total++;
                     if (errorIndex < offset || errors.Count >= limit) continue;
+                    if (phoneme.Parent != null) errorNotes?.Add(phoneme.Parent);
                     noteIndices ??= ToolContext.OrderedNotes(voice).Select((note, index) => (note, index))
                         .ToDictionary(item => item.note, item => item.index);
                     int? noteIndex = phoneme.Parent != null && noteIndices.TryGetValue(phoneme.Parent, out int index) ? index : null;
@@ -72,6 +76,7 @@ namespace OpenUtau.Core.Assistant.Tools {
                         error?.GetType().Name, message, cause != error ? cause?.Message : null));
                 }
             }
+            if (partIndex is int target) capture?.Read((UVoicePart)project.parts[target], errorNotes!, errors.FirstOrDefault()?.part_tick);
             string summary = checkedParts == 0 ? "没有可检查的已生成音素。"
                 : $"已检查 {checkedParts} 个声乐片段，发现 {total} 个错误音素，本页 {errors.Count} 个。";
             if (pendingParts > 0) summary += $" {pendingParts} 个片段仍在更新音素，请稍后复查。";

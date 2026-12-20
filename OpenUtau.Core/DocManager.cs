@@ -87,9 +87,6 @@ namespace OpenUtau.Core {
         public List<Type> ExternalBatchEditTypes { get; private set; } = new List<Type>();
 
         public void Initialize(Thread mainThread, TaskScheduler mainScheduler) {
-            AppDomain.CurrentDomain.UnhandledException += new UnhandledExceptionEventHandler((sender, args) => {
-                CrashSave();
-            });
             SearchAllPlugins();
             SearchAllLegacyPlugins();
             this.mainThread = mainThread;
@@ -171,6 +168,7 @@ namespace OpenUtau.Core {
             }
             foreach (var type in GetType().Assembly.GetExportedTypes()) {
                 if (!type.IsAbstract && type.IsSubclassOf(typeof(Phonemizer))) {
+                    if (type == typeof(DiffSinger.DiffSingerPolishPhonemizer) && PhonemizerFactory.Get(type.FullName!) != null) continue;
                     PhonemizerFactory.Get(type);
                 }
             }
@@ -262,31 +260,6 @@ namespace OpenUtau.Core {
             }
         }
 
-
-        private void CrashSave() {
-            try {
-                if (Project == null) {
-                    Log.Warning("Crash save project is null.");
-                    return;
-                }
-                bool untitled = string.IsNullOrEmpty(Project.FilePath);
-                if (untitled) {
-                    Directory.CreateDirectory(PathManager.Inst.BackupsPath);
-                }
-                string dir = untitled
-                    ? PathManager.Inst.BackupsPath
-                    : Path.GetDirectoryName(Project.FilePath) ?? string.Empty;
-                string filename = untitled
-                    ? "Untitled"
-                    : Path.GetFileNameWithoutExtension(Project.FilePath);
-                string backup = Path.Join(dir, filename + "-backup.ustx");
-                Log.Information($"Saving backup {backup}.");
-                Format.Ustx.AutoSave(backup, Project);
-                Log.Information($"Saved backup {backup}.");
-            } catch (Exception e) {
-                Log.Error(e, "Save backup failed.");
-            }
-        }
 
         // Every validate path: rebuild derived data, release unused singers,
         // mark the render projections stale.
@@ -477,6 +450,14 @@ namespace OpenUtau.Core {
                     }
                 } else if (cmd is SingersChangedNotification) {
                     SingerManager.Inst.SearchAllSingers();
+                    bool refreshNu = false;
+                    foreach (var track in Project.tracks) {
+                        if (track.NuSingerId != null) {
+                            track.OnSingerRefreshed();
+                            refreshNu = true;
+                        }
+                    }
+                    if (refreshNu) ValidateAndRefresh();
                     SingerManager.Inst.ReleaseSingersNotInUse(Project);
                 } else if (cmd is PackagesChangedNotification) {
                     ReloadJsPhonemizers();
@@ -728,32 +709,32 @@ namespace OpenUtau.Core {
         # region Command Subscribers
 
         private readonly object lockObj = new object();
-        private readonly List<ICmdSubscriber> subscribers = new List<ICmdSubscriber>();
+        // Subscriptions change when a view opens or closes. Playback and editing can publish
+        // hundreds of notifications a second, so share an immutable snapshot between changes.
+        private volatile ICmdSubscriber[] subscribers = [];
 
         public void AddSubscriber(ICmdSubscriber sub) {
             lock (lockObj) {
                 if (!subscribers.Contains(sub)) {
-                    subscribers.Add(sub);
+                    subscribers = [.. subscribers, sub];
                 }
             }
         }
 
         public void RemoveSubscriber(ICmdSubscriber sub) {
             lock (lockObj) {
-                if (subscribers.Contains(sub)) {
-                    subscribers.Remove(sub);
+                int index = Array.IndexOf(subscribers, sub);
+                if (index >= 0) {
+                    var next = new ICmdSubscriber[subscribers.Length - 1];
+                    Array.Copy(subscribers, next, index);
+                    Array.Copy(subscribers, index + 1, next, index, next.Length - index);
+                    subscribers = next;
                 }
             }
         }
 
         private void Publish(UCommand cmd, bool isUndo = false) {
-            // Snapshot under lock, notify outside — avoids holding lockObj during UI work
-            // and reduces re-entrancy stalls when a subscriber calls Add/RemoveSubscriber.
-            ICmdSubscriber[] snapshot;
-            lock (lockObj) {
-                snapshot = subscribers.ToArray();
-            }
-            foreach (var sub in snapshot) {
+            foreach (var sub in subscribers) {
                 sub.OnNext(cmd, isUndo);
             }
         }

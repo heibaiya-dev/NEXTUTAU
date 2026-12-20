@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -8,6 +8,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.25.0" />
     <PackageReference Include="BunLabs.NAudio.Flac" Version="2.0.1" />
     <PackageReference Include="Concentus.OggFile" Version="1.0.6" />
     <PackageReference Include="csharp-kana" Version="1.0.2" />
@@ -88,21 +89,6 @@
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.23.2" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Update="Analysis\Crepe\Resources.Designer.cs">
-      <DesignTime>True</DesignTime>
-      <AutoGen>True</AutoGen>
-      <DependentUpon>Resources.resx</DependentUpon>
-    </Compile>
-    <Compile Update="Classic\Data\Resources.Designer.cs">
-      <DesignTime>True</DesignTime>
-      <AutoGen>True</AutoGen>
-      <DependentUpon>Resources.resx</DependentUpon>
-    </Compile>
-    <Compile Update="G2p\Data\Resources.Designer.cs">
-      <DesignTime>True</DesignTime>
-      <AutoGen>True</AutoGen>
-      <DependentUpon>Resources.resx</DependentUpon>
-    </Compile>
     <Compile Update="Vogen\Data\VogenRes.Designer.cs">
       <DesignTime>True</DesignTime>
       <AutoGen>True</AutoGen>
@@ -110,27 +96,43 @@
     </Compile>
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Assistant\Agents\ModelProfiles.json" LogicalName="Assistant.ModelProfiles.json" />
     <EmbeddedResource Include="Assistant\Skills\whisper-tuning\SKILL.md" LogicalName="Assistant.Skills.whisper-tuning.SKILL.md" />
     <EmbeddedResource Include="DiffSinger\Data\lunai-dsunvoiced.yaml" />
     <EmbeddedResource Include="DiffSinger\Data\lunai-phoneme-variance-remap.yaml" />
-    <EmbeddedResource Update="Analysis\Crepe\Resources.resx">
-      <Generator>ResXFileCodeGenerator</Generator>
-      <LastGenOutput>Resources.Designer.cs</LastGenOutput>
-    </EmbeddedResource>
-    <EmbeddedResource Update="Classic\Data\Resources.resx">
-      <Generator>ResXFileCodeGenerator</Generator>
-      <LastGenOutput>Resources.Designer.cs</LastGenOutput>
-    </EmbeddedResource>
-    <EmbeddedResource Update="G2p\Data\Resources.resx">
-      <Generator>ResXFileCodeGenerator</Generator>
-      <LastGenOutput>Resources.Designer.cs</LastGenOutput>
-    </EmbeddedResource>
     <EmbeddedResource Update="Vogen\Data\VogenRes.resx">
       <Generator>ResXFileCodeGenerator</Generator>
       <LastGenOutput>VogenRes.Designer.cs</LastGenOutput>
     </EmbeddedResource>
     <EmbeddedResource Include="Js\Template\*" LogicalName="Js.Template.%(Filename)%(Extension)" />
   </ItemGroup>
+  <!-- Keep lookup dictionaries offline. The original archives also contain ONNX weights
+       and are only used as build inputs and as separately downloaded inference packs. -->
+  <ItemGroup>
+    <None Remove="G2p/Data/g2p-*.zip;Analysis/Crepe/tiny.onnx;Classic/Data/mel.onnx;Vogen/Data/*.onnx" />
+    <G2pArchive Include="G2p/Data/g2p-*.zip" Exclude="G2p/Data/g2p-ja-mono.zip" />
+    <EmbeddedResource Include="G2p/Data/g2p-ja-mono.zip" LogicalName="G2p.Dictionary.g2p-ja-mono.zip" />
+  </ItemGroup>
+  <Target Name="BuildG2pDictionaries" Inputs="%(G2pArchive.FullPath);$(MSBuildProjectFullPath)"
+          Outputs="$(IntermediateOutputPath)G2p/%(G2pArchive.Filename).zip">
+    <PropertyGroup>
+      <_DictionaryDir>$(IntermediateOutputPath)G2p/%(G2pArchive.Filename)</_DictionaryDir>
+    </PropertyGroup>
+    <RemoveDir Directories="$(_DictionaryDir)" />
+    <Unzip SourceFiles="%(G2pArchive.FullPath)" DestinationFolder="$(_DictionaryDir)" Include="dict.txt;phones.txt" />
+    <Error Condition="!Exists('$(_DictionaryDir)/dict.txt') Or !Exists('$(_DictionaryDir)/phones.txt')"
+           Text="Missing G2P dictionary in %(G2pArchive.Identity)" />
+    <ZipDirectory SourceDirectory="$(_DictionaryDir)" DestinationFile="$(_DictionaryDir).zip" Overwrite="true" />
+    <ItemGroup>
+      <FileWrites Include="$(_DictionaryDir).zip;$(_DictionaryDir)/dict.txt;$(_DictionaryDir)/phones.txt" />
+    </ItemGroup>
+  </Target>
+  <Target Name="EmbedG2pDictionaries" BeforeTargets="AssignTargetPaths" DependsOnTargets="BuildG2pDictionaries">
+    <ItemGroup>
+      <EmbeddedResource Include="@(G2pArchive->'$(IntermediateOutputPath)G2p/%(Filename).zip')"
+                        LogicalName="G2p.Dictionary.%(Filename)%(Extension)" />
+    </ItemGroup>
+  </Target>
   <PropertyGroup Condition="'$([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform($([System.Runtime.InteropServices.OSPlatform]::Windows)))' == 'true'">
     <DefineConstants>WINDOWS</DefineConstants>
   </PropertyGroup>

@@ -18,12 +18,44 @@ namespace OpenUtau.App.Views {
         public static readonly Easing Enter = new SplineEasing(0.1, 0.9, 0.2, 1.0);
         public static readonly Easing Exit = new SplineEasing(0.4, 0.0, 1.0, 1.0);
 
-        public static bool ReducedMotion => OperatingSystem.IsWindows()
-            && SystemParametersInfo(0x1042, 0, out bool enabled, 0) && !enabled;
+        public static bool ReducedMotion => Core.Util.Preferences.Default.ReduceAnimations ||
+            (OperatingSystem.IsWindows() && SystemParametersInfo(0x1042, 0, out bool enabled, 0) && !enabled);
 
         // SPI_GETCLIENTAREAANIMATION: honor the desktop motion setting on each transition.
         [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
         static extern bool SystemParametersInfo(uint action, uint param, [MarshalAs(UnmanagedType.Bool)] out bool value, uint flags);
+
+        // Animate the rendered layer only. The visibility binding, keyboard focus and measured
+        // size all switch immediately, and a second toggle cancels the first animation.
+        public static void RevealOnToggle(Control trigger, Control target, double x, double y,
+                bool bothWays = false, int milliseconds = 180) {
+            CancellationTokenSource? active = null;
+            target.DetachedFromVisualTree += (_, _) => active?.Cancel();
+            trigger.PropertyChanged += async (_, change) => {
+                if (change.Property != Visual.IsVisibleProperty) return;
+                active?.Cancel();
+                if (!trigger.IsLoaded || (!trigger.IsVisible && !bothWays) || ReducedMotion) return;
+                using var cancel = new CancellationTokenSource();
+                active = cancel;
+                int direction = trigger.IsVisible ? 1 : -1;
+                EnsureTransform(target);
+                static KeyFrame Frame(double cue, double x, double y, double opacity) => new() {
+                    Cue = new Cue(cue), Setters = {
+                        new Setter(TranslateTransform.XProperty, x), new Setter(TranslateTransform.YProperty, y),
+                        new Setter(Visual.OpacityProperty, opacity),
+                    },
+                };
+                try {
+                    await new Animation {
+                        Duration = TimeSpan.FromMilliseconds(milliseconds), Easing = Enter,
+                        Children = { Frame(0, direction * x, direction * y, bothWays ? 0.86 : 0.56), Frame(1, 0, 0, 1) },
+                    }.RunAsync(target, cancel.Token);
+                } catch (OperationCanceledException) when (cancel.IsCancellationRequested) {
+                } finally {
+                    if (active == cancel) active = null;
+                }
+            };
+        }
 
         public static async Task SlideAsync(Control control, double fromX, double toX,
                 double fromOpacity, double toOpacity, int milliseconds, Easing easing,

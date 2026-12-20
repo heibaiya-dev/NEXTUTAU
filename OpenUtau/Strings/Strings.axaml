@@ -1,4 +1,4 @@
-﻿<ResourceDictionary xmlns="https://github.com/avaloniaui"
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:system="clr-namespace:System;assembly=mscorlib"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
@@ -81,6 +81,16 @@
   <system:String x:Key="context.part.nopitchdetected">No pitch detected from the source wave part.</system:String>
   <system:String x:Key="context.part.nopitchregion">There is no overlapping region between the source wave part and the target note part.</system:String>
   <system:String x:Key="context.part.nopitchsource">No wave part available</system:String>
+  <system:String x:Key="context.part.removevocals">Remove vocals</system:String>
+  <system:String x:Key="context.part.removeaccompaniment">Remove accompaniment</system:String>
+  <system:String x:Key="context.part.separation.vocals">Vocals</system:String>
+  <system:String x:Key="context.part.separation.instrumental">Instrumental</system:String>
+  <system:String x:Key="context.part.separation.local">Audio is processed on this device. The original files stay unchanged.</system:String>
+  <system:String x:Key="context.part.separation.mute">The result will go on a new track. The original track will be muted.</system:String>
+  <system:String x:Key="context.part.separation.keep">The original track also contains other parts. Solo the new track to hear the result on its own.</system:String>
+  <system:String x:Key="context.part.separation.muted">Created a new track and muted the original. Undo restores both in one step.</system:String>
+  <system:String x:Key="context.part.separation.kept">The original track is unchanged. Solo the new track to hear the result on its own.</system:String>
+  <system:String x:Key="context.part.separation.changed">The project changed during separation. No track was added. Please try again.</system:String>
   <system:String x:Key="context.part.rename">Rename part</system:String>
   <system:String x:Key="context.part.replaceaudio">Reselect audio file</system:String>
   <system:String x:Key="context.part.split">Split part at playhead</system:String>
@@ -230,7 +240,7 @@ Do you want to continue by splitting at the nearest position after current playh
   <system:String x:Key="dialogs.transcribe.longchunk.message">One or more audio segments are very long and may consume large amount of memory when transcribing. This usually happens when the audio contains accompaniment. Still proceed?</system:String>
   <system:String x:Key="dialogs.transcribe.midialgorithm">Algorithm</system:String>
   <system:String x:Key="dialogs.transcribe.rmvpe">Extract pitch using RMVPE</system:String>
-  <system:String x:Key="dialogs.transcribe.rmvpe.notfound">RMVPE is not installed. Install it from the Package Manager.</system:String>
+  <system:String x:Key="dialogs.transcribe.rmvpe.notfound">Click to download the RMVPE pitch model.</system:String>
   <system:String x:Key="dialogs.transcribe.some.notfound">SOME is not installed.</system:String>
   <system:String x:Key="dialogs.unsupportedfile.caption">Unsupported file format</system:String>
   <system:String x:Key="dialogs.unsupportedfile.message">Unsupported file format: </system:String>
@@ -821,10 +831,25 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="window.caption.close">Close window</system:String>
   <system:String x:Key="smartpitch.menu">Smart Pitch Curve…</system:String>
   <system:String x:Key="smartpitch.title">Smart Pitch Curve</system:String>
-  <system:String x:Key="smartpitch.scope">{0} · {1} notes</system:String>
+  <system:String x:Key="smartpitch.scope">{0} · {1} selected notes</system:String>
+  <system:String x:Key="smartpitch.scope.all">{0} · All {1} notes</system:String>
+  <system:String x:Key="smartpitch.gentle">Gentle</system:String>
+  <system:String x:Key="smartpitch.natural">Natural</system:String>
+  <system:String x:Key="smartpitch.strong">Strong</system:String>
+  <system:String x:Key="smartpitch.shuffle">New seed</system:String>
+  <system:String x:Key="smartpitch.preview.caption">Pitch deviation preview</system:String>
+  <system:String x:Key="smartpitch.graph.disconnected">The pitch output in this track’s expression graph does not use PITD. Connect PITD to hear changes.</system:String>
+  <system:String x:Key="smartpitch.graph.override">This range contains pitch overrides (PITO). They may take priority over PITD during playback.</system:String>
+  <system:String x:Key="smartpitch.preview.note">Note {0} · Pitch deviation</system:String>
+  <system:String x:Key="smartpitch.preview.excerpt">Note {0} · Attack preview</system:String>
+  <system:String x:Key="smartpitch.preview.peak">Peak {0} cents</system:String>
+  <system:String x:Key="smartpitch.preview.next">Next note</system:String>
+  <system:String x:Key="smartpitch.preview.protected">These notes already have pitch curves. Enable replacement to preview a new take.</system:String>
+  <system:String x:Key="smartpitch.preview.empty">No eligible notes. Check for overlaps or notes outside the part.</system:String>
+  <system:String x:Key="smartpitch.replace.hint">This replaces hand-drawn PITD in the target notes. Undo once to restore it.</system:String>
   <system:String x:Key="smartpitch.expression">Expression</system:String>
-  <system:String x:Key="smartpitch.vibrato1">Vibrato 1</system:String>
-  <system:String x:Key="smartpitch.vibrato2">Vibrato 2</system:String>
+  <system:String x:Key="smartpitch.vibrato1">Main vibrato</system:String>
+  <system:String x:Key="smartpitch.vibrato2">Secondary vibrato</system:String>
   <system:String x:Key="smartpitch.transition">Transition strength</system:String>
   <system:String x:Key="smartpitch.seed">Random seed</system:String>
   <system:String x:Key="smartpitch.seed.invalid">Enter a whole number from 0 to 2147483647.</system:String>
@@ -1008,6 +1033,22 @@ The voicebank may not work on another OS.</system:String>
   <system:String x:Key="singers.visitwebsite">Visit Website</system:String>
 
   <system:String x:Key="singersetup.archivefileencoding">Archive File Encoding</system:String>
+  <system:String x:Key="singersetup.automatic">Auto-detect</system:String>
+  <system:String x:Key="singersetup.more">More settings</system:String>
+  <system:String x:Key="singersetup.checking">Checking encodings, OTO entries and audio paths…</system:String>
+  <system:String x:Key="singersetup.checkresult">{0} OTO files · {1} valid entries · {2}/{3} audio files found</system:String>
+  <system:String x:Key="singersetup.nootorequired">Detected {0}. This voicebank does not require OTO files.</system:String>
+  <system:String x:Key="singersetup.nooto">No oto.ini found. Check the voicebank type in More settings.</system:String>
+  <system:String x:Key="singersetup.invalidoto">No readable OTO entries. Check the text encoding and OTO format.</system:String>
+  <system:String x:Key="singersetup.noaudio">No matching audio for one or more voicebanks. Check the encodings and paths in More settings.</system:String>
+  <system:String x:Key="singersetup.partial">{0} invalid entries and {1} missing audio files. See More settings for details.</system:String>
+  <system:String x:Key="singersetup.incomplete">Install even if some voicebanks have no usable samples</system:String>
+  <system:String x:Key="singersetup.settingssummary">File names {0} · Text {1} · Type {2}</system:String>
+  <system:String x:Key="singersetup.multiple">{0} voicebanks · File names {1}</system:String>
+  <system:String x:Key="singersetup.checkfailed">Could not read the voicebank archive.</system:String>
+  <system:String x:Key="singersetup.nobank">The archive contains no voicebank metadata, OTO files or supported model configuration.</system:String>
+  <system:String x:Key="singersetup.nusmissing">Install these local singers to use their languages in this NU voicebank — {0}</system:String>
+  <system:String x:Key="singersetup.encrypted">Encrypted archives are unsupported. Extract the files and create an unencrypted archive.</system:String>
   <system:String x:Key="singersetup.archivefileencoding.prompt">Choose an encoding that make file names look right.</system:String>
   <system:String x:Key="singersetup.back">Back</system:String>
   <system:String x:Key="singersetup.failed">Failed to install singer.</system:String>

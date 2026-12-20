@@ -150,9 +150,23 @@ namespace OpenUtau.Core.Format {
             }
         }
 
-        public static UProject Load(string filePath, bool forceOpenNewer = false) {
-            string text = File.ReadAllText(filePath, Encoding.UTF8);
-            UProject project = Yaml.DefaultDeserializer.Deserialize<UProject>(text);
+        public static UProject Load(string filePath, bool forceOpenNewer = false) =>
+            FinishLoad(ReadDocument(filePath), filePath, forceOpenNewer);
+
+        static UProject ReadDocument(string filePath) {
+            // Stream the document instead of keeping a second full UTF-16 copy in memory.
+            using var reader = new StreamReader(filePath, Encoding.UTF8);
+            return Yaml.DefaultDeserializer.Deserialize<UProject>(reader);
+        }
+
+        /// <summary>Parse an independent document on a worker. The caller must complete
+        /// loading on the editor thread before publishing the project to DocManager.</summary>
+        public static Func<UProject> PrepareLoad(string filePath) {
+            var project = ReadDocument(filePath);
+            return () => FinishLoad(project, filePath, false);
+        }
+
+        static UProject FinishLoad(UProject project, string filePath, bool forceOpenNewer) {
             AddDefaultExpressions(project);
             project.FilePath = filePath;
             project.Saved = true;

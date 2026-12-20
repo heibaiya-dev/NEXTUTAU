@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.ML.OnnxRuntime;
@@ -8,6 +8,7 @@ using NWaves.Signals;
 
 namespace OpenUtau.Core.Analysis.Crepe {
     public class Crepe : IDisposable {
+        public const string ModelPath = "Analysis/Crepe/tiny.onnx";
         const int kModelSampleRate = 16000;
         const int kFrameSize = 1024;
         const int kActivationSize = 360;
@@ -17,7 +18,7 @@ namespace OpenUtau.Core.Analysis.Crepe {
         private bool disposedValue;
 
         public Crepe() {
-            session = new InferenceSession(Resources.tiny);
+            session = new InferenceSession(ModelAssets.GetPath(ModelPath));
             centsMapping = Enumerable.Range(0, kActivationSize)
                 .Select(i => i * 20 + 1997.3794084376191)
                 .ToArray();
@@ -32,7 +33,7 @@ namespace OpenUtau.Core.Analysis.Crepe {
             int length = input.Dimensions[0];
             var inputs = new List<NamedOnnxValue>();
             inputs.Add(NamedOnnxValue.CreateFromTensor("input", input));
-            var outputs = session.Run(inputs);
+            using var outputs = session.Run(inputs);
             var activations = outputs.First().AsTensor<float>().ToArray();
             int[] path = new int[length];
             GetPath(activations, path);

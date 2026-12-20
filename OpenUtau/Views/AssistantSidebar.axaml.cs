@@ -16,17 +16,53 @@ namespace OpenUtau.App.Views {
     /// 打开时聚焦输入框（<see cref="FocusInput"/>）。
     /// </summary>
     public partial class AssistantSidebar : UserControl {
-        public AssistantSidebar() : this(new AssistantSidebarViewModel()) { }
-        public AssistantSidebar(AssistantSidebarViewModel model) {
+        AssistantSidebarViewModel? model;
+        internal bool HasContent => model != null;
+
+        public AssistantSidebar() {
+            // The main window creates a hidden sidebar. Leave the transcript, model catalog
+            // and agent runtime entirely cold until the first open or explicit model access.
+            AttachedToVisualTree += (_, _) => {
+                if (IsVisible || HasContent) EnsureContent();
+            };
+            DetachedFromVisualTree += (_, _) => {
+                if (!movingBetweenWindows) model?.Agents.Detach();
+            };
+        }
+
+        public AssistantSidebar(AssistantSidebarViewModel model) : this() => InitializeContent(model);
+
+        AssistantSidebarViewModel EnsureContent() {
+            if (model == null) InitializeContent(new AssistantSidebarViewModel());
+            if (TopLevel.GetTopLevel(this) is Window window) {
+                if (host != window) {
+                    if (host != null) host.Closed -= OnHostClosed;
+                    host = window;
+                    host.Closed += OnHostClosed;
+                }
+                model!.Agents.Attach(model.Chat.SessionId);
+            }
+            return model!;
+        }
+
+        Window? host;
+        void InitializeContent(AssistantSidebarViewModel viewModel) {
+            model = viewModel;
+            DataContext = viewModel;
             InitializeComponent();
+            AgentTrackEditsToggle.IsCheckedChanged += (_, _) => TrackingChanged?.Invoke(this, EventArgs.Empty);
             // TextBox with AcceptsReturn swallows Enter in its class handler; listen on the
             // tunnel route so plain Enter sends before the newline is inserted.
             ChatInputBox.AddHandler(KeyDownEvent, OnChatInputKeyDown, RoutingStrategies.Tunnel);
-            ViewModel = model;
-            ViewModel.Transcribe.ConfirmModelDownload = async model => TopLevel.GetTopLevel(this) is Window owner
+            viewModel.Transcribe.ConfirmModelDownload = async model => TopLevel.GetTopLevel(this) is Window owner
                 && await MessageBox.Show(owner, $"首次使用需要下载 {model}模型。仅下载模型，音频在本机处理。是否继续？", "下载模型", MessageBox.MessageBoxButtons.YesNo)
                     == MessageBox.MessageBoxResult.Yes;
-            DataContext = ViewModel;
+            FluentMotion.RevealOnToggle(this, AgentWelcome, 0, 9, milliseconds: 260);
+            FluentMotion.RevealOnToggle(AgentWelcome, AgentComposer, 0, 14, bothWays: true, milliseconds: 220);
+            FluentMotion.RevealOnToggle(AgentWelcome, AgentShortcuts, 0, 8);
+            FluentMotion.RevealOnToggle(HistoryPanel, HistoryPanel, 0, -8);
+            FluentMotion.RevealOnToggle(CommandsPanel, CommandsPanel, 0, 10);
+            FluentMotion.RevealOnToggle(TaskLayer, TaskDrawerSurface, 20, 0, milliseconds: 210);
             ViewModel.Chat.ContentChanged += OnChatContentChanged;
             ChatScroller.ScrollChanged += OnChatScrollChanged;
             ViewModel.Chat.DraftPrepared += () => { ChatInputBox.Focus(); ChatInputBox.CaretIndex = ChatInputBox.Text?.Length ?? 0; };
@@ -40,8 +76,10 @@ namespace OpenUtau.App.Views {
             };
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
             ViewModel.Chat.ConfirmAction = ConfirmToolAsync;
+            ViewModel.Chat.ModelSetupRequested += PromptSetup;
             ViewModel.Chat.PropertyChanged += (_, change) => {
                 if (change.PropertyName == nameof(ViewModel.Chat.SessionId)) {
+                    SessionChanged?.Invoke(this, EventArgs.Empty);
                     followChat = true;
                     QueueChatFollow();
                     ViewModel.IsTaskCenterOpen = false;
@@ -53,11 +91,41 @@ namespace OpenUtau.App.Views {
                     QueueChatFollow();
                 }
             };
-            AttachedToVisualTree += (_, _) => { ViewModel.Agents.Attach(ViewModel.Chat.SessionId); if (TopLevel.GetTopLevel(this) is Window w) { w.Closed -= OnHostClosed; w.Closed += OnHostClosed; } };
-            DetachedFromVisualTree += (_, _) => ViewModel.Agents.Detach();
         }
 
-        void OnHostClosed(object? sender, EventArgs e) { ViewModel.Agents.Detach(); ViewModel.Chat.Dispose(); }
+        void OnHostClosed(object? sender, EventArgs e) {
+            if (sender is AgentTrackingWindow || !ReferenceEquals(sender, host)) return;
+            DisposeSession();
+        }
+
+        internal void DisposeSession() {
+            HideSetup(restoreFocus: false);
+            if (model != null) model.Chat.ModelSetupRequested -= PromptSetup;
+            if (host != null) host.Closed -= OnHostClosed;
+            host = null;
+            model?.Agents.Detach();
+            model?.Chat.Dispose();
+        }
+
+        internal event EventHandler? TrackingChanged;
+        internal event EventHandler? SessionChanged;
+        bool movingBetweenWindows;
+
+        // Move this very control. The agent runtime, draft, task drawer and pending answers
+        // belong to the main window, even while the panel has a different native host.
+        internal void ChangeHost(bool floating, Action move) {
+            movingBetweenWindows = true;
+            try {
+                ModelPopup.IsOpen = false;
+                AgentCloseButton.IsVisible = !floating;
+                AgentSurface.BorderThickness = floating ? default : new Avalonia.Thickness(1, 0, 0, 0);
+                ToolTip.SetTip(AgentTrackEditsToggle, floating ? "退出追踪并停靠到主窗口" : "开启追踪模式，置顶 Agent 并自动排列主、子智能体操作的钢琴卷帘");
+                move();
+            } finally {
+                movingBetweenWindows = false;
+            }
+            QueueChatFollow();
+        }
 
         System.Threading.Tasks.Task<bool> ConfirmToolAsync(AssistantStep step, CancellationToken ct) {
             var result = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
@@ -97,7 +165,7 @@ namespace OpenUtau.App.Views {
             tabMotionCancellation = cancellation;
             try {
                 // 不直接写 IsVisible：页面可见性始终由 VM 绑定控制，连续切页不会覆盖绑定。
-                foreach (var page in new Control[] { OperatePage, TranscribePage }) {
+                foreach (var page in new Control[] { OperatePage, TranscribeSurface }) {
                     page.Opacity = 1;
                     FluentMotion.SetTransform(page, 0);
                 }
@@ -121,14 +189,14 @@ namespace OpenUtau.App.Views {
         }
 
         Control PageControl(AssistantSidebarTab tab) => tab switch {
-            AssistantSidebarTab.Transcribe => TranscribePage,
+            AssistantSidebarTab.Transcribe => TranscribeSurface,
             _ => OperatePage,
         };
 
         /// <summary>用户点了标题栏的关闭按钮；主窗口接到后把侧栏隐藏即可。</summary>
         public event EventHandler? CloseRequested;
 
-        public AssistantSidebarViewModel ViewModel { get; }
+        public AssistantSidebarViewModel ViewModel => model ?? EnsureContent();
         CancellationTokenSource? tabMotionCancellation;
         AssistantSidebarTab displayedTab = AssistantSidebarTab.Operate;
 
@@ -164,7 +232,10 @@ namespace OpenUtau.App.Views {
 
         bool followChat = true;
         bool chatFollowQueued;
-        internal bool TrackAssistantEdits => AgentTrackEditsToggle.IsChecked == true;
+        internal bool TrackAssistantEdits {
+            get => HasContent && AgentTrackEditsToggle.IsChecked == true;
+            set { if (HasContent) AgentTrackEditsToggle.IsChecked = value; }
+        }
 
         void OnChatContentChanged(object? sender, EventArgs e) => QueueChatFollow();
 
@@ -202,8 +273,10 @@ namespace OpenUtau.App.Views {
                 return;
             }
             if (button.Tag is string tagValue) {
-                if (tagValue == "tools") {
+                if (tagValue is "tools" or "pitch-tools") {
+                    ViewModel.Chat.ToolSearch = tagValue == "pitch-tools" ? "音高线" : "";
                     ViewModel.Chat.ShowTools = true;
+                    AgentCommandScroller.Offset = default;
                     Dispatcher.UIThread.Post(() => AgentToolSearch.Focus(), DispatcherPriority.Input);
                 } else ViewModel.Chat.PrepareDraft(tagValue);
             }
@@ -232,7 +305,7 @@ namespace OpenUtau.App.Views {
         async void OpenModelSettings() {
             if (TopLevel.GetTopLevel(this) is Window owner) {
                 await new AssistantModelDialog().ShowDialog(owner);
-                ViewModel.Chat.RefreshModelStatus();
+                RefreshAfterSettings();
             }
         }
 
@@ -262,7 +335,7 @@ namespace OpenUtau.App.Views {
         void OnEffortClick(object? sender, RoutedEventArgs e) {
             if (ModelPopup.IsOpen) { ModelPopup.IsOpen = false; return; }
             if (ViewModel.Chat.IsRunning) return;
-            if (AgentModelCatalog.Models.Count == 0) { OpenModelSettings(); return; }
+            if (ViewModel.Chat.NeedsModelSetup) { PromptSetup(); return; }
             ViewModel.Chat.IsEffortOpen = true;
             var picker = new ReasoningEffortPopover(ViewModel.Chat) { Width = Math.Clamp(Bounds.Width - 16, 160, 228) };
             picker.HideRequested += (_, _) => ModelPopup.IsOpen = false;

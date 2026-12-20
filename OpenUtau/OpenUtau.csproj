@@ -59,6 +59,7 @@
   </PropertyGroup>
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
+    <AssemblyMetadata Include="NextUtauPackageVersion" Value="$(NextUtauPackageVersion)" />
     <AssemblyMetadata Include="NextUtauBuildName" Value="$(NextUtauBuildName)" Condition="'$(NextUtauBuildName)' != ''" />
     <InternalsVisibleTo Include="OpenUtau.UiTest" />
     <None Update="Assets\FluentCaptionIcons.LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
@@ -104,9 +105,19 @@
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>
-    <!-- Prebuilt Polish DiffSinger phonemizer (+ readme). Arabic/Icelandic DLLs added by CopyBundledPhonemizerPlugins. -->
-    <None Include="Plugins\**\*" CopyToOutputDirectory="PreserveNewest" Link="Plugins\%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- This component includes a G2P model. Keep the credits here, fetch the pinned component on demand. -->
+    <None Include="Plugins\**\*" Exclude="Plugins\DIFF_PL_phonemiser.dll" CopyToOutputDirectory="PreserveNewest" Link="Plugins\%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Update="Plugins\DIFF_PL_phonemiser.dll" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
   </ItemGroup>
+  <!-- Keep native symbols in the build cache, outside the Windows release package. -->
+  <Target Name="ExcludeWindowsNativeSymbols" AfterTargets="ComputeFilesToPublish"
+          Condition="'$(Configuration)' == 'Release' and $(RuntimeIdentifier.StartsWith('win-'))">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'libSkiaSharp.pdb'
+                                     or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'libHarfBuzzSharp.pdb'" />
+    </ItemGroup>
+  </Target>
   <Target Name="CopyBundledPhonemizerPlugins" AfterTargets="Build">
     <ItemGroup>
       <_BundledPhonemizerDll Include="..\OpenUtau.Plugin.Arabic\bin\$(Configuration)\net10.0\OpenUtau.Plugin.Arabic.dll" Condition="Exists('..\OpenUtau.Plugin.Arabic\bin\$(Configuration)\net10.0\OpenUtau.Plugin.Arabic.dll')" />

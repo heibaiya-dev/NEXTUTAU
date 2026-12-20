@@ -423,4 +423,15 @@
   <system:String x:Key="transport.play">播放</system:String>
   <system:String x:Key="transport.pause">暂停</system:String>
   <system:String x:Key="context.part.openpianorollwindow">在钢琴卷帘窗口中打开</system:String>
+  <system:String x:Key="updater.desktop.description">NEXTUTAU 会自动选择下载最快的可用镜像，并在安装前校验文件。</system:String>
+  <system:String x:Key="updater.auto">启动时自动检查更新</system:String>
+  <system:String x:Key="updater.skip">启动时跳过此版本</system:String>
+  <system:String x:Key="updater.setup">下载安装包</system:String>
+  <system:String x:Key="updater.restart">更新并重启</system:String>
+  <system:String x:Key="updater.probing">正在测试下载速度…</system:String>
+  <system:String x:Key="updater.source">下载源 · {0}</system:String>
+  <system:String x:Key="updater.nodigest">此版本缺少可信校验值，请查看发布页。</system:String>
+  <system:String x:Key="updater.savefirst">请先保存当前工程，再点击更新。</system:String>
+  <system:String x:Key="updater.downloaded">安装包已校验，请在打开的文件夹中运行安装程序。</system:String>
+  <system:String x:Key="updater.failed">下载或校验失败，请重试或前往 GitHub。</system:String>
 </ResourceDictionary>

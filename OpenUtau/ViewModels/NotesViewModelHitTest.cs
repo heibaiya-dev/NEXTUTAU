@@ -196,18 +196,37 @@ namespace OpenUtau.App.ViewModels {
                 return default;
             }
             double leftTick = viewModel.TickOffset - 480;
-            double rightTick = leftTick + viewModel.ViewportTicks + 480;
+            double rightTick = viewModel.TickOffset + viewModel.ViewportTicks + 480;
+            // 缺少声库只影响渲染。只要画布显示了锚点，就应能选中它，且锚点优先于邻近曲线。
+            PitchPointHitInfo nearest = default;
+            double best = 6 * 6;
+            var timeAxis = viewModel.Project.timeAxis;
+            bool locked = Preferences.Default.LockUnselectedNotesPitch && viewModel.Selection.Count > 0;
             foreach (var note in viewModel.Part.notes) {
-                if (note.LeftBound >= rightTick || note.RightBound <= leftTick || note.Error) {
+                if (note.LeftBound >= rightTick || note.RightBound <= leftTick || note.OverlapError ||
+                        note.pitch.data.Count < 2 || locked && !viewModel.Selection.Contains(note)) continue;
+                for (int i = 0; i < note.pitch.data.Count; i++) {
+                    var pitch = note.pitch.data[i];
+                    int tick = timeAxis.MsPosToTickPos(note.PositionMs + pitch.X) - viewModel.Part.position;
+                    var anchor = viewModel.TickToneToPoint(tick, note.AdjustedTone + pitch.Y / 10.0 - 0.5);
+                    var delta = point - anchor;
+                    double distance = delta.X * delta.X + delta.Y * delta.Y;
+                    if (distance >= best) continue;
+                    best = distance;
+                    nearest = new PitchPointHitInfo { Note = note, Index = i, OnPoint = true };
+                }
+            }
+            if (nearest.OnPoint) return nearest;
+            foreach (var note in viewModel.Part.notes) {
+                if (note.LeftBound >= rightTick || note.RightBound <= leftTick || note.OverlapError) {
                     continue;
                 }
-                if (Preferences.Default.LockUnselectedNotesPitch && viewModel.Selection.Count > 0 && !viewModel.Selection.Contains(note)) {
+                if (locked && !viewModel.Selection.Contains(note)) {
                     continue;
                 }
                 double lastX = 0, lastY = 0;
                 double x_1 = 0, y_1 = 0;
                 PitchPointShape lastShape = PitchPointShape.l;
-                var timeAxis = viewModel.Project.timeAxis;
                 for (int i = 0; i < note.pitch.data.Count; i++) {
                     var pit = note.pitch.data[i];
                     int posTick = timeAxis.MsPosToTickPos(note.PositionMs + pit.X) - viewModel.Part.position;
@@ -215,13 +234,7 @@ namespace OpenUtau.App.ViewModels {
                     var pitPoint = viewModel.TickToneToPoint(posTick, tone);
                     double x = pitPoint.X;
                     double y = pitPoint.Y + viewModel.TrackHeight / 2;
-                    if (Math.Abs(point.X - x) < 4 && Math.Abs(point.Y - y) < 4)
-                        return new PitchPointHitInfo() {
-                            Note = note,
-                            Index = i,
-                            OnPoint = true,
-                        };
-                    else if (point.X < x && i > 0 && point.X > lastX) {
+                    if (point.X < x && i > 0 && point.X > lastX) {
                         // Hit test curve
                         double castY;
                         CubicSplineSegment? curve = null;

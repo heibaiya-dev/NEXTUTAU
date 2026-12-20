@@ -10,6 +10,7 @@ using Avalonia.Media;
 using ReactiveUI.Avalonia;
 using OpenUtau.App.ViewModels;
 using OpenUtau.Core;
+using OpenUtau.Core.Util;
 using Serilog;
 using Velopack;
 using Velopack.Logging;
@@ -21,17 +22,23 @@ namespace OpenUtau.App {
         // yet and stuff might break.
         [STAThread]
         public static void Main(string[] args) {
-            // Must be first: Velopack install/update/uninstall hooks exit inside Run().
+            // A dedicated viewer must work while the editor is dying, even when startup itself
+            // failed. It never enters the editor or registers another set of crash handlers.
+            if (args is [CrashViewer.ViewerSwitch, var token]) {
+                if (CrashViewer.ReadNotice(Path.GetTempPath(), token) is { } notice) {
+                    CrashViewer.Run(notice);
+                }
+                return;
+            }
+            // Must be first on ordinary launches: installation hooks exit inside Run().
             VelopackApp.Build()
+                .SetAutoApplyOnStartup(false)
                 .SetLogger(new SerilogVelopackLogger())
                 .Run();
 
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            InitLogging();
-            OpenUtau.Core.Util.CrashReport.InstallNativeHandlers();
-            OpenUtau.Core.Util.CrashReport.CheckPreviousOnnxAttempt();
-            UnhandledExceptionGuard.InstallEarly();
-            string processName = Process.GetCurrentProcess().ProcessName;
+            CrashViewer.WaitForViewer(args);
+            using var current = Process.GetCurrentProcess();
+            string processName = current.ProcessName;
             if (processName != "dotnet") {
                 var exists = Process.GetProcessesByName(processName).Count() > 1;
                 if (exists) {
@@ -39,6 +46,31 @@ namespace OpenUtau.App {
                     return;
                 }
             }
+            // A second launch while the editor is creating an ONNX session must not consume its
+            // live breadcrumb. A previous native fault uses the same isolated viewer on next launch.
+            if (CrashReport.TakePrevious() is { } previous) {
+                CrashViewer.Run(new(previous, new(CrashSaveState.NativeCrash)));
+                return;
+            }
+            UnhandledExceptionGuard.InstallEarly();
+            try {
+                CrashReport.InstallNativeHandlers();
+                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                InitLogging();
+                // Preferences has an explicit static constructor. Overlap its file reads and
+                // deserialization with platform setup. The first consumer joins via the CLR.
+                if (OS.IsWindows()) {
+                    _ = System.Threading.Tasks.Task.Run(() => Preferences.Default);
+                }
+                StartEditor(args);
+            } catch (Exception e) when (UnhandledExceptionGuard.IsCancellation(e)) {
+                Log.Information("Application startup or shutdown was canceled.");
+            } catch (Exception e) {
+                UnhandledExceptionGuard.ReportFatal(e);
+            }
+        }
+
+        static void StartEditor(string[] args) {
             Log.Information($"{Environment.OSVersion}");
             Log.Information($"{RuntimeInformation.OSDescription} " +
                 $"{RuntimeInformation.OSArchitecture} " +
@@ -55,9 +87,6 @@ namespace OpenUtau.App {
             try {
                 Run(args);
                 Log.Information($"Exiting.");
-            } catch (Exception e) {
-                Log.Fatal(e, "Application terminated unexpectedly");
-                UnhandledExceptionGuard.ReportFatal(e);
             } finally {
                 if (!OS.IsMacOS()) {
                     NetMQ.NetMQConfig.Cleanup(/*block=*/false);
