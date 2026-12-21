@@ -59,25 +59,22 @@
           <c:WelcomeScore x:Name="Score" Height="180" IsHitTestVisible="False"/>
         </Border>
         <TextBlock Name="IntroText" Text="从第一句歌词，到有起伏的歌声。" TextAlignment="Center" FontSize="16" Margin="0,5,0,0"/>
+        <!-- 注册与浏览器授权共用一页。仅在用户点击后连接，不在打开教程时发起请求。 -->
         <StackPanel Name="Registration" IsVisible="False" Spacing="14">
-          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14" RowDefinitions="Auto,Auto,Auto" RowSpacing="17">
-            <Border Classes="num"><TextBlock Text="1"/></Border>
-            <StackPanel Grid.Column="1" Spacing="4">
-              <TextBlock Classes="step" Text="准备野狗 API 账号"/>
+          <Border Classes="guideCard">
+            <StackPanel Spacing="10">
               <TextBlock Name="RegistrationHelp" Classes="hint"/>
-              <Button Name="PlatformLink" Classes="guideLink" HorizontalAlignment="Left" Content="注册野狗 API 账号  ↗" Click="OpenPlatform"/>
+              <TextBlock Name="ConnectHint" Text="在浏览器中核对权限并授权。启用可用模型后，将跳过后面的 AI 服务配置。"/>
+              <WrapPanel Name="AccountActions">
+                <Button Name="AuthorizeButton" Classes="accent" Content="授权登录" Click="Authorize" Margin="0,0,8,0"/>
+                <Button Name="PlatformLink" Content="注册账号" Click="OpenPlatform"/>
+              </WrapPanel>
+              <Button Name="CancelLogin" Content="取消授权" IsVisible="False" Click="CancelAuthorization"/>
+              <TextBlock Name="LoginStatus" Classes="hint" IsVisible="False"/>
             </StackPanel>
-            <Border Grid.Row="1" Classes="num"><TextBlock Text="2"/></Border>
-            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
-              <TextBlock Classes="step" Text="在浏览器中授权 NEXTUTAU"/>
-              <TextBlock Classes="hint" Text="在 AI 设置中点击“授权登录”，核对权限后返回。应用会自动获取模型并填好参数，也可以使用个人密钥。"/>
-            </StackPanel>
-            <Border Grid.Row="2" Classes="num"><TextBlock Text="3"/></Border>
-            <StackPanel Grid.Row="2" Grid.Column="1" Spacing="4">
-              <TextBlock Classes="step" Text="选择分组和模型"/>
-              <TextBlock Classes="hint" Text="不同分组的计费倍率可能不同。请先确认余额和价格，再选择支持对话和工具调用的模型。只使用本地功能时可跳过 AI 设置。"/>
-            </StackPanel>
-          </Grid>
+          </Border>
+          <TextBlock Classes="hint" Text="使用 AI 时，消息及任务所需的工程内容会发送给所选服务。调用模型会消耗套餐或余额，应用没有单独的消费上限。"/>
+          <TextBlock Classes="hint" Text="也可以直接继续教程，稍后使用个人密钥、配置其他服务或跳过 AI 设置。"/>
         </StackPanel>
         <StackPanel Name="ModelLesson" IsVisible="False" Spacing="15">
           <TextBlock Text="点击工程顶部的 Agent，再点输入框下方的模型名。选择“会话模型”可切换服务，拖动思考强度滑块即可为本次对话调档。" LineHeight="23"/>

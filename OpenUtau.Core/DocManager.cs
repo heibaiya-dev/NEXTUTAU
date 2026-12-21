@@ -734,6 +734,7 @@ namespace OpenUtau.Core {
         }
 
         private void Publish(UCommand cmd, bool isUndo = false) {
+            NoteRangeIndex.Invalidate(cmd);
             foreach (var sub in subscribers) {
                 sub.OnNext(cmd, isUndo);
             }

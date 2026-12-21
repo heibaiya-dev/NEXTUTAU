@@ -43,17 +43,14 @@ namespace OpenUtau.Core.SignalChain {
                     return 0;
                 }
             }
-            for (int i = offset; i < offset + count; ++i) {
-                buffer[i] = 0;
-            }
+            // NAudio WaveBuffer 的 float[] 视图可能由 byte[] 承载，必须按浮点采样数清零。
+            buffer.AsSpan(offset, count).Clear();
 
             if (!HoldWhenUnready) {
                 return ReadPassthrough(buffer, offset, count);
             }
 
-            int readyCount = source.IsReady(position, count)
-                ? count
-                : LargestReadyCount(source, position, count);
+            int readyCount = LargestReadyCount(source, position, count);
 
             if (readyCount <= 0) {
                 Waited += count;
@@ -100,6 +97,9 @@ namespace OpenUtau.Core.SignalChain {
         void ApplyEdgeGains(float[] buffer, int offset, int n, int readPosition) {
             int startFrame = startPosition / Channels;
             int endFrame = endPosition / Channels;
+            // 只在进入或离开播放区间的块上计算逐样本增益。
+            if (n <= 0 || (readPosition / Channels - startFrame >= FadeFrames - 1 &&
+                (endPosition < 0 || endFrame - (readPosition + n - 1) / Channels >= FadeFrames))) return;
             for (int i = 0; i < n; ++i) {
                 int frame = (readPosition + i) / Channels;
                 int elapsedFrames = frame - startFrame;

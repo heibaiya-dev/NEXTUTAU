@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Automation;
 using Avalonia.Interactivity;
 using OpenUtau.Core.Editing;
 using OpenUtau.Core.Ustx;
@@ -15,13 +16,16 @@ namespace OpenUtau.App.Views {
         private readonly IReadOnlyCollection<UNote> notes;
         private CancellationTokenSource? active;
         private SmartPitch.Job? previewJob;
+        private readonly bool tension;
+        private SmartTension? tensionJob;
         private int previewIndex;
         private bool changingPreset;
 
-        public SmartPitchDialog(UProject project, UVoicePart part, IReadOnlyCollection<UNote> notes) {
+        public SmartPitchDialog(UProject project, UVoicePart part, IReadOnlyCollection<UNote> notes, bool tension = false) {
             this.project = project;
             this.part = part;
             this.notes = notes;
+            this.tension = tension;
             InitializeComponent();
             DialogCaption.Attach(this, closeOnly: true);
             Seed.Text = SmartPitch.NewSeed().ToString(CultureInfo.InvariantCulture);
@@ -32,7 +36,21 @@ namespace OpenUtau.App.Views {
             Seed.TextChanged += (_, _) => RefreshPreview();
             Correction.IsCheckedChanged += (_, _) => RefreshPreview();
             ReplaceExisting.IsCheckedChanged += (_, _) => { previewIndex = 0; RefreshPreview(); };
-            SetPreset(SmartPitchSettings.Natural);
+            if (tension) {
+                PitchControls.IsVisible = false;
+                TensionControls.IsVisible = true;
+                PreviewPlot.IsTension = true;
+                Title = ThemeManager.GetString("smarttension.title");
+                ReplaceExisting.Content = ThemeManager.GetString("smarttension.replace");
+                ReplaceHint.Text = ThemeManager.GetString("smarttension.replace.hint");
+                NextNote.Content = ThemeManager.GetString("smarttension.next");
+                GeneratingLabel.Text = ThemeManager.GetString("smarttension.generating");
+                AutomationProperties.SetName(PitchProgress, GeneratingLabel.Text);
+                AutomationProperties.SetName(PreviewPlot, Title);
+                foreach (var slider in new[] { TensionStrength, TensionBias, TensionAttack, TensionRelease })
+                    slider.ValueChanged += (_, _) => RefreshPreview();
+                SetTension(SmartTensionSettings.Natural);
+            } else SetPreset(SmartPitchSettings.Natural);
             Opened += (_, _) => {
                 var screen = Screens.ScreenFromWindow(Owner ?? this) ?? Screens.Primary;
                 if (screen != null) {
@@ -53,9 +71,56 @@ namespace OpenUtau.App.Views {
             RefreshPreview();
         }
 
-        private void OnPreset(object? sender, RoutedEventArgs e) => SetPreset(
-            sender == GentleButton ? SmartPitchSettings.Gentle :
-            sender == StrongButton ? SmartPitchSettings.Strong : SmartPitchSettings.Natural);
+        private void OnPreset(object? sender, RoutedEventArgs e) {
+            if (tension) SetTension(sender == GentleButton ? SmartTensionSettings.Gentle :
+                sender == StrongButton ? SmartTensionSettings.Strong : SmartTensionSettings.Natural);
+            else SetPreset(sender == GentleButton ? SmartPitchSettings.Gentle :
+                sender == StrongButton ? SmartPitchSettings.Strong : SmartPitchSettings.Natural);
+        }
+
+        private void SetTension(SmartTensionSettings preset) {
+            changingPreset = true;
+            TensionStrength.Value = preset.Strength;
+            TensionBias.Value = preset.Bias;
+            TensionAttack.Value = preset.Attack;
+            TensionRelease.Value = preset.Release;
+            changingPreset = false;
+            RefreshPreview();
+        }
+
+        private SmartTensionSettings ReadTension() => new((int)TensionStrength.Value, (int)TensionBias.Value,
+            (int)TensionAttack.Value, (int)TensionRelease.Value, ReplaceExisting.IsChecked == true);
+
+        private void RefreshTension() {
+            var settings = ReadTension();
+            var preset = settings with { ReplaceExisting = false };
+            GentleButton.Classes.Set("current", preset == SmartTensionSettings.Gentle);
+            NaturalButton.Classes.Set("current", preset == SmartTensionSettings.Natural);
+            StrongButton.Classes.Set("current", preset == SmartTensionSettings.Strong);
+            Status.IsVisible = false;
+            try {
+                tensionJob ??= new SmartTension(project, part, notes);
+                int count = tensionJob.PreviewCount(settings.ReplaceExisting);
+                if (previewIndex >= count) previewIndex = 0;
+                var preview = tensionJob.Preview(settings, previewIndex);
+                PlaybackHint.IsVisible = tensionJob.DrivenByGraph;
+                PlaybackHint.Text = ThemeManager.GetString("smarttension.graph");
+                PreviewLabel.Text = preview == null ? ThemeManager.GetString(tensionJob.PreviewCount(true) > 0
+                        ? "smarttension.protected" : "smartpitch.preview.empty")
+                    : string.Format(ThemeManager.GetString("smarttension.preview"), preview.First + 1, preview.Last + 1)
+                        + (preview.Plot.Excerpt ? " …" : "");
+                PeakLabel.Text = preview == null ? "" : $"TENC  {preview.Low} – {preview.High}";
+                PreviewPlot.Preview = preview?.Plot;
+                PreviewPlot.IsVisible = preview != null;
+                NextNote.IsVisible = count > 1;
+                GenerateButton.IsEnabled = count > 0 && settings.Strength > 0;
+            } catch (ArgumentException error) {
+                PreviewLabel.Text = error.Message;
+                PreviewPlot.IsVisible = NextNote.IsVisible = GenerateButton.IsEnabled = false;
+                PlaybackHint.IsVisible = false;
+                PeakLabel.Text = "";
+            }
+        }
 
         private void SetPreset(SmartPitchSettings preset) {
             changingPreset = true;
@@ -75,6 +140,7 @@ namespace OpenUtau.App.Views {
 
         private void RefreshPreview() {
             if (changingPreset || active != null) return;
+            if (tension) { RefreshTension(); return; }
             bool Matches(SmartPitchSettings p) => Strength.Value == p.Expression && Vibrato1.Value == p.Vibrato1
                 && Vibrato2.Value == p.Vibrato2 && TransitionStrength.Value == p.Transition;
             GentleButton.Classes.Set("current", Matches(SmartPitchSettings.Gentle));
@@ -116,8 +182,8 @@ namespace OpenUtau.App.Views {
 
         private async void OnGenerate(object? sender, RoutedEventArgs e) {
             if (active != null) return;
-            var settings = ReadSettings();
-            if (settings == null) {
+            var settings = tension ? null : ReadSettings();
+            if (!tension && settings == null) {
                 ShowStatus(ThemeManager.GetString("smartpitch.seed.invalid"));
                 Seed.Focus();
                 return;
@@ -129,14 +195,27 @@ namespace OpenUtau.App.Views {
             PitchProgress.Value = 0;
             GenerationProgress.IsVisible = true;
             try {
-                var job = previewJob?.WithSettings(settings) ?? SmartPitch.Prepare(project, part, notes, settings);
                 var progress = new Progress<int>(value => { if (!cancel.IsCancellationRequested && ReferenceEquals(active, cancel)) PitchProgress.Value = value; });
-                var pitch = await Task.Run(() => job.Generate(cancel.Token, progress), cancel.Token);
-                cancel.Token.ThrowIfCancellationRequested();
-                var result = pitch.Apply();
-                if (result.Ok && pitch.GeneratedNotes > 0) { Close(true); return; }
+                Core.Assistant.AssistantToolResult result;
+                int generated;
+                if (tension) {
+                    var job = tensionJob ?? new SmartTension(project, part, notes);
+                    var options = ReadTension();
+                    var curve = await Task.Run(() => job.Generate(options, cancel.Token, progress), cancel.Token);
+                    cancel.Token.ThrowIfCancellationRequested();
+                    result = curve.Apply();
+                    generated = curve.GeneratedNotes;
+                } else {
+                    var job = previewJob?.WithSettings(settings!) ?? SmartPitch.Prepare(project, part, notes, settings!);
+                    var pitch = await Task.Run(() => job.Generate(cancel.Token, progress), cancel.Token);
+                    cancel.Token.ThrowIfCancellationRequested();
+                    result = pitch.Apply();
+                    generated = pitch.GeneratedNotes;
+                }
+                if (result.Ok && generated > 0) { Close(true); return; }
                 if (!result.Ok) {
                     previewJob = null;
+                    tensionJob = null;
                     active = null;
                     RefreshPreview();
                 }
@@ -148,7 +227,8 @@ namespace OpenUtau.App.Views {
                 active = null;
                 if (IsVisible) {
                     GenerationProgress.IsVisible = false;
-                    NextNote.IsEnabled = PitchSettings.IsEnabled = GenerateButton.IsEnabled = true;
+                    NextNote.IsEnabled = PitchSettings.IsEnabled = true;
+                    GenerateButton.IsEnabled = !tension || PreviewPlot.IsVisible && TensionStrength.Value > 0;
                 }
             }
         }

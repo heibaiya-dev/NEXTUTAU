@@ -16,6 +16,7 @@ namespace OpenUtau.Core {
         public static string[] For(URenderSettings settings) => settings.renderer switch {
             Renderers.WORLDLINE_R11 => [Hnsep.PackageId],
             Renderers.WORLDLINE_R2 => [HifiVocoder.PackageId],
+            Renderers.HELIOS => [Hnsep.PackageId, HifiVocoder.PackageId],
             Renderers.CLASSIC when (settings.Resampler?.ToString() ?? settings.resampler) == HifisamplerResampler.name
                 => [HifiVocoder.PackageId, Hnsep.PackageId],
             _ => [],

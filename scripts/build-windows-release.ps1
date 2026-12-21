@@ -123,6 +123,30 @@ if (-not (Test-Path -LiteralPath $direct)) {
     $direct = Join-Path $extract 'bin/x64-win/DirectML.dll'
 }
 Copy-Item -LiteralPath $direct -Destination (Join-Path $publish 'DirectML.dll') -Force
+# 安装包声明了 VC 运行库前置依赖，便携版没有安装步骤。仅使用 Visual Studio 的
+# 官方可再分发 CRT，不从 System32 或 PATH 收集 DLL，也不在用户电脑上执行安装。
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$crt = $null
+if (Test-Path -LiteralPath $vswhere) {
+    $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if ($vs) {
+        $versionFile = Join-Path $vs 'VC/Auxiliary/Build/Microsoft.VCRedistVersion.default.txt'
+        if (Test-Path -LiteralPath $versionFile) {
+            $runtimeVersion = (Get-Content -LiteralPath $versionFile -Raw).Trim()
+            if ($runtimeVersion -match '^14\.\d+\.\d+$' -and [version]$runtimeVersion -ge [version]'14.44.0') {
+                $crt = Join-Path $vs "VC/Redist/MSVC/$runtimeVersion/x64/Microsoft.VC143.CRT"
+            }
+        }
+    }
+}
+$crtFiles = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+if ($crt -and -not ($crtFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $crt $_)) })) {
+    foreach ($name in $crtFiles) {
+        Copy-Item -LiteralPath (Join-Path $crt $name) -Destination $publish -Force
+    }
+} else {
+    Write-Warning 'VC143 x64 redistributable files unavailable. Portable users need the Microsoft Visual C++ v14 x64 Redistributable.'
+}
 foreach ($doc in @('LICENSE.txt', 'NEXTUTAU-AI.md')) {
     Copy-Item -LiteralPath (Join-Path $repo $doc) -Destination $publish -Force
 }

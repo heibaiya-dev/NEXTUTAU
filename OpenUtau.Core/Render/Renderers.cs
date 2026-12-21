@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using OpenUtau.Classic;
 using OpenUtau.Core.Ustx;
 using OpenUtau.Core.Util;
@@ -12,12 +13,13 @@ namespace OpenUtau.Core.Render {
         public const string WORLDLINE_R = "WORLDLINE-R";
         public const string WORLDLINE_R2 = "WORLDLINE-R2";
         public const string WORLDLINE_R11 = "WORLDLINE-R1.1";
+        public const string HELIOS = "HELIOS";
         public const string ENUNU = "ENUNU";
         public const string VOGEN = "VOGEN";
         public const string DIFFSINGER = "DIFFSINGER";
         public const string VOICEVOX = "VOICEVOX";
 
-        static readonly string[] classicRenderers = new[] { WORLDLINE_R, WORLDLINE_R11, CLASSIC };
+        static readonly string[] classicRenderers = [WORLDLINE_R, WORLDLINE_R11, CLASSIC, HELIOS];
         static readonly string[] enunuRenderers = new[] { ENUNU };
         static readonly string[] vogenRenderers = new[] { VOGEN };
         static readonly string[] diffSingerRenderers = new[] { DIFFSINGER };
@@ -42,7 +44,7 @@ namespace OpenUtau.Core.Render {
         }
 
         public static List<string> getRendererOptions() {
-            return new List<string> { WORLDLINE_R, WORLDLINE_R11, CLASSIC };
+            return classicRenderers.ToList();
         }
 
         public static string GetDefaultRenderer(USingerType singerType) {
@@ -62,6 +64,8 @@ namespace OpenUtau.Core.Render {
         public static IRenderer CreateRenderer(string renderer) {
             if (renderer == CLASSIC) {
                 return new ClassicRenderer();
+            } else if (renderer == HELIOS) {
+                return new Classic.Helios.HeliosRenderer();
             } else if (renderer == WORLDLINE_R2) {
                 return new WorldlineRenderer(version: 20);
             } else if (renderer == WORLDLINE_R11) {
@@ -101,23 +105,48 @@ namespace OpenUtau.Core.Render {
 
         public static void ApplyDynamics(RenderPhrase phrase, RenderResult result) {
             const int interval = 5;
-            if (phrase.dynamics == null) {
+            if (phrase.dynamics == null || result.samples is not { Length: > 0 } samples) {
                 return;
             }
             int startTick = phrase.position - phrase.leading;
             double startMs = result.positionMs - result.leadingMs;
             int startSample = 0;
-            for (int i = 0; i < phrase.dynamics.Length; ++i) {
+            for (int i = 0; i < phrase.dynamics.Length && startSample < samples.Length; ++i) {
                 int endTick = startTick + interval;
                 double endMs = phrase.timeAxis.TickPosToMsPos(endTick);
-                int endSample = Math.Min((int)((endMs - startMs) / 1000 * 44100), result.samples.Length);
+                int endSample = Math.Clamp((int)((endMs - startMs) / 1000 * 44100), 0, samples.Length);
                 float a = phrase.dynamics[i];
                 float b = (i + 1) == phrase.dynamics.Length ? phrase.dynamics[i] : phrase.dynamics[i + 1];
-                for (int j = startSample; j < endSample; ++j) {
-                    result.samples[j] *= a + (b - a) * (j - startSample) / (endSample - startSample);
+                if (endSample > startSample && (a != 1f || b != 1f)) {
+                    ApplyGain(samples.AsSpan(startSample, endSample - startSample), a, b);
                 }
                 startTick = endTick;
                 startSample = endSample;
+            }
+        }
+
+        /// <summary>恒定增益省去插值。渐变仍先乘再除，与逐样本参考实现保持相同的舍入顺序。</summary>
+        private static void ApplyGain(Span<float> samples, float start, float end) {
+            int i = 0;
+            if (Vector.IsHardwareAccelerated) {
+                int last = samples.Length - Vector<float>.Count;
+                var gain = new Vector<float>(start);
+                if (start == end) {
+                    for (; i <= last; i += Vector<float>.Count) {
+                        (new Vector<float>(samples[i..]) * gain).CopyTo(samples[i..]);
+                    }
+                } else {
+                    var delta = new Vector<float>(end - start);
+                    var length = new Vector<float>(samples.Length);
+                    for (; i <= last; i += Vector<float>.Count) {
+                        var offsets = new Vector<float>(i) + Vector<float>.Indices;
+                        var gains = gain + delta * offsets / length;
+                        (new Vector<float>(samples[i..]) * gains).CopyTo(samples[i..]);
+                    }
+                }
+            }
+            for (; i < samples.Length; i++) {
+                samples[i] *= start + (end - start) * i / samples.Length;
             }
         }
 

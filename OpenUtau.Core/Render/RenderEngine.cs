@@ -85,9 +85,16 @@ namespace OpenUtau.Core.Render {
         public long timestamp;
         public int trackNo;
         public RenderPhrase[] phrases;
-        // Parallel to phrases: the phrase placement in the 44.1 kHz transport domain.
-        public double[] phraseOffsetMs;
-        public double[] phraseEstimatedLengthMs;
+        /// <summary>复用乐句快照的布局，保留原来按整个分片起止范围筛选的规则。</summary>
+        public bool Intersects(double startMs, double endMs) {
+            bool afterStart = false, beforeEnd = double.IsPositiveInfinity(endMs);
+            foreach (var phrase in phrases) {
+                afterStart |= phrase.Layout.EndMs > startMs;
+                beforeEnd |= phrase.Layout.StartMs < endMs;
+                if (afterStart && beforeEnd) return true;
+            }
+            return false;
+        }
         // Phrases finished in the current render pass. The request is freshly created
         // per pass, so plain per-pass state is safe.
         public int completedPhrases = 0;
@@ -101,8 +108,7 @@ namespace OpenUtau.Core.Render {
         readonly UVoicePart focusPart;
         readonly int focusTick;
 
-        static readonly System.Collections.Concurrent.ConcurrentDictionary<string, float[]> XsyBlendCache =
-            new System.Collections.Concurrent.ConcurrentDictionary<string, float[]>();
+        static readonly CrossSynthCache XsyBlendCache = new(128L * 1024 * 1024);
 
         public RenderEngine(
             UProject project,
@@ -140,9 +146,7 @@ namespace OpenUtau.Core.Render {
                 // (zero-overhead bypass).  All tracks sum into a single mix.
                 var trackOutputs = new List<ISignalSource>();
                 var requests = PrepareRequests()
-                    .Where(request => request.phrases.Length > 0
-                        && request.phraseOffsetMs.Zip(request.phraseEstimatedLengthMs, (o, l) => o + l).Max() > startMs
-                        && (double.IsPositiveInfinity(endMs) || request.phraseOffsetMs.Min() < endMs))
+                    .Where(request => request.Intersects(startMs, endMs))
                     .ToArray();
                 // Session: specs for every voice phrase plus every loaded wave part.
                 var specs = new List<MixPlanner.SlotSpec>();
@@ -150,10 +154,9 @@ namespace OpenUtau.Core.Render {
                     for (int i = 0; i < request.phrases.Length; ++i) {
                         specs.Add(new MixPlanner.SlotSpec(
                             request.part, request.trackNo, request.phrases[i].hash,
-                            request.phraseOffsetMs[i], request.phraseEstimatedLengthMs[i], 1));
+                            request.phrases[i].Layout.StartMs, request.phrases[i].Layout.EstimatedMs, 1));
                     }
                 }
-                Dictionary<UWavePart, (double offsetMs, double estimatedLengthMs, int channels, float[] pcm)> waveTrims = null;
                 foreach (var part in project.parts.OfType<UWavePart>()) {
                     if (trackNo != -1 && part.trackNo != trackNo) {
                         continue;
@@ -161,12 +164,7 @@ namespace OpenUtau.Core.Render {
                     if (part.Samples == null) {
                         continue;
                     }
-                    var trim = part.GetTrimmedSamples(project);
-                    if (waveTrims == null) {
-                        waveTrims = new Dictionary<UWavePart, (double offsetMs, double estimatedLengthMs, int channels, float[] pcm)>();
-                    }
-                    waveTrims[part] = trim;
-                    specs.Add(new MixPlanner.SlotSpec(part, part.trackNo, 0, trim.offsetMs, trim.estimatedLengthMs, trim.channels));
+                    specs.Add(planner.PrepareWave(part, project));
                 }
                 planner.BeginSession(specs);
                 for (int i = 0; i < project.tracks.Count; ++i) {
@@ -174,17 +172,6 @@ namespace OpenUtau.Core.Render {
                         continue;
                     }
                     var track = project.tracks[i];
-                    // Publish this track's wave parts on the setup thread, before
-                    // playback can read the slots.
-                    if (waveTrims != null) {
-                        foreach (var wave in waveTrims.Keys) {
-                            if (wave.trackNo != i) {
-                                continue;
-                            }
-                            var trim = waveTrims[wave];
-                            planner.RegisterWavePcm(wave, trim.offsetMs, trim.estimatedLengthMs, trim.channels, trim.pcm);
-                        }
-                    }
                     var fader = new Fader(planner.GetTrackSource(i));
                     fader.Scale = PlaybackManager.DecibelToVolume(track.Muted ? -24 : track.Volume);
                     fader.Pan = (float)track.Pan;
@@ -256,21 +243,23 @@ namespace OpenUtau.Core.Render {
                 for (int i = 0; i < request.phrases.Length; ++i) {
                     specs.Add(new MixPlanner.SlotSpec(
                         request.part, request.trackNo, request.phrases[i].hash,
-                        request.phraseOffsetMs[i], request.phraseEstimatedLengthMs[i], 1));
+                        request.phrases[i].Layout.StartMs, request.phrases[i].Layout.EstimatedMs, 1));
                 }
             }
             planner.BeginSession(specs);
-            Enumerable.Range(0, requests.Max(req => req.trackNo) + 1)
-                .Select(trackNo => requests.Where(req => req.trackNo == trackNo).ToArray())
-                .ToList()
-                .ForEach(trackRequests => {
-                    if (trackRequests.Length == 0) {
-                        trackMixes.Add(null);
-                    } else {
-                        RenderRequests(trackRequests, newCancellation, false, planner);
-                        trackMixes.Add(planner.GetTrackSource(trackRequests[0].trackNo));
-                    }
-                });
+            // 分轨导出只按轨号分组一次。保留空轨占位和各轨内原有的请求顺序。
+            var byTrack = requests.ToLookup(request => request.trackNo);
+            int lastTrack = requests.Max(request => request.trackNo);
+            for (int number = 0; number <= lastTrack; number++)
+            {
+                if (!byTrack.Contains(number))
+                {
+                    trackMixes.Add(null);
+                    continue;
+                }
+                RenderRequests([.. byTrack[number]], newCancellation, false, planner);
+                trackMixes.Add(planner.GetTrackSource(number));
+            }
             return trackMixes;
         }
 
@@ -278,14 +267,13 @@ namespace OpenUtau.Core.Render {
         public void PreRenderProject(ref RenderCancellation? cancellation, MixPlanner planner) {
             var render = RenderCancellation.Replace(ref cancellation);
             var newCancellation = render.Source;
-            Task.Run(() => {
+            _ = Task.Run(async () => {
                 using var lifetime = render;
                 try {
-                    Thread.Sleep(200);
-                    if (newCancellation.Token.IsCancellationRequested) {
-                        return;
-                    }
+                    await Task.Delay(200, newCancellation.Token).ConfigureAwait(false);
                     RenderRequests(PrepareRequests(), newCancellation, false, planner);
+                } catch (OperationCanceledException) when (newCancellation.IsCancellationRequested) {
+                    // 连续编辑只处理最后一次请求，不让等待中的任务阻塞线程池。
                 } catch (Exception e) {
                     if (!newCancellation.IsCancellationRequested) {
                         Log.Error(e, "Failed to pre-render.");
@@ -327,13 +315,6 @@ namespace OpenUtau.Core.Render {
                         .Where(phrase => phrase.end > startTick && (endTick == -1 || phrase.position < endTick))
                         .ToArray();
                 }
-                request.phraseOffsetMs = new double[request.phrases.Length];
-                request.phraseEstimatedLengthMs = new double[request.phrases.Length];
-                for (var i = 0; i < request.phrases.Length; i++) {
-                    var layout = request.phrases[i].renderer.Layout(request.phrases[i]);
-                    request.phraseOffsetMs[i] = layout.positionMs - layout.leadingMs;
-                    request.phraseEstimatedLengthMs[i] = layout.estimatedLengthMs;
-                }
             }
             return requests;
         }
@@ -350,10 +331,8 @@ namespace OpenUtau.Core.Render {
                 .GroupBy(request => request.trackNo)
                 .ToDictionary(
                     group => group.Key,
-                    group => group.SelectMany(request => request.phrases.Select(phrase => {
-                        var layout = phrase.renderer.Layout(phrase);
-                        return (phrase.hash, layout.positionMs - layout.leadingMs);
-                    })));
+                    group => group.SelectMany(request => request.phrases.Select(phrase =>
+                        (phrase.hash, phrase.Layout.StartMs))));
             foreach (var pair in keepSlotsByTrack) {
                 PhraseWaveformCache.RemoveStaleForTrack(pair.Key, pair.Value);
             }
@@ -364,17 +343,18 @@ namespace OpenUtau.Core.Render {
                 request.part.SetRenderMixComplete(
                     planner.IsPartReady(request.part, request.phrases.Select(phrase => phrase.hash)));
             }
-            var tuples = new List<(RenderPhrase phrase, double offsetMs, double estimatedLengthMs, RenderPartRequest request)>();
+            var tupleArray = new (RenderPhrase phrase, double offsetMs, double estimatedLengthMs, RenderPartRequest request)[requests.Sum(r => r.phrases.Length)];
+            int next = 0;
             foreach (var req in requests) {
                 // Account for first load, which has no RenderPhrases.
                 if (req.phrases.Length > 0) {
                     DocManager.Inst.PostOnUIThread(() => DocManager.Inst.ExecuteCmd(new RebuildPhraseBlocksNotification(req.part)));
                 }
                 for (int i = 0; i < req.phrases.Length; ++i) {
-                    tuples.Add((req.phrases[i], req.phraseOffsetMs[i], req.phraseEstimatedLengthMs[i], req));
+                    var phrase = req.phrases[i];
+                    tupleArray[next++] = (phrase, phrase.Layout.StartMs, phrase.Layout.EstimatedMs, req);
                 }
             }
-            var tupleArray = tuples.ToArray();
             if (tupleArray.Length == 0) {
                 return;
             }
@@ -419,21 +399,17 @@ namespace OpenUtau.Core.Render {
                     })
                     : null;
                 RenderResult result;
-                var layoutBefore = phrase.renderer.Layout(phrase);
-                double renderStartMs = layoutBefore.positionMs - layoutBefore.leadingMs;
-                double renderEndMs = renderStartMs + layoutBefore.estimatedLengthMs;
                 PhraseWaveformCache.MarkRendering(
-                    request.trackNo, phrase.hash, new[] { (renderStartMs, renderEndMs) });
+                    request.trackNo, phrase.hash, new[] { phrase.Layout.Range });
                 try {
                 result = RenderPhraseAudio(phrase, project.timeAxis, progress, request.trackNo, cancellation, renderEvents)
                     .GetAwaiter().GetResult();
                 planner.RegisterPcm(request.part, phrase.hash, tuple.offsetMs, tuple.estimatedLengthMs, 1, result.samples);
                 if (result.samples != null) {
-                    var layout = phrase.renderer.Layout(phrase);
                     PhraseWaveformCache.Put(
                         request.trackNo,
                         phrase.hash,
-                        layout.positionMs - layout.leadingMs,
+                        tuple.offsetMs,
                         result.samples,
                         result.waveformSamples);
                 } else {
@@ -486,10 +462,9 @@ namespace OpenUtau.Core.Render {
                 int curveIndex = Math.Max(0, (axis.MsPosToTickPos(timeMs) - pitchStart) / 5);
                 ratios[f] = Math.Clamp(phrase.xsy[Math.Min(curveIndex, phrase.xsy.Length - 1)] / 100f, 0f, 1f);
             }
-            var blended = CrossSynthDSP.StftBlend(primary.samples, secondary.samples, ratios);
+            var blended = CrossSynthDSP.Blend(primary.samples, secondary.samples, ratios, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
-            if (XsyBlendCache.Count > 1024) XsyBlendCache.Clear();
-            XsyBlendCache[key] = blended;
+            XsyBlendCache.Put(key, blended);
             return new RenderResult { samples = blended };
         }
 

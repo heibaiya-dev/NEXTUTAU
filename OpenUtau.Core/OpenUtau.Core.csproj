@@ -62,7 +62,7 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(OpenUtauOnnxBackend)' == 'DirectML'">
     <PackageReference Include="NAudio" Version="2.2.1" />
-    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.23.0" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" />
   </ItemGroup>
   <ItemGroup Condition="'$(OpenUtauOnnxBackend)' == 'Cuda'">
     <PackageReference Include="Microsoft.ML.OnnxRuntime.Gpu.Linux" Version="1.23.2" />
@@ -97,6 +97,8 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Assistant\Agents\ModelProfiles.json" LogicalName="Assistant.ModelProfiles.json" />
+    <EmbeddedResource Include="Classic\Helios\join.onnx" LogicalName="Helios.Join.onnx" />
+    <EmbeddedResource Include="Classic\Helios\NOTICE.txt" LogicalName="Helios.NOTICE.txt" />
     <EmbeddedResource Include="Assistant\Skills\whisper-tuning\SKILL.md" LogicalName="Assistant.Skills.whisper-tuning.SKILL.md" />
     <EmbeddedResource Include="DiffSinger\Data\lunai-dsunvoiced.yaml" />
     <EmbeddedResource Include="DiffSinger\Data\lunai-phoneme-variance-remap.yaml" />

@@ -1,0 +1,56 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:OpenUtau.App.Views" x:Class="OpenUtau.App.Views.RetakeDialog"
+        Title="{DynamicResource retake.title}" Width="450" SizeToContent="Height" WindowStartupLocation="CenterOwner"
+        CanResize="False" CanMaximize="False" CanMinimize="False" Background="{DynamicResource WorkspaceCanvasBrush}">
+  <Window.Styles>
+    <StyleInclude Source="/Styles/AssistantControlSizing.axaml"/>
+    <Style Selector="TextBlock.detail">
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Foreground" Value="{DynamicResource ForegroundBrushSecondary}"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,*,Auto" Margin="{Binding $parent[Window].WindowDecorationMargin}">
+    <Border Classes="appTopBar" Background="{DynamicResource WorkspaceCardBrush}" IsVisible="{Binding #DialogCaption.IsVisible}">
+      <views:IntegratedWindowCaption Name="DialogCaption"/>
+    </Border>
+    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="20,16" Spacing="12">
+        <TextBlock Name="ScopeLabel" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <StackPanel Name="Options" Spacing="12">
+          <ComboBox Name="Dimension" HorizontalAlignment="Stretch" SelectedIndex="0"
+                    AutomationProperties.Name="{DynamicResource retake.title}">
+            <ComboBoxItem Content="{DynamicResource retake.pitch}"/>
+            <ComboBoxItem Content="{DynamicResource retake.timbre}"/>
+            <ComboBoxItem Content="{DynamicResource retake.timing}"/>
+            <ComboBoxItem Content="{DynamicResource retake.pronunciation}"/>
+            <ComboBoxItem Content="{DynamicResource retake.all}"/>
+          </ComboBox>
+          <TextBlock Name="Description" Classes="detail"/>
+          <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+            <TextBlock Text="{DynamicResource retake.strength}"/>
+            <TextBlock Grid.Column="1" Text="{Binding #Strength.Value, StringFormat={}{0:0}%}" Foreground="{DynamicResource FluentAccentBrush}"/>
+            <Slider Name="Strength" Grid.Row="1" Grid.ColumnSpan="2" Minimum="1" Maximum="100" Value="70"
+                    IsSnapToTickEnabled="True" TickFrequency="1" AutomationProperties.Name="{DynamicResource retake.strength}"/>
+          </Grid>
+          <CheckBox Name="ReplaceExisting" Content="{DynamicResource retake.replace}"/>
+          <CheckBox Name="WholePart" IsVisible="False" Content="{DynamicResource retake.whole}"/>
+          <Border Background="{DynamicResource WorkspaceCardBrush}" CornerRadius="10" Padding="12">
+            <StackPanel Spacing="5">
+              <TextBlock Name="ModelLabel" TextWrapping="Wrap" FontWeight="SemiBold"/>
+              <TextBlock Classes="detail" Text="{DynamicResource retake.notice}"/>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+        <ProgressBar Name="Working" IsVisible="False" Height="5" IsIndeterminate="True"/>
+        <TextBlock Name="Status" IsVisible="False" TextWrapping="Wrap"/>
+      </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="2" Padding="18,12" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource FluentControlStrokeBrush}">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+        <Button Name="Dismiss" MinWidth="80" Content="{DynamicResource button.cancel}" IsCancel="True" Click="OnClose"/>
+        <Button Name="Generate" MinWidth="110" Classes="dialogPrimary" Content="{DynamicResource retake.title}" Click="OnGenerate"/>
+      </StackPanel>
+    </Border>
+  </Grid>
+</Window>

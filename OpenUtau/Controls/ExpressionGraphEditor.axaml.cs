@@ -17,7 +17,7 @@ namespace OpenUtau.App.Controls {
     public partial class ExpressionGraphEditor : UserControl, ICmdSubscriber {
         static readonly string[] renderers = {
             // One slot per graph family: the Worldline-R variants use Worldline-R's.
-            Renderers.CLASSIC, Renderers.WORLDLINE_R, Renderers.ENUNU,
+            Renderers.CLASSIC, Renderers.WORLDLINE_R, Renderers.HELIOS, Renderers.ENUNU,
             Renderers.VOGEN, Renderers.DIFFSINGER, Renderers.VOICEVOX,
         };
 

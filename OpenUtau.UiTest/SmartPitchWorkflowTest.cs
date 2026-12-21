@@ -237,6 +237,49 @@ namespace OpenUtau.UiTest {
         });
 
         [Fact]
+        public void TensionDialogPreviewsAppliesAndUndoesWithoutChangingPitch() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var project = Expr.Create();
+            var part = new UVoicePart { trackNo = 0, name = "Tension", Duration = 2400 };
+            part.notes.Add(project.CreateNote(60, 0, 480));
+            part.notes.Add(project.CreateNote(64, 480, 480));
+            part.notes.Add(project.CreateNote(62, 960, 960));
+            project.parts.Add(part);
+            DocManager.Inst.ExecuteCmd(new LoadProjectNotification(project));
+            project.tracks[0].RendererSettings.Renderer = new WorldlineRenderer(10);
+            var before = new UCurve(project.expressions[Expr.PITD]) { xs = { 10, 80 }, ys = { -7, 0 } };
+            part.curves.Add(before);
+            var owner = new Window();
+            var dialog = new SmartPitchDialog(project, part, part.notes.ToArray(), tension: true);
+            try {
+                owner.Show();
+                var completion = dialog.ShowDialog<bool>(owner);
+                HeadlessUi.Flush();
+                Assert.False(dialog.FindControl<StackPanel>("PitchControls")!.IsVisible);
+                Assert.True(dialog.FindControl<StackPanel>("TensionControls")!.IsVisible);
+                var plot = dialog.FindControl<PitchPreviewPlot>("PreviewPlot")!;
+                var natural = plot.Preview!.PeakCents;
+                void Press(string name) {
+                    dialog.FindControl<Button>(name)!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                    HeadlessUi.Flush();
+                }
+                HeadlessUi.SaveScreenshot(dialog, "SmartTension");
+                Press("StrongButton");
+                var preview = plot.Preview!;
+                Assert.True(preview.PeakCents > natural);
+                Assert.Same(before, Assert.Single(part.curves));
+                Press("GenerateButton");
+                Assert.True(SpinWait.SpinUntil(() => { HeadlessUi.Flush(); return completion.IsCompleted; }, TimeSpan.FromSeconds(5)));
+                Assert.True(completion.GetAwaiter().GetResult());
+                var tenc = part.curves.Single(c => c.abbr == Expr.TENC);
+                Assert.All(preview.Points, p => Assert.Equal(p.Cents, tenc.Sample(p.Tick)));
+                Assert.Contains(before, part.curves);
+                DocManager.Inst.Undo();
+                Assert.Same(before, Assert.Single(part.curves));
+            } finally { dialog.Close(); owner.Close(); }
+        });
+
+        [Fact]
         public void DialogAndAgentGenerateTheSameSeededCurveAndCanUndo() => HeadlessUi.Run(() => {
             MainWindowTest.InitCore();
             var project = Expr.Create();

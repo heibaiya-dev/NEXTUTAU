@@ -645,6 +645,7 @@ namespace OpenUtau.App.Controls {
                 trackedRects.Clear();
                 double leftTick = TickOffset - 480;
                 double rightTick = TickOffset + Bounds.Width / TickWidth + 480;
+                var notes = NoteRangeIndex.For(Part);
                 bool hidePitch = viewModel.TickWidth <= ViewConstants.PianoRollTickWidthShowDetails * 0.5;
                 double noteCornerRadius = Math.Clamp(Preferences.Default.NoteCornerRadius, 0, 12);
                 var pianoRollVm = DataContext as PianoRollViewModel;
@@ -673,7 +674,7 @@ namespace OpenUtau.App.Controls {
                             var track = DocManager.Inst.Project.tracks[otherVoicePart.trackNo];
                             brush = ThemeManager.GetTrackColor(track.TrackColor).AccentColorLightSemi;
                         }
-                        foreach (var note in otherVoicePart.notes) {
+                        foreach (var note in NoteRangeIndex.For(otherVoicePart).Candidates(leftTick - xOffset, rightTick - xOffset)) {
                             if (note.LeftBound + xOffset >= rightTick || note.RightBound + xOffset <= leftTick) {
                                 continue;
                             }
@@ -683,11 +684,12 @@ namespace OpenUtau.App.Controls {
                 }
 
                 void RenderNoteBodies() {
-                    foreach (var note in Part.notes) {
+                    var phonemes = NotePhonemes.For(Part);
+                    foreach (var note in notes.Candidates(leftTick, rightTick)) {
                         if (note.LeftBound >= rightTick || note.RightBound <= leftTick) {
                             continue;
                         }
-                        RenderNoteBody(note, Part, viewModel, context, noteCornerRadius);
+                        RenderNoteBody(note, Part, phonemes, viewModel, context, noteCornerRadius);
                     }
                 }
 
@@ -698,7 +700,7 @@ namespace OpenUtau.App.Controls {
                         RenderOtherPartsOnTrack(viewModel, context, leftTick, rightTick, noteCornerRadius);
                         RenderNoteBodies();
                         if (ShowPitch && !hidePitch) {
-                            foreach (var note in Part.notes) {
+                            foreach (var note in notes.Candidates(leftTick, rightTick)) {
                                 if (note.LeftBound >= rightTick || note.RightBound <= leftTick) {
                                     continue;
                                 }
@@ -710,7 +712,7 @@ namespace OpenUtau.App.Controls {
                     if (!hidePitch) {
                         RenderPhonemeTimingGuides(leftTick, rightTick, viewModel, context);
                         using (context.PushOpacity(PitchFocusCenterLineOpacity)) {
-                            foreach (var note in Part.notes) {
+                            foreach (var note in notes.Candidates(leftTick, rightTick)) {
                                 if (note.LeftBound >= rightTick || note.RightBound <= leftTick) {
                                     continue;
                                 }
@@ -732,7 +734,7 @@ namespace OpenUtau.App.Controls {
                         RenderVocoderPitch(leftTick, rightTick, viewModel, context);
                     }
                     RenderAcousticF0PatchPreview(leftTick, rightTick, viewModel, context);
-                    foreach (var note in Part.notes) {
+                    foreach (var note in notes.Candidates(leftTick, rightTick)) {
                         if (note.LeftBound >= rightTick || note.RightBound <= leftTick) {
                             continue;
                         }
@@ -799,16 +801,17 @@ namespace OpenUtau.App.Controls {
                     continue;
                 }
                 using var moved = context.PushTransform(Matrix.CreateTranslation(offset * TickWidth, 0));
-                foreach (var note in other.notes) {
+                var phonemes = NotePhonemes.For(other);
+                foreach (var note in NoteRangeIndex.For(other).Candidates(leftTick - offset, rightTick - offset)) {
                     if (note.LeftBound + offset >= rightTick || note.RightBound + offset <= leftTick) {
                         continue;
                     }
-                    RenderNoteBody(note, other, viewModel, context, cornerRadius);
+                    RenderNoteBody(note, other, phonemes, viewModel, context, cornerRadius);
                 }
             }
         }
 
-        private void RenderNoteBody(UNote note, UVoicePart part, NotesViewModel viewModel, DrawingContext context, double cornerRadius) {
+        private void RenderNoteBody(UNote note, UVoicePart part, NotePhonemes phonemes, NotesViewModel viewModel, DrawingContext context, double cornerRadius) {
             Point leftTop = viewModel.TickToneToPoint(note.position, note.AdjustedTone);
             leftTop = leftTop.WithX(leftTop.X + 1).WithY(Math.Round(leftTop.Y));
             Size size = viewModel.TickToneToSize(note.duration, 1);
@@ -818,28 +821,14 @@ namespace OpenUtau.App.Controls {
             if (trackedNotes.Count != 0 && ReferenceEquals(part, Part) && IsTrackedNote(note)) {
                 trackedRects.Add(new Rect(leftTop, new Size(Math.Max(2, size.Width), size.Height)));
             }
-            bool hasError = note.Error;
-            if (!hasError && part.phonemes != null) {
-                int phonemeCount = 0;
-                foreach (var p in part.phonemes) {
-                    if (p.Parent == note) {
-                        phonemeCount++;
-                        if (p.Error) {
-                            hasError = true;
-                            break;
-                        }
-                    }
-                }
-                if (!hasError && part.PhonemesUpToDate && phonemeCount == 0 && !note.lyric.StartsWith("+") && !note.lyric.StartsWith("-")) {
-                    hasError = true;
-                }
-            }
+            bool hasError = phonemes.HasError(part, note);
+            bool isSelected = selectedNotes.Contains(note);
             bool showBorder = Preferences.Default.ShowNoteBorder;
             if (EmptyLyricTriggers.Contains(note.lyric)) {
-                var brush1 = selectedNotes.Contains(note)
+                var brush1 = isSelected
                     ? ThemeManager.NoteBrushPressed
                     : ThemeManager.NoteEmptyBrush;
-                if (!selectedNotes.Contains(note)) {
+                if (!isSelected) {
                     float highlight = ShowPlaybackNoteHighlight
                         ? (note == activePlaybackNote ? activeHighlight : note == fadingPlaybackNote ? fadingHighlight : 0)
                         : 0;
@@ -853,10 +842,9 @@ namespace OpenUtau.App.Controls {
                     DrawHoverGlow(context, leftTop, size, cornerRadius, brush1, GetHoverGlow(note));
                 }
             } else {
-                var brush = hasError
-                    ? (selectedNotes.Contains(note) ? ThemeManager.NoteBrushPressed : ThemeManager.NoteEmptyBrush)
-                    : (selectedNotes.Contains(note) ? ThemeManager.NoteBrushPressed : ThemeManager.NoteBrush);
-                if (!selectedNotes.Contains(note)) {
+                var brush = isSelected ? ThemeManager.NoteBrushPressed
+                    : hasError ? ThemeManager.NoteEmptyBrush : ThemeManager.NoteBrush;
+                if (!isSelected) {
                     float highlight = ShowPlaybackNoteHighlight
                         ? (note == activePlaybackNote ? activeHighlight : note == fadingPlaybackNote ? fadingHighlight : 0)
                         : 0;
@@ -865,7 +853,7 @@ namespace OpenUtau.App.Controls {
                     }
                 }
                 IPen? borderPen = !showBorder ? null
-                    : selectedNotes.Contains(note)
+                    : isSelected
                     ? ThemeManager.NoteBorderPenPressed
                     : ThemeManager.NoteBorderPen;
                 context.DrawRectangle(brush, borderPen, new Rect(leftTop, rightBottom), cornerRadius, cornerRadius);
@@ -893,7 +881,7 @@ namespace OpenUtau.App.Controls {
                 if (isTransition) {
                     var badgeBrush = hasError
                         ? ThemeManager.NeutralAccentBrushSemi
-                        : (selectedNotes.Contains(note) ? ThemeManager.NoteBrushPressed : ThemeManager.NoteBrush);
+                        : (isSelected ? ThemeManager.NoteBrushPressed : ThemeManager.NoteBrush);
 
                     if (isCurrentDefault) {
                         double boxWidth = 16; 
@@ -937,11 +925,9 @@ namespace OpenUtau.App.Controls {
             }
             string displayLyric = note.lyric;
             int txtsize = 14;
+            if (txtsize > size.Height || size.Width <= 5) return;
             var textLayout = TextLayoutCache.Get(displayLyric, Brushes.White, txtsize,
                 useUiFont: Preferences.Default.UseUiFontForNotes);
-            if (txtsize > size.Height) {
-                return;
-            }
             if (textLayout.Height + 5 < size.Height) {
                 txtsize = (int)(12 * (size.Height / textLayout.Height));
                 textLayout = TextLayoutCache.Get(displayLyric, Brushes.White, txtsize,

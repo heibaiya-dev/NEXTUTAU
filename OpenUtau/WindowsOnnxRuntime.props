@@ -1,0 +1,14 @@
+<Project>
+  <!-- 与 Core 的 DirectML 包版本相同，备用包只取目标架构的原生文件。
+       PackageDownload 不向依赖图注入第二份托管程序集或覆盖默认运行库。 -->
+  <PropertyGroup>
+    <_CpuOrtVersion>1.24.4</_CpuOrtVersion>
+    <_CpuOrtPackage>$(NuGetPackageRoot)microsoft.ml.onnxruntime\$(_CpuOrtVersion)\</_CpuOrtPackage>
+    <_CpuOrtNative>$(_CpuOrtPackage)runtimes\$(RuntimeIdentifier)\native\</_CpuOrtNative>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageDownload Include="Microsoft.ML.OnnxRuntime" Version="[$(_CpuOrtVersion)]" />
+    <None Include="$(_CpuOrtNative)onnxruntime.dll;$(_CpuOrtNative)onnxruntime_providers_shared.dll;$(_CpuOrtPackage)LICENSE;$(_CpuOrtPackage)ThirdPartyNotices.txt"
+          Link="onnx-cpu\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

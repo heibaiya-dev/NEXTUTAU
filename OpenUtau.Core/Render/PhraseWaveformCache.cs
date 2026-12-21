@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace OpenUtau.Core.Render {
     /// <summary>Per-phrase rendered audio used for incremental piano-roll waveform display.</summary>
@@ -53,25 +54,53 @@ namespace OpenUtau.Core.Render {
             public int TrackNo;
             public double PosMs;
             public float[] Samples = Array.Empty<float>();
-            public float[]? WaveformSamples;
+            public volatile float[]? WaveformSamples;
             public DateTime RenderTime;
-            public DateTime? FadeOutSince;
+            private long fadeTicks;
+            public DateTime? FadeOutSince {
+                get {
+                    long ticks = Volatile.Read(ref fadeTicks);
+                    return ticks == 0 ? null : new DateTime(ticks, DateTimeKind.Local);
+                }
+                set => Volatile.Write(ref fadeTicks, value?.Ticks ?? 0);
+            }
         }
 
-        static readonly ConcurrentDictionary<string, CacheEntry> entries = new ConcurrentDictionary<string, CacheEntry>();
-        static readonly ConcurrentDictionary<string, RenderingEntry> rendering = new ConcurrentDictionary<string, RenderingEntry>();
+        static readonly ConcurrentDictionary<ulong, CacheEntry> entries = new();
+        static readonly ConcurrentDictionary<ulong, RenderingEntry> rendering = new();
+        // 同一时刻可能有多条待替换的乐句。按轨道与时间分桶只检查相邻桶，精确判断仍用毫秒差。
+        static readonly Dictionary<(int track, long bucket), HashSet<ulong>> positions = [];
+        static readonly HashSet<ulong> fading = [];
+
+        static long Bucket(double ms) => (long)Math.Floor(ms / (2 * SameSlotPosEpsilonMs));
+
+        /// <summary>位置索引和缓存始终在同一把写锁内更新，读波形无需持锁。</summary>
+        static bool RemoveEntry(ulong key) {
+            if (!entries.TryRemove(key, out var entry)) return false;
+            var bin = (entry.TrackNo, Bucket(entry.PosMs));
+            if (positions.TryGetValue(bin, out var keys)) {
+                keys.Remove(key);
+                if (keys.Count == 0) positions.Remove(bin);
+            }
+            fading.Remove(key);
+            return true;
+        }
 
         public static event Action? Changed;
 
         public static void Clear() {
-            entries.Clear();
-            rendering.Clear();
+            lock (positions) {
+                entries.Clear();
+                positions.Clear();
+                fading.Clear();
+                rendering.Clear();
+            }
             Changed?.Invoke();
         }
 
         public static bool Remove(ulong phraseHash) {
-            string key = phraseHash.ToString();
-            bool removed = entries.TryRemove(key, out _);
+            bool removed;
+            lock (positions) removed = RemoveEntry(phraseHash);
             bool cleared = ClearRendering(phraseHash);
             return removed || cleared;
         }
@@ -84,8 +113,7 @@ namespace OpenUtau.Core.Render {
             int trackNo,
             ulong phraseHash,
             IEnumerable<(double startMs, double endMs)> absoluteRanges) {
-            string key = phraseHash.ToString();
-            if (rendering.ContainsKey(key)) {
+            if (rendering.ContainsKey(phraseHash)) {
                 Changed?.Invoke();
                 return;
             }
@@ -93,11 +121,11 @@ namespace OpenUtau.Core.Render {
             if (ranges.Count == 0) {
                 return;
             }
-            rendering[key] = new RenderingEntry {
+            rendering.TryAdd(phraseHash, new RenderingEntry {
                 TrackNo = trackNo,
                 PhraseHash = phraseHash,
                 Ranges = ranges,
-            };
+            });
             Changed?.Invoke();
         }
 
@@ -110,12 +138,11 @@ namespace OpenUtau.Core.Render {
             ulong phraseHash,
             IEnumerable<(double startMs, double endMs)> absoluteRanges) {
             var ranges = MergeRanges(absoluteRanges);
-            string key = phraseHash.ToString();
             if (ranges.Count == 0) {
                 ClearRendering(phraseHash);
                 return;
             }
-            rendering[key] = new RenderingEntry {
+            rendering[phraseHash] = new RenderingEntry {
                 TrackNo = trackNo,
                 PhraseHash = phraseHash,
                 Ranges = ranges,
@@ -124,7 +151,7 @@ namespace OpenUtau.Core.Render {
         }
 
         public static bool ClearRendering(ulong phraseHash) {
-            if (rendering.TryRemove(phraseHash.ToString(), out _)) {
+            if (rendering.TryRemove(phraseHash, out _)) {
                 Changed?.Invoke();
                 return true;
             }
@@ -132,12 +159,16 @@ namespace OpenUtau.Core.Render {
         }
 
         public static bool HasRendering(int trackNo) {
-            return rendering.Values.Any(e => e.TrackNo == trackNo);
+            foreach (var pair in rendering)
+                if (pair.Value.TrackNo == trackNo) return true;
+            return false;
         }
 
         public static IReadOnlyList<RenderingRange> GetRenderingRanges(int trackNo) {
+            if (rendering.IsEmpty) return Array.Empty<RenderingRange>();
             var list = new List<RenderingRange>();
-            foreach (var entry in rendering.Values) {
+            foreach (var pair in rendering) {
+                var entry = pair.Value;
                 if (entry.TrackNo != trackNo) {
                     continue;
                 }
@@ -213,29 +244,28 @@ namespace OpenUtau.Core.Render {
         public static bool ClearDisplayRanges(
             ulong phraseHash,
             IEnumerable<(double startMs, double endMs)> absoluteRanges) {
-            if (!entries.TryGetValue(phraseHash.ToString(), out var entry)) {
+            if (!entries.TryGetValue(phraseHash, out var entry)) {
                 return false;
             }
             float[] source = entry.WaveformSamples ?? entry.Samples;
             if (source.Length == 0) {
                 return false;
             }
-            float[] display = (float[])source.Clone();
-            bool any = false;
+            float[]? display = null;
             foreach (var (startMs, endMs) in absoluteRanges) {
                 if (!(endMs > startMs)) {
                     continue;
                 }
                 int start = (int)Math.Floor((startMs - entry.PosMs) * 44100.0 / 1000.0);
                 int end = (int)Math.Ceiling((endMs - entry.PosMs) * 44100.0 / 1000.0);
-                start = Math.Clamp(start, 0, display.Length);
-                end = Math.Clamp(end, 0, display.Length);
+                start = Math.Clamp(start, 0, source.Length);
+                end = Math.Clamp(end, 0, source.Length);
                 if (end > start) {
+                    display ??= (float[])source.Clone();
                     Array.Clear(display, start, end - start);
-                    any = true;
                 }
             }
-            if (!any) {
+            if (display == null) {
                 return false;
             }
             entry.WaveformSamples = display;
@@ -245,22 +275,20 @@ namespace OpenUtau.Core.Render {
 
         /// <summary>Zero the entire piano-roll display buffer for a phrase.</summary>
         public static bool ClearDisplayAll(ulong phraseHash) {
-            if (!entries.TryGetValue(phraseHash.ToString(), out var entry)) {
+            if (!entries.TryGetValue(phraseHash, out var entry)) {
                 return false;
             }
             float[] source = entry.WaveformSamples ?? entry.Samples;
             if (source.Length == 0) {
                 return false;
             }
-            float[] display = (float[])source.Clone();
-            Array.Clear(display, 0, display.Length);
-            entry.WaveformSamples = display;
+            entry.WaveformSamples = new float[source.Length];
             Changed?.Invoke();
             return true;
         }
 
         public static bool TryGet(ulong phraseHash, out Entry entry) {
-            if (entries.TryGetValue(phraseHash.ToString(), out var cached)) {
+            if (entries.TryGetValue(phraseHash, out var cached)) {
                 entry = new Entry(cached);
                 return true;
             }
@@ -279,25 +307,26 @@ namespace OpenUtau.Core.Render {
         public static void RemoveStaleForTrack(
             int trackNo,
             IEnumerable<(ulong hash, double posMs)> keepSlots) {
-            var keepList = keepSlots.ToList();
-            var keep = keepList.Select(slot => slot.hash.ToString()).ToHashSet();
-            var keepPositions = keepList
-                .Where(slot => !double.IsNaN(slot.posMs))
-                .Select(slot => slot.posMs)
-                .ToList();
+            var keep = new HashSet<ulong>();
+            var keepPositions = new List<double>();
+            foreach (var slot in keepSlots) {
+                keep.Add(slot.hash);
+                if (double.IsFinite(slot.posMs)) keepPositions.Add(slot.posMs);
+            }
+            keepPositions.Sort();
             bool anyChanged = false;
-            foreach (var pair in entries) {
-                if (pair.Value.TrackNo != trackNo || keep.Contains(pair.Key)) {
-                    continue;
-                }
-                bool sameSlotPending = keepPositions.Any(pos =>
-                    Math.Abs(pos - pair.Value.PosMs) <= SameSlotPosEpsilonMs);
-                if (sameSlotPending) {
-                    // Put will replace this slot in-place; don't start a phrase-wide fade.
-                    continue;
-                }
-                if (!pair.Value.FadeOutSince.HasValue) {
-                    pair.Value.FadeOutSince = DateTime.Now;
+            lock (positions) {
+                DateTime now = DateTime.Now;
+                foreach (var pair in entries) {
+                    if (pair.Value.TrackNo != trackNo || keep.Contains(pair.Key) || fading.Contains(pair.Key)) continue;
+                    double pos = pair.Value.PosMs;
+                    int i = keepPositions.BinarySearch(pos);
+                    if (i >= 0) continue;
+                    i = ~i;
+                    if ((i > 0 && pos - keepPositions[i - 1] <= SameSlotPosEpsilonMs) ||
+                        (i < keepPositions.Count && keepPositions[i] - pos <= SameSlotPosEpsilonMs)) continue;
+                    pair.Value.FadeOutSince = now;
+                    fading.Add(pair.Key);
                     anyChanged = true;
                 }
             }
@@ -324,29 +353,35 @@ namespace OpenUtau.Core.Render {
             double posMs,
             float[] samples,
             float[]? waveformSamples) {
-            var key = phraseHash.ToString();
-            DateTime renderTime = DateTime.Now;
+            bool changed;
+            lock (positions) {
+                changed = Store(trackNo, phraseHash, posMs, samples, waveformSamples);
+            }
+            if (changed) Changed?.Invoke();
+            return changed;
+        }
+
+        private static bool Store(int trackNo, ulong key, double posMs, float[] samples, float[]? waveformSamples) {
+            DateTime now = DateTime.Now;
+            DateTime renderTime = now;
             bool continuity = false;
             float[]? previousDedicatedWave = null;
-
-            foreach (var pair in entries.ToArray()) {
-                if (pair.Value.TrackNo != trackNo) {
-                    continue;
-                }
-                if (Math.Abs(pair.Value.PosMs - posMs) > SameSlotPosEpsilonMs) {
-                    continue;
-                }
-                if (pair.Value.Samples.Length == samples.Length) {
-                    continuity = true;
-                    previousDedicatedWave = pair.Value.WaveformSamples;
-                    double age = (DateTime.Now - pair.Value.RenderTime).TotalMilliseconds;
-                    renderTime = age >= FadeDurationMs
-                        ? DateTime.Now.AddMilliseconds(-FadeDurationMs - 1)
-                        : pair.Value.RenderTime;
-                }
-                if (pair.Key != key) {
-                    entries.TryRemove(pair.Key, out _);
-                    rendering.TryRemove(pair.Key, out _);
+            long bucket = Bucket(posMs);
+            for (int offset = -1; offset <= 1; offset++) {
+                if (!positions.TryGetValue((trackNo, bucket + offset), out var keys)) continue;
+                foreach (var other in keys.ToArray()) {
+                    if (!entries.TryGetValue(other, out var entry) ||
+                        Math.Abs(entry.PosMs - posMs) > SameSlotPosEpsilonMs) continue;
+                    if (entry.Samples.Length == samples.Length) {
+                        continuity = true;
+                        previousDedicatedWave = entry.WaveformSamples;
+                        renderTime = (now - entry.RenderTime).TotalMilliseconds >= FadeDurationMs
+                            ? now.AddMilliseconds(-FadeDurationMs - 1)
+                            : entry.RenderTime;
+                    }
+                    if (other == key) continue;
+                    RemoveEntry(other);
+                    rendering.TryRemove(other, out _);
                 }
             }
 
@@ -368,27 +403,29 @@ namespace OpenUtau.Core.Render {
                 visualChanged = !continuity || previousDedicatedWave != null;
             }
 
+            var bin = (trackNo, bucket);
+            if (entries.TryGetValue(key, out var old) && (old.TrackNo, Bucket(old.PosMs)) != bin)
+                RemoveEntry(key);
+            if (!positions.TryGetValue(bin, out var binKeys)) positions[bin] = binKeys = [];
+            binKeys.Add(key);
+            fading.Remove(key);
             entries[key] = new CacheEntry {
                 TrackNo = trackNo,
                 PosMs = posMs,
                 Samples = samples,
                 WaveformSamples = storedWave,
-                RenderTime = continuity ? renderTime : DateTime.Now,
+                RenderTime = continuity ? renderTime : now,
                 FadeOutSince = null,
             };
             bool clearedRendering = rendering.TryRemove(key, out _);
-            if (visualChanged || !continuity || clearedRendering) {
-                Changed?.Invoke();
-                return true;
-            }
-            return false;
+            return visualChanged || !continuity || clearedRendering;
         }
 
         public static IEnumerable<Entry> GetForTrack(int trackNo) {
             PurgeCompletedFadeOuts();
-            return entries.Values
-                .Where(entry => entry.TrackNo == trackNo)
-                .Select(entry => new Entry(entry));
+            foreach (var pair in entries) {
+                if (pair.Value.TrackNo == trackNo) yield return new Entry(pair.Value);
+            }
         }
 
         public static float GetVisualScale(in Entry entry, ref bool needsAnotherFrame) {
@@ -409,19 +446,22 @@ namespace OpenUtau.Core.Render {
         }
 
         static bool PurgeCompletedFadeOuts() {
-            var removeKeys = entries
-                .Where(pair => pair.Value.FadeOutSince.HasValue
-                    && (DateTime.Now - pair.Value.FadeOutSince.Value).TotalMilliseconds >= FadeDurationMs)
-                .Select(pair => pair.Key)
-                .ToArray();
-            if (removeKeys.Length == 0) {
-                return false;
+            lock (positions) {
+                if (fading.Count == 0) return false;
+                DateTime now = DateTime.Now;
+                List<ulong>? expired = null;
+                foreach (var key in fading) {
+                    if (entries.TryGetValue(key, out var entry) && entry.FadeOutSince is DateTime start &&
+                        (now - start).TotalMilliseconds >= FadeDurationMs)
+                        (expired ??= []).Add(key);
+                }
+                if (expired == null) return false;
+                foreach (var key in expired) {
+                    RemoveEntry(key);
+                    rendering.TryRemove(key, out _);
+                }
+                return true;
             }
-            foreach (var key in removeKeys) {
-                entries.TryRemove(key, out _);
-                rendering.TryRemove(key, out _);
-            }
-            return true;
         }
 
         static float EaseOutCubic(float t) {

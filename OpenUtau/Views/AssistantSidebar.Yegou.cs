@@ -38,7 +38,7 @@ public partial class AssistantSidebar
         if (panel != null && !YegouApi.IsConnected) panel.OpenRegistration();
     }
 
-    /// <summary>复用引导的接入控件。仅在选定计费分组后才会保存可用模型。</summary>
+    /// <summary>复用引导的接入控件，授权后自动接入当前会话。</summary>
     private YegouSetupPanel? ShowSetup()
     {
         if (quickSetup != null || ViewModel.Chat.IsRunning) return null;
@@ -55,7 +55,7 @@ public partial class AssistantSidebar
         AgentSetupLayer.IsVisible = true;
         AgentSetupScroll.ScrollToHome();
         AgentSetupLater.Focus();
-        panel.RefreshSession();
+        panel.RefreshSession(autoConnect: true);
         return panel;
     }
 
@@ -66,8 +66,8 @@ public partial class AssistantSidebar
         if (!applyingModel) AgentSetupError.IsVisible = false;
         AgentSetupHint.Text = !YegouApi.IsConnected
             ? "还没有可用模型。要注册野狗 API，还是授权已有账号？授权后会自动获取并配置模型。"
-            : quickSetup.Busy ? "正在获取账号的模型列表。多个分组可用时，请确认计费分组。"
-            : "选择分组后会自动匹配对话模型。确认使用后返回原会话，草稿不会自动发送。";
+            : quickSetup.Busy ? "正在同步账号可用的对话模型…"
+            : "授权后自动添加对话模型，原会话的草稿不会自动发送。";
     }
 
     private void UseYegou(object? sender, RoutedEventArgs e) => ApplyModel();

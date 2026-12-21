@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using K4os.Hash.xxHash;
 using OpenUtau.Classic;
 using OpenUtau.Classic.Hifisampler;
 using OpenUtau.Core.SingerHub;
@@ -266,9 +265,7 @@ namespace OpenUtau.Core.DiffSinger {
             lock (SessionLock) {
                 if (acousticSession is null) {
                     var acousticPath = Path.Combine(Location, dsConfig.acoustic);
-                    var acousticBytes = File.ReadAllBytes(acousticPath);
-                    acousticHash = XXH64.DigestOf(acousticBytes);
-                    acousticSession = Onnx.getInferenceSession(acousticBytes, OnnxRunnerChoice.Default);
+                    acousticSession = DiffSingerInference.Load(acousticPath, out acousticHash);
                 }
                 return acousticSession;
             }

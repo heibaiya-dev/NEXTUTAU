@@ -9,7 +9,7 @@ using OpenUtau.Core.Assistant.Agents;
 using OpenUtau.Core.Util;
 
 namespace OpenUtau.App.Views {
-    /// <summary>引导和模型设置共用同一份账号、分组和个人密钥选择界面。</summary>
+    /// <summary>引导和设置共用授权入口。模型自动关联当前账号下的可用计费组。</summary>
     public partial class YegouSetupPanel : UserControl {
         CancellationTokenSource? pending;
         bool manual;
@@ -18,11 +18,12 @@ namespace OpenUtau.App.Views {
         internal event Action? SessionChanged;
         internal event Action? AutoUseRequested;
         internal bool Busy => pending != null;
+        internal string StatusMessage => Status.Text ?? "";
         internal bool Ready => !Busy && Model.Length > 0 && (manual
             ? !string.IsNullOrWhiteSpace(KeyBox.Text) : YegouApi.IsConnected && Group != null);
         IReadOnlyList<string> personalModels = [];
-        bool filling;
-        YegouGroup? Group => Groups.SelectedItem as YegouGroup;
+        IReadOnlyDictionary<string, YegouGroup> routes = new Dictionary<string, YegouGroup>();
+        YegouGroup? Group => manual ? null : routes.GetValueOrDefault(Model);
         string Model => manual ? ModelId.Text?.Trim() ?? "" : Models.SelectedItem as string ?? "";
 
         public YegouSetupPanel() {
@@ -33,11 +34,6 @@ namespace OpenUtau.App.Views {
                 Summary.Text = "模型参数  ·  " + profile.Summary;
                 Changed?.Invoke();
             };
-            Groups.SelectionChanged += (_, _) => {
-                if (filling) return;
-                FillModels(Group?.Models ?? [], null);
-                if (Group != null) Message(Model.Length == 0 ? "请确认该组支持工具调用的对话模型。" : "");
-            };
             Models.SelectionChanged += (_, _) => {
                 if (manual && Models.SelectedItem is string id) {
                     ModelId.Text = id;
@@ -47,7 +43,7 @@ namespace OpenUtau.App.Views {
                     profile.Load(YegouApi.CreateDraft(group, Model));
                 Details.IsVisible = Model.Length > 0;
                 Price.IsVisible = !manual && Group != null && Model.Length > 0;
-                Price.Text = Price.IsVisible ? Group!.Price(Model) : "";
+                Price.Text = Price.IsVisible ? $"{Group} · {Group!.Price(Model)}" : "";
                 Changed?.Invoke();
             };
             KeyBox.TextChanged += (_, _) => {
@@ -71,30 +67,29 @@ namespace OpenUtau.App.Views {
             KeyBox.Text = ModelId.Text = "";
             Details.IsVisible = Details.IsExpanded = false;
             profile.Load(new("", "", "", true));
-            Groups.ItemsSource = null;
+            routes = new Dictionary<string, YegouGroup>();
             FillModels([], null);
             Message("");
         }
 
-        internal void RefreshSession() => SetMode(false);
+        internal void RefreshSession(bool autoConnect = false) => SetMode(false, autoConnect);
         void Switch(object? sender, RoutedEventArgs e) => SetMode(!manual);
-        void SetMode(bool useKey) {
+        void SetMode(bool useKey, bool autoConnect = false) {
             Clear();
             manual = useKey;
             SwitchButton.Content = manual ? "改用账号授权" : "个人密钥";
             SwitchButton.IsVisible = OperatingSystem.IsWindows();
             Manual.IsVisible = ModelId.IsVisible = manual;
             UpdateAccount();
-            if (!manual && YegouApi.IsConnected) _ = LoadAsync(false, refresh: false);
+            if (!manual && YegouApi.IsConnected) _ = LoadAsync(false, refresh: false, autoConnect: autoConnect);
         }
 
         void UpdateAccount() {
             bool connected = YegouApi.IsConnected;
             LoginButton.IsVisible = RegisterButton.IsVisible = !manual && !connected;
             RefreshButton.IsVisible = DisconnectButton.IsVisible = !manual && connected;
-            Groups.IsVisible = !manual && connected && Groups.ItemCount > 0;
             Help.Text = manual ? $"输入后将自动获取模型。密钥由 Windows 加密保存，仅用于 {YegouApi.Endpoint}。"
-                : connected ? "已连接野狗 API。已自动获取模型，调用前请确认分组倍率和价格。"
+                : connected ? "已连接野狗 API。对话模型会自动添加，使用时按所示渠道计费。"
                 : $"浏览器授权后，助手可使用你的套餐或余额，应用没有单独的消费上限。新注册使用邀请码 {YegouApi.Affiliate}。"
                     + (OperatingSystem.IsWindows() ? "" : "本次登录仅在应用运行期间有效。");
             Changed?.Invoke();
@@ -136,6 +131,16 @@ namespace OpenUtau.App.Views {
         }
         void Register(object? sender, RoutedEventArgs e) => OpenRegistration();
         internal Task AuthorizeAsync() => LoadAsync(!YegouApi.IsConnected);
+
+        /// <summary>引导首页只连接账号，不使用返回上一步前输入的个人密钥。</summary>
+        internal async Task<bool> AuthorizeFromGuideAsync() {
+            if (Busy) return false;
+            Clear();
+            manual = false;
+            await AuthorizeAsync();
+            return Ready;
+        }
+
         async void Login(object? sender, RoutedEventArgs e) => await AuthorizeAsync();
         async void Load(object? sender, RoutedEventArgs e) => await LoadAsync(false);
         CancellationTokenSource? lookup;
@@ -149,7 +154,7 @@ namespace OpenUtau.App.Views {
             } catch (OperationCanceledException) { }
             finally { if (ReferenceEquals(lookup, delay)) lookup = null; }
         }
-        async Task LoadAsync(bool login, bool refresh = true) {
+        async Task LoadAsync(bool login, bool refresh = true, bool autoConnect = false) {
             lookup?.Cancel();
             bool autoUse = false;
             await RunAsync(async ct => {
@@ -165,22 +170,17 @@ namespace OpenUtau.App.Views {
                 if (login) {
                     Message("请在系统浏览器中完成授权，然后返回 NEXTUTAU。");
                     await YegouApi.LoginAsync(OpenBrowser, ct);
-                    Message("正在获取分组和模型…");
+                    Message("正在添加对话模型…");
                 }
-                string? id = Group?.Id;
                 var groups = await YegouApi.GetGroupsAsync(ct, refresh);
                 ct.ThrowIfCancellationRequested();
-                var choice = YegouApi.ChooseModel(groups, id, previous);
-                filling = true;
-                try {
-                    Groups.ItemsSource = groups;
-                    Groups.SelectedItem = choice.Group;
-                    FillModels(Group?.Models ?? [], choice.Model, suggest: false);
-                } finally { filling = false; }
-                Message(groups.Count == 0 ? "账号暂无可用模型。" :
-                    Group == null ? id != null ? "原分组已不可用，请重新选择。" : "请确认计费分组，模型参数会自动填好。" :
-                    Model.Length == 0 ? "请选择支持工具调用的对话模型。" : "");
-                autoUse = (login || !refresh) && YegouApi.CanAutoUse(choice.Group, choice.Model);
+                bool needsSetup = !AgentModelCatalog.Models.Any(m => m.IsValid);
+                routes = AgentModelCatalog.ImportAuthorizedModels(groups);
+                string? choice = YegouApi.ChooseModel(routes, previous);
+                FillModels([.. routes.Keys], choice, suggest: false);
+                Message(choice == null ? "账号暂无可用的对话模型，请检查权限或刷新目录。" :
+                    $"已同步 {routes.Count} 个对话模型。");
+                autoUse = choice != null && (login || autoConnect || needsSetup);
             });
             if (autoUse && Ready && IsEffectivelyVisible) AutoUseRequested?.Invoke();
         }
@@ -191,7 +191,7 @@ namespace OpenUtau.App.Views {
                         MessageBox.MessageBoxButtons.YesNo) != MessageBox.MessageBoxResult.Yes) return;
             await RunAsync(async ct => {
                 bool confirmed = await YegouApi.DisconnectAsync(ct);
-                Groups.ItemsSource = null;
+                routes = new Dictionary<string, YegouGroup>();
                 FillModels([], null);
                 Message(confirmed ? "" : "本机已断开，请在野狗 API 的“已授权应用”中确认撤销。");
             });
@@ -224,10 +224,11 @@ namespace OpenUtau.App.Views {
             if (Busy) throw new ArgumentException("请等待连接完成或取消操作。");
             if (Model.Length == 0 || Model.Any(char.IsControl)) throw new ArgumentException("请先选择可用模型。");
             if (!manual) {
-                if (Group == null || !YegouApi.IsConnected) throw new ArgumentException("请登录并选择分组。");
+                if (Group == null || !YegouApi.IsConnected) throw new ArgumentException("请授权后刷新模型目录。");
                 var configured = profile.Apply(YegouApi.CreateDraft(Group, Model));
                 return save ? YegouApi.SaveModel(Group, Model, configured) : configured;
             }
+            if (!YegouApi.IsChatModel(Model)) throw new ArgumentException("请使用对话模型。");
             string key = ReadKey();
             if (!save) return profile.Apply(new(YegouApi.Endpoint, Model, key, true));
             AgentModelCatalog.MigrateLegacyIfNeeded();

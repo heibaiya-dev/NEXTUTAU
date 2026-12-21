@@ -483,6 +483,17 @@ OpenUtau стремится стать средой редактирования
   <system:String x:Key="phoneticassistant.copy">Скопировать</system:String>
 
   <system:String x:Key="pianoroll.key">Тональность (для отображения ступеней)</system:String>
+  <system:String x:Key="BatchEdit.Scope.Selected">Выбранные ноты ({0})</system:String>
+  <system:String x:Key="BatchEdit.Scope.Part">Все ноты текущей партии ({0})</system:String>
+  <system:String x:Key="BatchEdit.Parameter.Lyric">Текст</system:String>
+  <system:String x:Key="BatchEdit.Parameter.Semitones">Полутоны</system:String>
+  <system:String x:Key="BatchEdit.Validation.Required">Введите значение.</system:String>
+  <system:String x:Key="BatchEdit.Validation.Number">Введите корректное число в допустимом диапазоне.</system:String>
+  <system:String x:Key="BatchEdit.Action.AddTailNote">Добавить хвостовую ноту</system:String>
+  <system:String x:Key="BatchEdit.Action.RemoveTailNote">Удалить хвостовую ноту</system:String>
+  <system:String x:Key="BatchEdit.Action.AddBreathNote">Добавить ноту дыхания</system:String>
+  <system:String x:Key="BatchEdit.Action.Transpose">Транспонировать</system:String>
+  <system:String x:Key="BatchEdit.Validation.SelectionUnavailable">Выбранные ноты больше не находятся в текущей партии.</system:String>
   <system:String x:Key="pianoroll.menu.batch">Пакетное редактирование</system:String>
   <system:String x:Key="pianoroll.menu.batch.running">Групповое редактирование</system:String>
   <system:String x:Key="pianoroll.menu.external">Внешний</system:String>

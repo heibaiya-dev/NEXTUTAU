@@ -9,7 +9,9 @@ namespace OpenUtau.Core.SignalChain {
         private float pan = 0;
         private float scale = 1;
         private float scaleTarget = 1;
-        private float[] scaleBuffer;
+        private float[] scaleBuffer = Array.Empty<float>();
+        private float appliedPan = float.NaN;
+        private float volumeLeft, volumeRight;
         private float peak;
 
         public Fader(ISignalSource source) {
@@ -48,14 +50,38 @@ namespace OpenUtau.Core.SignalChain {
         }
 
         public int Mix(int position, float[] buffer, int index, int count) {
-            if (scaleBuffer == null || scaleBuffer.Length < count) {
+            if (scaleBuffer.Length < count) {
                 scaleBuffer = new float[count];
             }
-            for (int i = 0; i < count; ++i) {
-                scaleBuffer[i] = 0;
+            int ret;
+            if (source is SlotMixSource slots)
+            {
+                ret = slots.MixToScratch(position, scaleBuffer, count, out bool silent);
+                if (silent)
+                {
+                    // 静音区也必须推进尚未完成的推子渐变。
+                    if (scale == scaleTarget) return ret;
+                    Array.Clear(scaleBuffer, 0, count);
+                }
             }
-            (float volumeLeft, float volumeRight) = MusicMath.PanToChannelVolumes(pan);
-            int ret = source.Mix(position, scaleBuffer, 0, count);
+            else
+            {
+                Array.Clear(scaleBuffer, 0, count);
+                ret = source.Mix(position, scaleBuffer, 0, count);
+            }
+            float blockPan = pan;
+            if (blockPan != appliedPan)
+            {
+                appliedPan = blockPan;
+                (volumeLeft, volumeRight) = MusicMath.PanToChannelVolumes(blockPan);
+            }
+            if (scale == scaleTarget)
+            {
+                float peakValue = AudioBuffer.MixStereo(scaleBuffer.AsSpan(0, count), buffer.AsSpan(index, count),
+                    scale, volumeLeft, volumeRight);
+                PublishPeak(peakValue);
+                return ret;
+            }
             // Mute/solo jumps use a faster ramp (~5–6 ms) so unmute feels snappy
             // without the click of SetScaleToTarget.
             float step = Math.Abs(scaleTarget - scale) > 0.3f ? 0.002f : 0.0005f;
@@ -73,7 +99,13 @@ namespace OpenUtau.Core.SignalChain {
                     blockPeak = abs;
                 }
             }
-            // Keep the louder of the unread peak and this block (UI may poll slower than Mix).
+            PublishPeak(blockPeak);
+            return ret;
+        }
+
+        /// <summary>界面读取频率可以低于音频回调，保留尚未读取的最大峰值。</summary>
+        private void PublishPeak(float blockPeak)
+        {
             float current;
             do {
                 current = peak;
@@ -81,7 +113,6 @@ namespace OpenUtau.Core.SignalChain {
                     break;
                 }
             } while (Interlocked.CompareExchange(ref peak, blockPeak, current) != current);
-            return ret;
         }
     }
 }

@@ -75,10 +75,6 @@ namespace OpenUtau.Classic {
         }
 
         public Task<RenderResult> Render(RenderPhrase phrase, Progress progress, int trackNo, CancellationTokenSource cancellation, bool isPreRender, RenderPhraseEvents? renderEvents = null) {
-            var resamplerItems = new List<ResamplerItem>();
-            foreach (var phone in phrase.phones) {
-                resamplerItems.Add(new ResamplerItem(phrase, phone));
-            }
             var task = Task.Run(async () => {
                 var result = Layout(phrase);
                 var wavPath = Path.Join(PathManager.Inst.CachePath, $"wdl-v{version}-{phrase.hash:x16}.wav");
@@ -89,11 +85,17 @@ namespace OpenUtau.Classic {
                 lock (cacheLock) {
                     if (File.Exists(wavPath)) {
                         using (var waveStream = Wave.OpenFile(wavPath)) {
-                            result.samples = Wave.GetSamples(waveStream.ToSampleProvider().ToMono(1, 0));
+                            result.samples = Wave.GetMonoSamples(waveStream);
                         }
                     }
                 }
                 if (result.samples == null) {
+                    // 命中乐句缓存时不再重复构造每个音素的重采样参数和音高曲线。
+                    var resamplerItems = new List<ResamplerItem>(phrase.phones.Length);
+                    foreach (var phone in phrase.phones) {
+                        if (cancellation.IsCancellationRequested) return result;
+                        resamplerItems.Add(new ResamplerItem(phrase, phone));
+                    }
                     string? melPath = version == 20
                         ? await ModelAssets.EnsureAsync(ModelCatalog.Mel, null, cancellation.Token)
                         : null;
@@ -128,11 +130,12 @@ namespace OpenUtau.Classic {
                         throw;
                     }
                     int frames = (int)Math.Ceiling(result.estimatedLengthMs / frameMs);
-                    var f0 = SampleCurve(phrase, phrase.pitches, 0, frames, x => MusicMath.ToneToFreq(x * 0.01));
-                    var gender = SampleCurve(phrase, phrase.gender, 0.5, frames, x => 0.5 + 0.005 * x);
-                    var tension = SampleCurve(phrase, phrase.tension, 0.5, frames, x => 0.5 + 0.005 * x);
-                    var breathiness = SampleCurve(phrase, phrase.breathiness, 0.5, frames, x => 0.5 + 0.005 * x);
-                    var voicing = SampleCurve(phrase, phrase.voicing, 1.0, frames, x => 0.01 * x);
+                    var indices = FrameIndices(phrase, frames);
+                    var f0 = SampleCurve(indices, phrase.pitches, 0, x => MusicMath.ToneToFreq(x * 0.01));
+                    var gender = SampleCurve(indices, phrase.gender, 0.5, x => 0.5 + 0.005 * x);
+                    var tension = SampleCurve(indices, phrase.tension, 0.5, x => 0.5 + 0.005 * x);
+                    var breathiness = SampleCurve(indices, phrase.breathiness, 0.5, x => 0.5 + 0.005 * x);
+                    var voicing = SampleCurve(indices, phrase.voicing, 1.0, x => 0.01 * x);
                     phraseSynth.SetCurves(f0, gender, tension, breathiness, voicing);
                     if (version == 11) {
                         result.samples = phraseSynth.SynthContinuousNoise(seed: phrase.hash);
@@ -178,8 +181,12 @@ namespace OpenUtau.Classic {
                         using var dmlScope = Onnx.EnterDmlScope();
                         using var vocoderResults = vocoderSession.Run(vocoderInputs);
                         var audioOutput = vocoderResults.First().AsTensor<float>();
-                        result.samples = audioOutput.ToArray();
-                        result.samples = result.samples.Skip(leftPadding * 512).Take(totalFrames * 512).ToArray();
+                        int skip = leftPadding * 512;
+                        int count = totalFrames * 512;
+                        result.samples = audioOutput is DenseTensor<float> dense && !dense.IsReversedStride &&
+                                dense.Length >= skip + count
+                            ? dense.Buffer.Slice(skip, count).ToArray()
+                            : audioOutput.Skip(skip).Take(count).ToArray();
                         int easeInSamples = Math.Min(result.samples.Length, 512);
                         for (int i = 0; i < easeInSamples; ++i) {
                             double gain = (double)i / easeInSamples;
@@ -212,17 +219,25 @@ namespace OpenUtau.Classic {
             return task;
         }
 
-        double[] SampleCurve(RenderPhrase phrase, float[] curve, double defaultValue, int length, Func<double, double> convert) {
-            const int interval = 5;
-            var result = new double[length];
+        /// <summary>同一乐句的五条曲线共用毫秒到采样点的映射。</summary>
+        private int[] FrameIndices(RenderPhrase phrase, int length) {
+            var indices = new int[length];
+            for (int i = 0; i < length; i++) {
+                double posMs = phrase.positionMs - phrase.leadingMs + i * frameMs;
+                int ticks = phrase.timeAxis.MsPosToTickPos(posMs) - (phrase.position - phrase.leading);
+                indices[i] = Math.Max(0, ticks / 5);
+            }
+            return indices;
+        }
+
+        private static double[] SampleCurve(int[] indices, float[] curve, double defaultValue, Func<double, double> convert) {
+            var result = new double[indices.Length];
             if (curve == null) {
                 Array.Fill(result, defaultValue);
                 return result;
             }
-            for (int i = 0; i < length; i++) {
-                double posMs = phrase.positionMs - phrase.leadingMs + i * frameMs;
-                int ticks = phrase.timeAxis.MsPosToTickPos(posMs) - (phrase.position - phrase.leading);
-                int index = Math.Max(0, (int)((double)ticks / interval));
+            for (int i = 0; i < indices.Length; i++) {
+                int index = indices[i];
                 if (index < curve.Length) {
                     result[i] = convert(curve[index]);
                 }
@@ -241,7 +256,7 @@ namespace OpenUtau.Classic {
                     if (waveStream == null) {
                         continue;
                     }
-                    float[] samples = Wave.GetSamples(waveStream!.ToSampleProvider().ToMono(1, 0));
+                    float[] samples = Wave.GetMonoSamples(waveStream!);
                     int offset = (int)(item.offset / 1000 * 44100);
                     int cutoff = (int)(item.cutoff / 1000 * 44100);
                     int length = cutoff >= 0 ? (samples.Length - offset - cutoff) : -cutoff;

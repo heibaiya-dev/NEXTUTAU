@@ -30,7 +30,6 @@
         <Button Grid.Row="1" HorizontalAlignment="Stretch" Content="获取密钥" Click="OpenKeys"/>
         <Button Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" Content="获取模型" Click="Load"/>
       </Grid>
-      <ComboBox Name="Groups" PlaceholderText="选择分组" AutomationProperties.Name="野狗 API 分组" IsVisible="False"/>
       <ComboBox Name="Models" PlaceholderText="选择对话模型" AutomationProperties.Name="野狗 API 模型" IsVisible="False"/>
       <TextBox Name="ModelId" PlaceholderText="输入模型 ID，也可以从列表中选择" AutomationProperties.Name="模型 ID" IsVisible="False"/>
       <TextBlock Name="Price" Classes="note" IsVisible="False"/>

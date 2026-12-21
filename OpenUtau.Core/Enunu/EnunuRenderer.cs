@@ -109,7 +109,7 @@ namespace OpenUtau.Core.Enunu {
                     progress.Complete(phrase.phones.Length, progressInfo);
                     if (File.Exists(paths.WavPath)) {
                         using (var waveStream = Wave.OpenFile(paths.WavPath)) {
-                            result.samples = Wave.GetSamples(waveStream.ToSampleProvider().ToMono(1, 0));
+                            result.samples = Wave.GetMonoSamples(waveStream);
                         }
                         if (result.samples != null) {
                             Renderers.ApplyDynamics(phrase, result);
@@ -266,8 +266,7 @@ namespace OpenUtau.Core.Enunu {
                 return result;
             }
             double startMs = FrameMs(phrase, frameMs, 0);
-            var tickBuf = new int[length];
-            phrase.timeAxis.SampleMsToTickPos(startMs, frameMs, tickBuf.AsSpan());
+            ReadOnlySpan<int> tickBuf = phrase.FrameTicks(startMs, frameMs, length);
             int leadingOffset = phrase.position - phrase.leading;
             for (int i = headFrames; i < length - tailFrames; i++) {
                 int ticks = tickBuf[i] - leadingOffset;
@@ -309,8 +308,7 @@ namespace OpenUtau.Core.Enunu {
             }
             var ticks = new float[f0.Length];
             var voiced = new bool[f0.Length];
-            var tickScratch = new int[f0.Length];
-            phrase.timeAxis.SampleMsToTickPos(FrameMs(phrase, config.framePeriod, 0), config.framePeriod, tickScratch.AsSpan());
+            ReadOnlySpan<int> tickScratch = phrase.FrameTicks(FrameMs(phrase, config.framePeriod, 0), config.framePeriod, f0.Length);
             int phone = 0;
             for (int i = 0; i < f0.Length; i++) {
                 ticks[i] = tickScratch[i] - phrase.position;

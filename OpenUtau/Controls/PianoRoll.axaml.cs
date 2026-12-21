@@ -918,13 +918,15 @@ namespace OpenUtau.App.Controls {
                 Log.Error(e, "Failed to load external batch edits.");
             }
 
-            ViewModel.NoteBatchEdits.Insert(6, new MenuItemViewModel() {
-                Header = ThemeManager.GetString("pianoroll.menu.notes.addbreath"),
-                InputGesture = KeyTranslator.GetGesture("Add Breath"),
-                Command = ReactiveCommand.Create(() => {
-                    AddBreathNote();
-                })
-            });
+            // OpenUtauMobile dev 的四个参数化命令，沿用桌面端的菜单和原有快捷键。
+            int insertAt = 0;
+            foreach (var descriptor in BatchEditCatalog.Items) {
+                ViewModel.NoteBatchEdits.Insert(insertAt++, new MenuItemViewModel {
+                    Header = ThemeManager.GetString(descriptor.TitleKey),
+                    InputGesture = descriptor.Id == "add-breath-note" ? KeyTranslator.GetGesture("Add Breath") : null,
+                    Command = ReactiveCommand.Create(() => InvokeBatchEdit(descriptor)),
+                });
+            }
             ViewModel.NoteBatchEdits.Insert(9, new MenuItemViewModel() {
                 Header = ThemeManager.GetString("pianoroll.menu.notes.quantize"),
                 InputGesture = KeyTranslator.GetGesture("Quantize Notes"),
@@ -1246,34 +1248,48 @@ namespace OpenUtau.App.Controls {
             }
         }
 
-        void AddBreathNote() {
-            var notesVM = ViewModel.NotesViewModel;
-            if (notesVM.Part == null) {
-                return;
-            }
-            if (notesVM.Selection.IsEmpty) {
-                _ = MessageBox.Show(
-                    RootWindow,
-                    ThemeManager.GetString("lyrics.selectnotes"),
-                    ThemeManager.GetString("lyrics.caption"),
-                    MessageBox.MessageBoxButtons.Ok);
-                return;
-            }
-            var dialog = new TypeInDialog() {
-                Title = ThemeManager.GetString("pianoroll.menu.notes.addbreath"),
+        void AddBreathNote() => InvokeBatchEdit(BatchEditCatalog.Items.Single(item => item.Id == "add-breath-note"));
+
+        // 移植 dev DesktopBatchEditMenu.GetTargets 和 DesktopBatchEditDialogViewModel.Run。
+        // 使用本项目的输入框和错误提示，弹窗打开后固定选区，关闭时重新核对上下文。
+        void InvokeBatchEdit(BatchEditDescriptor descriptor) {
+            var piano = ViewModel.NotesViewModel;
+            UProject project = DocManager.Inst.Project;
+            UVoicePart? part = piano.Part;
+            if (part == null || !project.parts.Contains(part) || DocManager.Inst.HasOpenUndoGroup) return;
+            UNote[] selected = piano.Selection.Where(part.notes.Contains).OrderBy(note => note.position).ToArray();
+            UNote[] targets = selected.Length > 0 ? selected : part.notes.ToArray();
+            if (targets.Length == 0) return;
+
+            string title = ThemeManager.GetString(descriptor.TitleKey);
+            var dialog = new TypeInDialog {
+                Title = title,
+                SizeToContent = SizeToContent.Height,
                 onFinish = value => {
-                    if (!string.IsNullOrWhiteSpace(value)) {
-                        var edit = new Core.Editing.AddBreathNote(value);
-                        try {
-                            edit.Run(notesVM.Project, notesVM.Part, notesVM.Selection.ToList(), DocManager.Inst);
-                        } catch (Exception e) {
-                            var customEx = new MessageCustomizableException("Failed to run editing macro", "<translate:errors.failed.runeditingmacro>", e);
-                            DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(customEx));
-                        }
+                    if (!descriptor.TryCreate(value, out var operation, out string message) || operation == null) {
+                        _ = MessageBox.Show(RootWindow, message, title, MessageBox.MessageBoxButtons.Ok);
+                        return;
+                    }
+                    if (!ReferenceEquals(project, DocManager.Inst.Project) || piano.Part != part ||
+                            !project.parts.Contains(part) || targets.Any(note => !part.notes.Contains(note)) ||
+                            DocManager.Inst.HasOpenUndoGroup) {
+                        _ = MessageBox.Show(RootWindow, ThemeManager.GetString("BatchEdit.Validation.SelectionUnavailable"),
+                            title, MessageBox.MessageBoxButtons.Ok);
+                        return;
+                    }
+                    try {
+                        operation.Run(project, part, targets.ToList(), DocManager.Inst);
+                    } catch (Exception e) {
+                        var customEx = new MessageCustomizableException("Failed to run editing macro", "<translate:errors.failed.runeditingmacro>", e);
+                        DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(customEx));
+                    } finally {
+                        if (DocManager.Inst.HasOpenUndoGroup) DocManager.Inst.EndUndoGroup();
                     }
                 }
             };
-            dialog.SetText("br");
+            var scope = ThemeManager.GetString(selected.Length > 0 ? "BatchEdit.Scope.Selected" : "BatchEdit.Scope.Part");
+            dialog.SetPrompt(string.Format(scope, targets.Length) + "\n" + ThemeManager.GetString(descriptor.ParameterLabelKey));
+            dialog.SetText(descriptor.DefaultValueFactory(project));
             dialog.ShowDialog(RootWindow);
         }
 

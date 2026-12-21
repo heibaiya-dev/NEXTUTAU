@@ -57,6 +57,7 @@ namespace OpenUtau.App {
                 CrashReport.InstallNativeHandlers();
                 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
                 InitLogging();
+                OnnxNative.Register();
                 // Preferences has an explicit static constructor. Overlap its file reads and
                 // deserialization with platform setup. The first consumer joins via the CLR.
                 if (OS.IsWindows()) {

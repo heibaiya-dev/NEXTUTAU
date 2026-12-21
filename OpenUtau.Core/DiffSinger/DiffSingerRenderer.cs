@@ -143,15 +143,20 @@ namespace OpenUtau.Core.DiffSinger {
                     if (!skipWavCache && File.Exists(wavPath)) {
                         try {
                             using (var waveStream = Wave.OpenFile(wavPath)) {
-                                result.samples = Wave.GetSamples(waveStream.ToSampleProvider().ToMono(1, 0));
+                                result.samples = Wave.GetMonoSamples(waveStream);
                             }
                         } catch (Exception e) {
                             Log.Error(e, "Failed to read cached render, re-rendering.");
                         }
                     }
                     if (result.samples == null) {
-                        result.samples = InvokeDiffsinger(phrase, depth, steps, cancellation, progress, progressInfo, trackNo, out progressDone, renderEvents, out var waveformSamples);
-                        result.waveformSamples = waveformSamples;
+                        try {
+                            result.samples = InvokeDiffsinger(phrase, depth, steps, cancellation, progress, progressInfo,
+                                trackNo, out progressDone, renderEvents, out var waveformSamples);
+                            result.waveformSamples = waveformSamples;
+                        } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
+                            return new RenderResult();
+                        }
                         if (result.samples != null) {
                             Wave.WriteMono16Wav(wavPath, result.samples);
                         }
@@ -663,25 +668,8 @@ namespace OpenUtau.Core.DiffSinger {
                 var acousticCache = Preferences.Default.DiffSingerTensorCache
                     ? new DiffSingerCache(singer.acousticHash, acousticInputs)
                     : null;
-                var acousticOutputs = acousticCache?.Load();
-                if (acousticOutputs is null) {
-                    lock(singer.SessionLock){
-                        if(cancellation.IsCancellationRequested) {
-                            progressDone = done;
-                            return null;
-                        }
-                        try {
-                            acousticOutputs = acousticModel.Run(acousticInputs).Cast<NamedOnnxValue>().ToList();
-                        } catch (Exception e) {
-                            Serilog.Log.Error(e, "DiffSinger acoustic ONNX failed for phrase {Hash:x16}", phrase.hash);
-                            try { acousticCache?.Delete(); } catch { }
-                            throw;
-                        }
-                    }
-                    acousticCache?.Save(acousticOutputs);
-                    phrase.AddCacheFile(acousticCache?.Filename);
-                }
-                mel = acousticOutputs.First().AsTensor<float>().Clone();
+                mel = DiffSingerInference.Run(singer, null, acousticModel, acousticInputs, acousticCache,
+                    phrase, totalFrames, cancellation.Token, static output => output.Clone());
                 if (previousAcoustic != null && acousticRetakeMask != null) {
                     var previousMel = DiffSingerAcousticRetake.RestoreMel(previousAcoustic);
                     mel = DiffSingerAcousticRetake.HardComposeMel(previousMel, mel, acousticRetakeMask);
@@ -689,7 +677,9 @@ namespace OpenUtau.Core.DiffSinger {
             }
             Advance(stepAcoustic);
             // Keep pre-transform mel for state (restore must not double-apply mel_base).
-            Tensor<float> melForState = mel.Clone();
+            Tensor<float>? melForState = acousticRetakeKey.HasValue
+                ? !skipVocoderReuseSamples && vocoder.mel_base != singer.dsConfig.mel_base ? mel.Clone() : mel
+                : null;
             float[] samples;
             if (skipVocoderReuseSamples &&
                 previousAcoustic?.rawSamples != null) {
@@ -725,31 +715,8 @@ namespace OpenUtau.Core.DiffSinger {
                 var vocoderCache = Preferences.Default.DiffSingerTensorCache
                     ? new DiffSingerCache(vocoder.hash, vocoderInputs)
                     : null;
-                var vocoderOutputs = vocoderCache?.Load();
-                if (vocoderOutputs is null) {
-                    lock(singer.SessionLock){
-                        if(cancellation.IsCancellationRequested) {
-                            progressDone = done;
-                            return null;
-                        }
-                        try {
-                            vocoderOutputs = vocoder.session.Run(vocoderInputs).Cast<NamedOnnxValue>().ToList();
-                        } catch (Exception e) {
-                            Serilog.Log.Error(e, "DiffSinger vocoder ONNX failed for phrase {Hash:x16}", phrase.hash);
-                            try { vocoderCache?.Delete(); } catch { }
-                            throw;
-                        }
-                    }
-                    vocoderCache?.Save(vocoderOutputs);
-                    phrase.AddCacheFile(vocoderCache?.Filename);
-                }
-                Tensor<float> samplesTensor = vocoderOutputs.First().AsTensor<float>();
-                //Check the size of samplesTensor
-                int[] expectedShape = new int[] { 1, -1 };
-                if(!DiffSingerUtils.ValidateShape(samplesTensor, expectedShape)){
-                    throw new Exception($"The shape of vocoder output should be (1, length), but the actual shape is {DiffSingerUtils.ShapeString(samplesTensor)}");
-                }
-                samples = samplesTensor.ToArray();
+                samples = DiffSingerInference.Run(singer, vocoder, vocoder.session, vocoderInputs, vocoderCache,
+                    phrase, totalFrames, cancellation.Token, DiffSingerInference.ReadSamples);
             }
             Advance(stepVocoder);
             // Play/export: continuous vocoder output after mel inpaint (no sample splice).
@@ -772,7 +739,7 @@ namespace OpenUtau.Core.DiffSinger {
                     acousticRetakeKey.Value,
                     DiffSingerAcousticRetake.CaptureState(
                         acousticConditions,
-                        melForState,
+                        melForState!,
                         totalFrames,
                         singer.dsConfig.num_mel_bins,
                         (float)frameMs,

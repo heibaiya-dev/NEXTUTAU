@@ -63,7 +63,7 @@ namespace OpenUtau.Classic {
         }
 
         public Task<RenderResult> RenderInternal(RenderPhrase phrase, Progress progress, int trackNo, CancellationTokenSource cancellation, bool isPreRender) {
-            var resamplerItems = new List<ResamplerItem>();
+            var resamplerItems = new List<ResamplerItem>(phrase.phones.Length);
             foreach (var phone in phrase.phones) {
                 resamplerItems.Add(new ResamplerItem(phrase, phone));
             }
@@ -77,7 +77,10 @@ namespace OpenUtau.Classic {
                         }
                         if(!item.phone.direct){
                             lock (Renderers.GetCacheLock(item.outputFile)) {
-                                item.resampler.DoResamplerReturnsFile(item, Log.Logger);
+                                if (cancellation.IsCancellationRequested) return;
+                                if (!File.Exists(item.outputFile)) {
+                                    item.resampler.DoResamplerReturnsFile(item, Log.Logger);
+                                }
                             }
                             if (!File.Exists(item.outputFile)) {
                                 DocManager.Inst.Project.timeAxis.TickPosToBarBeat(item.phrase.position + item.phone.position, out int bar, out int beat, out int tick);
@@ -102,10 +105,6 @@ namespace OpenUtau.Classic {
         }
 
         public Task<RenderResult> RenderExternal(RenderPhrase phrase, Progress progress, int trackNo, CancellationTokenSource cancellation, bool isPreRender) {
-            var resamplerItems = new List<ResamplerItem>();
-            foreach (var phone in phrase.phones) {
-                resamplerItems.Add(new ResamplerItem(phrase, phone));
-            }
             var task = Task.Run(() => {
                 string progressInfo = $"Track {trackNo + 1} : {phrase.wavtool} \"{string.Join(" ", phrase.phones.Select(p => p.phoneme))}\"";
                 progress.Complete(0, progressInfo);
@@ -115,13 +114,18 @@ namespace OpenUtau.Classic {
                 if (File.Exists(wavPath)) {
                     try {
                         using (var waveStream = Wave.OpenFile(wavPath)) {
-                            result.samples = Wave.GetSamples(waveStream.ToSampleProvider().ToMono(1, 0));
+                            result.samples = Wave.GetMonoSamples(waveStream);
                         }
                     } catch (Exception e) {
                         Log.Error(e, $"Failed to render: failed to open {wavPath}");
                     }
                 }
                 if (result.samples == null) {
+                    var resamplerItems = new List<ResamplerItem>(phrase.phones.Length);
+                    foreach (var phone in phrase.phones) {
+                        if (cancellation.IsCancellationRequested) return result;
+                        resamplerItems.Add(new ResamplerItem(phrase, phone));
+                    }
                     foreach (var item in resamplerItems) {
                         VoicebankFiles.Inst.CopySourceTemp(item.inputFile, item.inputTemp, item.resampler);
                     }

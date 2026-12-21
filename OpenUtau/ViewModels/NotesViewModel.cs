@@ -259,7 +259,7 @@ namespace OpenUtau.App.ViewModels {
 
         internal NotesViewModelHitTest HitTest;
         private int _lastNoteLength = 480;
-        private PlaybackNote[] playbackNotes = Array.Empty<PlaybackNote>();
+        private PlaybackNote[]? playbackNotes = Array.Empty<PlaybackNote>();
         private byte[]? avatarSource;
         private (USinger singer, string path, int height)? portraitSource;
         private int portraitGeneration;
@@ -664,7 +664,7 @@ namespace OpenUtau.App.ViewModels {
             UpdatePhonemePanelLayoutConstraints();
             RaisePhonemePanelLayoutChanged();
             if (Part != null) {
-                RebuildPlaybackNoteIndex();
+                InvalidatePlaybackNoteIndex();
                 RebuildPitchFollowPath();
                 LoadPortrait(Part, Project);
                 SetPlayPos(DocManager.Inst.playPosTick, false);
@@ -1035,7 +1035,7 @@ namespace OpenUtau.App.ViewModels {
             RebuildPitchFollowPath();
             Notify();
             // The other parts' notes are indexed relative to the open part.
-            RebuildPlaybackNoteIndex();
+            InvalidatePlaybackNoteIndex();
         }
 
         bool? lastDiffSingerPhonemePanelMode;
@@ -1211,9 +1211,12 @@ namespace OpenUtau.App.ViewModels {
             if (Part == null) {
                 return;
             }
-            var tempNotes = Part.notes
-                .Where(note => note.End > x0 && note.position < x1 && note.tone > y0 && note.tone <= y1)
-                .ToList();
+            var tempNotes = new List<UNote>();
+            foreach (var note in NoteRangeIndex.For(Part).Candidates(x0, x1)) {
+                if (note.End > x0 && note.position < x1 && note.tone > y0 && note.tone <= y1) {
+                    tempNotes.Add(note);
+                }
+            }
 
             Selection.SetTemporarySelection(tempNotes);
             MessageBus.Current.SendMessage(new NotesSelectionEvent(Selection));
@@ -1225,11 +1228,21 @@ namespace OpenUtau.App.ViewModels {
         }
 
         public void CleanupSelectedNotes() {
-            if (Part == null) {
+            if (Part == null || Selection.IsEmpty) {
                 return;
             }
-            var toCleanup = Selection.Except(Part.notes).ToList();
-            Selection.Remove(toCleanup);
+            // 通常只在拖动少数音符，不为整个分片建立临时哈希表。
+            if (Selection.Count > Part.notes.Count / 8) {
+                Selection.Remove(Selection.Except(Part.notes).ToList());
+                return;
+            }
+            List<UNote>? removed = null;
+            foreach (var note in Selection) {
+                if (!Part.notes.TryGetValue(note, out var existing) || !ReferenceEquals(existing, note)) {
+                    (removed ??= []).Add(note);
+                }
+            }
+            if (removed != null) Selection.Remove(removed);
         }
 
         public void InsertNote() {
@@ -1541,15 +1554,19 @@ namespace OpenUtau.App.ViewModels {
             RefreshPlaybackHighlightVisibility();
         }
 
+        // 拖动、撤销和批量命令只标记失效。下次实际需要播放高亮时才合并同轨分片。
+        private void InvalidatePlaybackNoteIndex() {
+            playbackNotes = IsEditorVisible && Part != null ? null : Array.Empty<PlaybackNote>();
+        }
+
         // The notes of the open part and of the other parts on its track, by where they start, with their
         // bounds in the open part's ticks, so playback highlights notes past the open part too.
-        private void RebuildPlaybackNoteIndex() {
+        private PlaybackNote[] BuildPlaybackNoteIndex() {
             if (!IsEditorVisible || Part == null) {
-                playbackNotes = Array.Empty<PlaybackNote>();
-                return;
+                return Array.Empty<PlaybackNote>();
             }
             var part = Part;
-            playbackNotes = part.notes.Select(note => new PlaybackNote(note.LeftBound, note.RightBound, note, true))
+            return part.notes.Select(note => new PlaybackNote(note.LeftBound, note.RightBound, note, true))
                 .Concat(OtherPartsOnTrack.SelectMany(other => other.notes.Select(note => new PlaybackNote(
                     note.LeftBound + other.position - part.position,
                     note.RightBound + other.position - part.position,
@@ -1565,12 +1582,13 @@ namespace OpenUtau.App.ViewModels {
         /// open part's where parts overlap.
         /// </summary>
         public UNote? FindVoiceNoteAtTick(int tick) {
+            var notes = playbackNotes ??= BuildPlaybackNoteIndex();
             // The last note starting at or before the tick; notes that start earlier may still cover it.
             int low = 0;
-            int high = playbackNotes.Length - 1;
+            int high = notes.Length - 1;
             while (low <= high) {
                 int mid = low + (high - low) / 2;
-                if (playbackNotes[mid].Left <= tick) {
+                if (notes[mid].Left <= tick) {
                     low = mid + 1;
                 } else {
                     high = mid - 1;
@@ -1580,7 +1598,7 @@ namespace OpenUtau.App.ViewModels {
             // Notes overlap only a little, by their portamento or where parts overlap, so a few steps
             // back reach the notes covering the tick.
             for (int i = high; i >= 0 && i > high - 8; i--) {
-                var candidate = playbackNotes[i];
+                var candidate = notes[i];
                 if (candidate.Left <= tick && tick < candidate.Right) {
                     if (candidate.InOpenPart) {
                         return candidate.Note;
@@ -1762,7 +1780,7 @@ namespace OpenUtau.App.ViewModels {
                     // Other parts on the track show in the piano roll, and set how far it scrolls.
                     if (Part != null) {
                         Notify();
-                        RebuildPlaybackNoteIndex();
+                        InvalidatePlaybackNoteIndex();
                         MessageBus.Current.SendMessage(new NotesRefreshEvent());
                     }
                     return;
@@ -1786,7 +1804,7 @@ namespace OpenUtau.App.ViewModels {
                 CleanupSelectedNotes();
                 if (noteCommand.Part == Part) {
                     RebuildPitchFollowPath();
-                    RebuildPlaybackNoteIndex();
+                    InvalidatePlaybackNoteIndex();
                     MessageBus.Current.SendMessage(new NotesRefreshEvent());
 
                     if (noteCommand is RemoveNoteCommand && isUndo) {
@@ -1797,7 +1815,7 @@ namespace OpenUtau.App.ViewModels {
                 } else if (Part != null && noteCommand.Part.trackNo == Part.trackNo) {
                     // Notes of other parts on the track show in the piano roll too, as after undoing an
                     // edit made while that part was open.
-                    RebuildPlaybackNoteIndex();
+                    InvalidatePlaybackNoteIndex();
                     MessageBus.Current.SendMessage(new NotesRefreshEvent());
                 }
             } else if (cmd is ExpCommand expCmd) {

@@ -72,7 +72,7 @@ namespace OpenUtau.App.ViewModels {
             }
             NoteHitInfo result = default;
             int tick = viewModel.PointToTick(point);
-            foreach (UNote note in viewModel.Part.notes) {
+            foreach (UNote note in NoteRangeIndex.For(viewModel.Part).Candidates(tick, tick)) {
                 if (note.position > tick || note.End < tick) {
                     continue;
                 }
@@ -202,7 +202,8 @@ namespace OpenUtau.App.ViewModels {
             double best = 6 * 6;
             var timeAxis = viewModel.Project.timeAxis;
             bool locked = Preferences.Default.LockUnselectedNotesPitch && viewModel.Selection.Count > 0;
-            foreach (var note in viewModel.Part.notes) {
+            var candidates = NoteRangeIndex.For(viewModel.Part).Candidates(leftTick, rightTick);
+            foreach (var note in candidates) {
                 if (note.LeftBound >= rightTick || note.RightBound <= leftTick || note.OverlapError ||
                         note.pitch.data.Count < 2 || locked && !viewModel.Selection.Contains(note)) continue;
                 for (int i = 0; i < note.pitch.data.Count; i++) {
@@ -217,7 +218,7 @@ namespace OpenUtau.App.ViewModels {
                 }
             }
             if (nearest.OnPoint) return nearest;
-            foreach (var note in viewModel.Part.notes) {
+            foreach (var note in candidates) {
                 if (note.LeftBound >= rightTick || note.RightBound <= leftTick || note.OverlapError) {
                     continue;
                 }
@@ -314,10 +315,7 @@ namespace OpenUtau.App.ViewModels {
                 return null;
             }
             double tick = viewModel.PointToTick(point);
-            var note = viewModel.Part.notes.FirstOrDefault(n => n.End >= tick);
-            if (note == null && viewModel.Part.notes.Count > 0) {
-                note = viewModel.Part.notes.Last();
-            }
+            var note = NoteRangeIndex.For(viewModel.Part).PitchNote(tick);
             if (note == null) {
                 return null;
             }

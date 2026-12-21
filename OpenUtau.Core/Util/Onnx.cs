@@ -32,7 +32,53 @@ namespace OpenUtau.Core {
         private static bool cudaAvailable = OS.IsLinux() && CudaGpuDetector.IsCudaAvailable() && CudaGpuDetector.IsCuDnnAvailable();
 #endif
 
-        private static readonly Dictionary<int, OrtEpDevice> devices = initializeDevices();
+        // 创建 CPU 会话并不依赖显卡枚举。避免在 Onnx 的类型初始化器里调用本机代码，
+        // 否则一次显卡探测失败会使后续每次推理都抛出 TypeInitializationException。
+        private static readonly Lazy<Dictionary<int, OrtEpDevice>> deviceList = new(LoadDirectMlDevices);
+        private static Dictionary<int, OrtEpDevice> devices => deviceList.Value;
+
+        /// <summary>仅在 Windows 上按需枚举 DirectML 设备，探测失败时仍允许 CPU 路径。</summary>
+        private static Dictionary<int, OrtEpDevice> LoadDirectMlDevices()
+        {
+            if (!OS.IsWindows() || OnnxNative.UsingCpuFallback) return [];
+            try
+            {
+                return initializeDevices();
+            }
+            catch (Exception error) when (error is OnnxRuntimeException or DllNotFoundException
+                or EntryPointNotFoundException or BadImageFormatException || IsNativeLoadFailure(error))
+            {
+                Log.Warning(error, "Could not enumerate ONNX DirectML devices.");
+                return [];
+            }
+        }
+
+        /// <summary>只识别 ONNX 原生依赖的加载错误。模型、输入、其它 DLL 和取消异常继续上报。</summary>
+        public static bool IsNativeLoadFailure(Exception error) => IsNativeLoadFailure(error, false);
+
+        private static bool IsNativeLoadFailure(Exception error, bool nativeInitializer)
+        {
+            if (error is AggregateException batch)
+            {
+                if (batch.InnerExceptions.Count == 0) return false;
+                foreach (Exception inner in batch.InnerExceptions)
+                {
+                    if (!IsNativeLoadFailure(inner, nativeInitializer)) return false;
+                }
+                return true;
+            }
+            if (error is TypeInitializationException init && init.InnerException != null)
+            {
+                nativeInitializer |= init.TypeName?.StartsWith("Microsoft.ML.OnnxRuntime.", StringComparison.Ordinal) == true;
+                return IsNativeLoadFailure(init.InnerException, nativeInitializer);
+            }
+            if (error is System.Reflection.TargetInvocationException invocation && invocation.InnerException != null)
+            {
+                return IsNativeLoadFailure(invocation.InnerException, nativeInitializer);
+            }
+            return (error is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+                && (nativeInitializer || error.Message.Contains("onnxruntime", StringComparison.OrdinalIgnoreCase));
+        }
 
         private static Dictionary<int, OrtEpDevice> initializeDevices() {
             var env = OrtEnv.Instance();
@@ -244,6 +290,7 @@ namespace OpenUtau.Core {
 
         /// <summary>The runner the preference resolves to, always one of <see cref="getRunnerOptions"/>.</summary>
         private static string getRunner() {
+            if (OnnxNative.UsingCpuFallback) return "CPU";
             List<string> runnerOptions = getRunnerOptions();
             string runner = Preferences.Default.OnnxRunner;
             if (String.IsNullOrEmpty(runner)) {
@@ -354,7 +401,7 @@ namespace OpenUtau.Core {
                 lock (DmlLock) {
                     try {
                         return withProvider();
-                    } catch (Exception e) {
+                    } catch (Exception e) when (!IsNativeLoadFailure(e)) {
                         Log.Warning(e, "Failed to create a DirectML inference session, falling back to CPU.");
                         return cpu();
                     }
@@ -397,6 +444,16 @@ namespace OpenUtau.Core {
 
         private static SessionOptions getOnnxSessionOptions() {
             SessionOptions options = new SessionOptions();
+            try {
+                ConfigureSession(options);
+                return options;
+            } catch {
+                options.Dispose();
+                throw;
+            }
+        }
+
+        private static void ConfigureSession(SessionOptions options) {
             string runner = getRunner();
             switch (runner) {
                 case "DirectML":
@@ -406,6 +463,8 @@ namespace OpenUtau.Core {
                             Preferences.Default.OnnxGpu);
                         break;
                     }
+                    options.EnableMemoryPattern = false;
+                    options.ExecutionMode = ExecutionMode.ORT_SEQUENTIAL;
                     options.AppendExecutionProvider(
                         OrtEnv.Instance(),
                         new List<OrtEpDevice> { dmlDevice },
@@ -427,7 +486,6 @@ namespace OpenUtau.Core {
                     options.AppendExecutionProvider_Nnapi();
                     break;
             }
-            return options;
         }
 
         /// <summary>
@@ -437,13 +495,6 @@ namespace OpenUtau.Core {
         static bool TryResolveDirectMlDevice(out OrtEpDevice device) {
             device = null!;
             int requested = Preferences.Default.OnnxGpu;
-            if (devices.TryGetValue(requested, out device!)) {
-                return true;
-            }
-            if (devices.Count == 0) {
-                // Static init may have been empty; refresh once from ORT.
-                _ = getGpuInfo();
-            }
             if (devices.TryGetValue(requested, out device!)) {
                 return true;
             }

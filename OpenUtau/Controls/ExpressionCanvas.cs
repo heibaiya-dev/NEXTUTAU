@@ -78,7 +78,7 @@ namespace OpenUtau.App.Controls {
         private CurveSelection curveSelection = new CurveSelection();
         private Geometry pointGeometry;
         private Geometry circleGeometry;
-        private string? cachedFillBrushKey;
+        private (double width, double height, double baseline, Color color)? cachedFillBrushKey;
         private IBrush? cachedFillBrush;
         private readonly CompositeDisposable subscriptions = new();
 
@@ -204,27 +204,26 @@ namespace OpenUtau.App.Controls {
                 // Project default baseline — always visible; authored curve is drawn only on real points.
                 context.DrawLine(defaultValuePen, new Point(x3, defaultHeight), new Point(x4, defaultHeight));
 
-                curveSelection.GetWholeCurveAndSelection(descriptor.abbr, curve, out List<int> xs, out List<int> ys);
-
+                var points = new CurvePoints(curve, curveSelection, descriptor.abbr);
                 int lTick = (int)Math.Floor(leftTick / 5) * 5;
                 int rTick = (int)Math.Ceiling(rightTick / 5) * 5;
-                if (xs.Count >= 2) {
+                if (points.Count >= 2) {
+                    // 左侧保留跨边界的线段；选择端点与控制点重合时仍保留原有顺序。
+                    int first = Math.Max(0, points.Bound(lTick, false) - 1);
+                    int stop = Math.Min(points.Count - 1, points.Bound(rTick, true));
                     if (ShowRealCurve) {
-                        DrawCurveValueFill(context, viewModel, descriptor, curve, xs, ys, defaultHeight, baseline, lTick, rTick, curveFillColor);
+                        DrawCurveValueFill(context, viewModel, descriptor, curve, points, defaultHeight, baseline, first, stop, curveFillColor);
                     }
                     // Only connect real control points — never invent edge points at the current default
                     // (that created long diagonals across empty regions after the default changed).
-                    for (int i = 0; i < xs.Count - 1; i++) {
-                        int tick1 = xs[i];
-                        int tick2 = xs[i + 1];
-                        if (tick2 < lTick || tick1 > rTick) {
-                            continue;
-                        }
+                    for (int i = first; i < stop; i++) {
+                        var (tick1, yStart) = points[i];
+                        var (tick2, yEnd) = points[i + 1];
                         if (curve != null && curve.HasBreakBetween(tick1, tick2)) {
                             continue;
                         }
-                        float value1 = ys[i];
-                        float value2 = ys[i + 1];
+                        float value1 = yStart;
+                        float value2 = yEnd;
                         bool atDefault = Math.Abs(value1 - baseline) < 0.0001f && Math.Abs(value2 - baseline) < 0.0001f;
                         if (atDefault) {
                             // Flat on the baseline — already drawn as the default line.
@@ -245,10 +244,10 @@ namespace OpenUtau.App.Controls {
                         context.DrawLine(pen, new Point(x1, y1), new Point(x2, y2));
                     }
                 }
-                if (xs.Count == 1) {
-                    int tick = xs[0];
+                if (points.Count == 1) {
+                    var (tick, yValue) = points[0];
                     if (tick >= lTick && tick <= rTick) {
-                        float value = ys[0];
+                        float value = yValue;
                         double x = viewModel.TickToneToPoint(tick, 0).X;
                         double y = defaultHeight - Bounds.Height * (value - baseline) / (descriptor.max - descriptor.min);
                         bool selected = curveSelection.HasValue(descriptor.abbr) &&
@@ -354,24 +353,30 @@ namespace OpenUtau.App.Controls {
                 return;
             }
             var pen = ThemeManager.AccentPen1Thickness3;
-            foreach (var run in curve.runs) {
-                if (run.End < leftTick || run.x > rightTick) {
-                    continue;
+            int lo = 0, hi = curve.runs.Count;
+            while (lo < hi) {
+                int mid = lo + ((hi - lo) >> 1);
+                if (curve.runs[mid].End < leftTick) lo = mid + 1;
+                else hi = mid;
+            }
+            const int step = UMaskedCurve.interval;
+            for (int r = lo; r < curve.runs.Count; r++) {
+                var run = curve.runs[r];
+                if (run.x > rightTick) break;
+                if (run.ys.Length == 0 || run.End < leftTick) continue;
+                int first = (int)Math.Clamp(Math.Ceiling((leftTick - step - run.x) / step), 0, run.ys.Length - 1);
+                int last = (int)Math.Clamp(Math.Floor((rightTick + step - run.x) / step), 0, run.ys.Length - 1);
+                var geometry = new StreamGeometry();
+                using (var path = geometry.Open()) {
+                    Point At(int i) => new(viewModel.TickToneToPoint(run.x + i * step, 0).X,
+                        Bounds.Height - Bounds.Height * (run.ys[i] - descriptor.min) / (descriptor.max - descriptor.min));
+                    var start = At(first);
+                    path.BeginFigure(start, false);
+                    for (int i = first + 1; i <= last; i++) path.LineTo(At(i));
+                    if (first == last) path.LineTo(start + new Vector(1, 0));
+                    path.EndFigure(false);
                 }
-                var points = new Points();
-                for (int i = 0; i < run.ys.Length; ++i) {
-                    int tick = run.x + i * UMaskedCurve.interval;
-                    if (tick < leftTick - UMaskedCurve.interval || tick > rightTick + UMaskedCurve.interval) {
-                        continue;
-                    }
-                    double x = viewModel.TickToneToPoint(tick, 0).X;
-                    double y = Bounds.Height - Bounds.Height * (run.ys[i] - descriptor.min) / (descriptor.max - descriptor.min);
-                    points.Add(new Point(x, y));
-                }
-                if (points.Count == 1) {
-                    points.Add(points[0] + new Vector(1, 0));
-                }
-                context.DrawGeometry(null, pen, new PolylineGeometry(points, false));
+                context.DrawGeometry(null, pen, geometry);
             }
         }
 
@@ -543,8 +548,8 @@ namespace OpenUtau.App.Controls {
         IBrush GetCurveFillBrush(double defaultHeight, Color color) {
             double w = Bounds.Width;
             double h = Bounds.Height;
-            string key = $"{w:R}:{h:R}:{defaultHeight:R}:{color}";
-            if (cachedFillBrush != null && cachedFillBrushKey == key) {
+            var key = (w, h, defaultHeight, color);
+            if (cachedFillBrush != null && cachedFillBrushKey is { } previous && previous.Equals(key)) {
                 return cachedFillBrush;
             }
             // Absolute coordinates so each fill segment samples the same panel-wide gradient
@@ -567,38 +572,78 @@ namespace OpenUtau.App.Controls {
             return brush;
         }
 
-        void DrawCurveValueFill(DrawingContext context, NotesViewModel viewModel, UExpressionDescriptor descriptor,
-            UCurve? curve, List<int> xs, List<int> ys, double defaultHeight, float baseline, int lTick, int rTick, Color fillColor) {
-            const double eps = 0.5;
-            var figures = new PathFigures();
-            for (int i = 0; i < xs.Count - 1; i++) {
-                int tick1 = xs[i];
-                int tick2 = xs[i + 1];
-                if (tick2 < lTick || tick1 > rTick) {
-                    continue;
+        /// <summary>只读合并已有控制点与最多两个选区端点，不复制完整曲线或移动列表元素。</summary>
+        private readonly struct CurvePoints {
+            private readonly UCurve? curve;
+            private readonly (int x, int y) first, second;
+            private readonly int firstIndex, secondIndex;
+            internal int Count { get; }
+
+            internal CurvePoints(UCurve? curve, CurveSelection selection, string abbr) {
+                this.curve = curve;
+                Count = curve?.xs.Count ?? 0;
+                firstIndex = secondIndex = int.MaxValue;
+                first = selection.StartPoint;
+                second = selection.EndPoint;
+                if (!selection.HasValue(abbr)) return;
+                if (first.x > second.x) {
+                    first = selection.EndPoint;
+                    second = selection.StartPoint;
                 }
-                if (curve != null && curve.HasBreakBetween(tick1, tick2)) {
-                    continue;
-                }
-                float value1 = ys[i];
-                float value2 = ys[i + 1];
-                double x1 = viewModel.TickToneToPoint(tick1, 0).X;
-                double y1 = defaultHeight - Bounds.Height * (value1 - baseline) / (descriptor.max - descriptor.min);
-                double x2 = viewModel.TickToneToPoint(tick2, 0).X;
-                double y2 = defaultHeight - Bounds.Height * (value2 - baseline) / (descriptor.max - descriptor.min);
-                var p1 = new Point(x1, y1);
-                var p2 = new Point(x2, y2);
-                if (Math.Abs(p1.Y - defaultHeight) >= eps || Math.Abs(p2.Y - defaultHeight) >= eps) {
-                    AddCurveFillSegment(figures, p1, p2, defaultHeight);
+                // 原选择工具把端点放在所有同 tick 的控制点之后。
+                firstIndex = Bound(first.x, true);
+                Count = Count + 1;
+                if (first.x != second.x) {
+                    secondIndex = Bound(second.x, true);
+                    Count = Count + 1;
                 }
             }
-            if (figures.Count == 0) {
-                return;
+
+            internal (int x, int y) this[int i] {
+                get {
+                    if (i == firstIndex) return first;
+                    if (i == secondIndex) return second;
+                    if (i > secondIndex) i--;
+                    if (i > firstIndex) i--;
+                    return (curve!.xs[i], curve.ys[i]);
+                }
             }
-            context.DrawGeometry(GetCurveFillBrush(defaultHeight, fillColor), null, new PathGeometry { Figures = figures });
+
+            internal int Bound(int tick, bool afterEqual) {
+                int lo = 0, hi = Count;
+                while (lo < hi) {
+                    int mid = lo + ((hi - lo) >> 1);
+                    int x = this[mid].x;
+                    if (x < tick || (afterEqual && x == tick)) lo = mid + 1;
+                    else hi = mid;
+                }
+                return lo;
+            }
         }
 
-        static void AddCurveFillSegment(PathFigures figures, Point p1, Point p2, double defaultY) {
+        void DrawCurveValueFill(DrawingContext context, NotesViewModel viewModel, UExpressionDescriptor descriptor,
+            UCurve? curve, CurvePoints points, double defaultHeight, float baseline, int first, int stop, Color fillColor) {
+            if (first >= stop) return;
+            var geometry = new StreamGeometry();
+            bool filled = false;
+            using (var path = geometry.Open()) {
+                for (int i = first; i < stop; ++i) {
+                    var (tick1, value1) = points[i];
+                    var (tick2, value2) = points[i + 1];
+                    if (curve != null && curve.HasBreakBetween(tick1, tick2)) continue;
+                    double y1 = defaultHeight - Bounds.Height * (value1 - baseline) / (descriptor.max - descriptor.min);
+                    double y2 = defaultHeight - Bounds.Height * (value2 - baseline) / (descriptor.max - descriptor.min);
+                    if (Math.Abs(y1 - defaultHeight) < 0.5 && Math.Abs(y2 - defaultHeight) < 0.5) continue;
+                    var p1 = new Point(viewModel.TickToneToPoint(tick1, 0).X, y1);
+                    var p2 = new Point(viewModel.TickToneToPoint(tick2, 0).X, y2);
+                    AddCurveFillSegment(path, p1, p2, defaultHeight);
+                    filled = true;
+                }
+            }
+            if (filled) context.DrawGeometry(GetCurveFillBrush(defaultHeight, fillColor), null, geometry);
+        }
+
+        static void AddCurveFillSegment(StreamGeometryContext path, Point p1, Point p2, double defaultY) {
             const double eps = 0.5;
             if (Math.Abs(p1.Y - defaultY) < eps && Math.Abs(p2.Y - defaultY) < eps) {
                 return;
@@ -607,19 +652,15 @@ namespace OpenUtau.App.Controls {
                 double t = (defaultY - p1.Y) / (p2.Y - p1.Y);
                 double xc = p1.X + t * (p2.X - p1.X);
                 var cross = new Point(xc, defaultY);
-                AddCurveFillSegment(figures, p1, cross, defaultY);
-                AddCurveFillSegment(figures, cross, p2, defaultY);
+                AddCurveFillSegment(path, p1, cross, defaultY);
+                AddCurveFillSegment(path, cross, p2, defaultY);
                 return;
             }
-            figures.Add(new PathFigure {
-                StartPoint = new Point(p1.X, defaultY),
-                IsClosed = true,
-                Segments = new PathSegments {
-                    new LineSegment { Point = p1 },
-                    new LineSegment { Point = p2 },
-                    new LineSegment { Point = new Point(p2.X, defaultY) },
-                },
-            });
+            path.BeginFigure(new Point(p1.X, defaultY), true);
+            path.LineTo(p1);
+            path.LineTo(p2);
+            path.LineTo(new Point(p2.X, defaultY));
+            path.EndFigure(true);
         }
 
         static IBrush HalveEffectiveOpacity(IBrush brush) {

@@ -453,6 +453,17 @@ Do you want to continue by splitting at the nearest position after current playh
   <system:String x:Key="phoneticassistant.copy">コピー</system:String>
 
   <system:String x:Key="pianoroll.key">キー（スケール表示）</system:String>
+  <system:String x:Key="BatchEdit.Scope.Selected">{0} selected notes</system:String>
+  <system:String x:Key="BatchEdit.Scope.Part">All {0} notes in the current part</system:String>
+  <system:String x:Key="BatchEdit.Parameter.Lyric">Lyric</system:String>
+  <system:String x:Key="BatchEdit.Parameter.Semitones">Semitones</system:String>
+  <system:String x:Key="BatchEdit.Validation.Required">Enter a value.</system:String>
+  <system:String x:Key="BatchEdit.Validation.Number">Enter a valid number in the allowed range.</system:String>
+  <system:String x:Key="BatchEdit.Action.AddTailNote">Add tail note</system:String>
+  <system:String x:Key="BatchEdit.Action.RemoveTailNote">Remove tail note</system:String>
+  <system:String x:Key="BatchEdit.Action.AddBreathNote">Add breath note</system:String>
+  <system:String x:Key="BatchEdit.Action.Transpose">Transpose</system:String>
+  <system:String x:Key="BatchEdit.Validation.SelectionUnavailable">The selected notes are no longer in the current part.</system:String>
   <system:String x:Key="pianoroll.menu.batch">一括編集</system:String>
   <system:String x:Key="pianoroll.menu.batch.running">一括編集を実行中</system:String>
   <system:String x:Key="pianoroll.menu.external">OpenUtauプラグイン</system:String>

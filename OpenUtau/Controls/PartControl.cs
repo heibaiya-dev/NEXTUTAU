@@ -379,13 +379,9 @@ namespace OpenUtau.App.Controls {
             if (part is not UVoicePart voicePart || voicePart.notes.Count == 0) {
                 return;
             }
-            // Notes — single pass for tone range; skip lines outside the track viewport.
-            int maxTone = int.MinValue;
-            int minTone = int.MaxValue;
-            foreach (var note in voicePart.notes) {
-                if (note.tone > maxTone) maxTone = note.tone;
-                if (note.tone < minTone) minTone = note.tone;
-            }
+            var notes = NoteRangeIndex.For(voicePart);
+            int maxTone = notes.MaxTone;
+            int minTone = notes.MinTone;
             if (maxTone - minTone < 52) {
                 int additional = (52 - (maxTone - minTone)) / 2;
                 minTone -= additional;
@@ -396,7 +392,7 @@ namespace OpenUtau.App.Controls {
                 + ViewWidth / Math.Max(TickWidth, 0.0001)
                 - part.position + 240;
             using var pushedState = context.PushTransform(Matrix.CreateScale(1, trackHeight / (maxTone - minTone)));
-            foreach (var note in voicePart.notes) {
+            foreach (var note in notes.Candidates(leftTickLocal, rightTickLocal)) {
                 if (note.End < leftTickLocal || note.position > rightTickLocal) {
                     continue;
                 }

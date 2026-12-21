@@ -11,6 +11,10 @@
           <StackPanel Spacing="9">
             <StackPanel Spacing="4"><TextBlock Text="渠道名称" FontWeight="SemiBold"/><TextBox Name="ChannelNameBox" PlaceholderText="填写服务商名称" AutomationProperties.Name="渠道名称"/></StackPanel>
             <StackPanel Spacing="4"><TextBlock Text="Base URL" FontWeight="SemiBold"/><TextBox Name="ChannelEndpointBox" PlaceholderText="https://api.example.com/v1" AutomationProperties.Name="Base URL"/></StackPanel>
+            <StackPanel Spacing="4">
+              <TextBlock Text="请求类型" FontWeight="SemiBold"/>
+              <ComboBox Name="ChannelRequestType" HorizontalAlignment="Stretch" AutomationProperties.Name="请求类型"/>
+            </StackPanel>
             <StackPanel Spacing="4"><TextBlock Name="AuthLabel" Text="API Key" FontWeight="SemiBold"/>
               <ComboBox Name="KeyMode" HorizontalAlignment="Stretch" SelectionChanged="OnKeyModeChanged" AutomationProperties.Name="API Key 来源"/>
               <TextBox Name="ChannelKeyBox" PasswordChar="●" AutomationProperties.Name="API Key"/>

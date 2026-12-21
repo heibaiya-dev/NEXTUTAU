@@ -66,6 +66,32 @@
         <Button Name="NaturalButton" Classes="preset" Grid.Column="1" Content="{DynamicResource smartpitch.natural}" Click="OnPreset"/>
         <Button Name="StrongButton" Classes="preset" Grid.Column="2" Content="{DynamicResource smartpitch.strong}" Click="OnPreset"/>
       </Grid>
+      <StackPanel Name="TensionControls" IsVisible="False" Spacing="8">
+        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+          <TextBlock Text="{DynamicResource smarttension.strength}"/>
+          <TextBlock Grid.Column="1" Classes="readout" Text="{Binding #TensionStrength.Value, StringFormat={}{0:0}%}"/>
+          <Slider Name="TensionStrength" Grid.Row="1" Grid.ColumnSpan="2" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                  AutomationProperties.Name="{DynamicResource smarttension.strength}"/>
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+          <TextBlock Text="{DynamicResource smarttension.bias}"/>
+          <TextBlock Grid.Column="1" Classes="readout" Text="{Binding #TensionBias.Value, StringFormat={}{0:0}}"/>
+          <Slider Name="TensionBias" Grid.Row="1" Grid.ColumnSpan="2" Minimum="-50" Maximum="50" TickFrequency="1" IsSnapToTickEnabled="True"
+                  AutomationProperties.Name="{DynamicResource smarttension.bias}"/>
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10">
+          <TextBlock Text="{DynamicResource smarttension.attack}"/>
+          <TextBlock Grid.Column="1" Classes="readout" Text="{Binding #TensionAttack.Value, StringFormat={}{0:0}%}"/>
+          <Slider Name="TensionAttack" Grid.Row="1" Grid.ColumnSpan="2" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                  AutomationProperties.Name="{DynamicResource smarttension.attack}"/>
+          <TextBlock Grid.Column="2" Text="{DynamicResource smarttension.release}"/>
+          <TextBlock Grid.Column="3" Classes="readout" Text="{Binding #TensionRelease.Value, StringFormat={}{0:0}%}"/>
+          <Slider Name="TensionRelease" Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="2" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                  AutomationProperties.Name="{DynamicResource smarttension.release}"/>
+        </Grid>
+        <TextBlock Classes="caption" Text="{DynamicResource smarttension.hint}"/>
+      </StackPanel>
+      <StackPanel Name="PitchControls" Spacing="8">
       <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
         <TextBlock Text="{DynamicResource smartpitch.expression}"/>
         <TextBlock Grid.Column="1" Classes="readout" Text="{Binding #Strength.Value, StringFormat={}{0:0}%}"/>
@@ -79,10 +105,12 @@
         <TextBlock Grid.Column="3" Classes="readout" Text="{Binding #Vibrato2.Value, StringFormat={}{0:0}}"/>
         <Slider Name="Vibrato2" Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="2" Minimum="-100" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True" AutomationProperties.Name="{DynamicResource smartpitch.vibrato2}"/>
       </Grid>
+      <TextBlock Classes="caption" Text="{DynamicResource smartpitch.vibrato.hint}"/>
       <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
         <TextBlock Text="{DynamicResource smartpitch.transition}"/>
         <TextBlock Grid.Column="1" Classes="readout" Text="{Binding #TransitionStrength.Value, StringFormat={}{0:0}}"/>
-        <Slider Name="TransitionStrength" Grid.Row="1" Grid.ColumnSpan="2" Minimum="-100" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True" AutomationProperties.Name="{DynamicResource smartpitch.transition}"/>
+        <Slider Name="TransitionStrength" Grid.Row="1" Grid.ColumnSpan="2" Minimum="-100" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                ToolTip.Tip="{DynamicResource smartpitch.transition.hint}" AutomationProperties.Name="{DynamicResource smartpitch.transition}"/>
       </Grid>
       <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
         <TextBlock Text="{DynamicResource smartpitch.seed}" VerticalAlignment="Center"/>
@@ -91,6 +119,7 @@
       </Grid>
       <CheckBox Name="Correction" Classes="pitchOption" MinHeight="32"
                 Content="{DynamicResource smartpitch.correction}" IsChecked="True"/>
+      </StackPanel>
       <CheckBox Name="ReplaceExisting" Classes="pitchOption" MinHeight="32" IsChecked="False"
                 Content="{DynamicResource smartpitch.replace}"/>
       <TextBlock Name="ReplaceHint" Classes="caption" Text="{DynamicResource smartpitch.replace.hint}"
@@ -104,7 +133,7 @@
       <StackPanel Spacing="10">
         <StackPanel Name="GenerationProgress" IsVisible="False" Spacing="6">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBlock Text="{DynamicResource smartpitch.generating}" TextWrapping="Wrap"/>
+            <TextBlock Name="GeneratingLabel" Text="{DynamicResource smartpitch.generating}" TextWrapping="Wrap"/>
             <TextBlock Grid.Column="1" Text="{Binding #PitchProgress.Value, StringFormat={}{0:0}%}"/>
           </Grid>
           <ProgressBar Name="PitchProgress" Height="8" Padding="0" CornerRadius="4" Maximum="100"

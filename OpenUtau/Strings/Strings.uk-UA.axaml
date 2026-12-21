@@ -451,6 +451,17 @@
   <system:String x:Key="phoneticassistant.copy">Скопіювати</system:String>
 
   <system:String x:Key="pianoroll.key">Тональність (для відображення ступенів ладу)</system:String>
+  <system:String x:Key="BatchEdit.Scope.Selected">Вибрані ноти ({0})</system:String>
+  <system:String x:Key="BatchEdit.Scope.Part">Усі ноти поточної партії ({0})</system:String>
+  <system:String x:Key="BatchEdit.Parameter.Lyric">Текст</system:String>
+  <system:String x:Key="BatchEdit.Parameter.Semitones">Півтони</system:String>
+  <system:String x:Key="BatchEdit.Validation.Required">Введіть значення.</system:String>
+  <system:String x:Key="BatchEdit.Validation.Number">Введіть коректне число в допустимому діапазоні.</system:String>
+  <system:String x:Key="BatchEdit.Action.AddTailNote">Додати хвостову ноту</system:String>
+  <system:String x:Key="BatchEdit.Action.RemoveTailNote">Видалити хвостову ноту</system:String>
+  <system:String x:Key="BatchEdit.Action.AddBreathNote">Додати ноту дихання</system:String>
+  <system:String x:Key="BatchEdit.Action.Transpose">Транспонувати</system:String>
+  <system:String x:Key="BatchEdit.Validation.SelectionUnavailable">Вибрані ноти більше не знаходяться в поточній партії.</system:String>
   <system:String x:Key="pianoroll.menu.batch">Пакетне редагування</system:String>
   <system:String x:Key="pianoroll.menu.batch.running">Виконання пакетного редагування</system:String>
   <system:String x:Key="pianoroll.menu.external">Зовнішні</system:String>

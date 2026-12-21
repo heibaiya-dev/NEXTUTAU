@@ -37,6 +37,8 @@ namespace OpenUtau.App.Views {
             Title = ChannelTitle.Text;
             ChannelNameBox.Text = original.Name;
             ChannelEndpointBox.Text = original.Endpoint;
+            ChannelRequestType.ItemsSource = new[] { "自动识别", "Chat Completions", "Responses" };
+            ChannelRequestType.SelectedIndex = Enum.IsDefined(original.RequestType) ? (int)original.RequestType : 0;
             ChannelEnabled.IsChecked = original.Enabled;
             KeyEnvironmentBox.Text = original.KeyEnvironment;
             var sources = new List<AuthOption>();
@@ -74,7 +76,10 @@ namespace OpenUtau.App.Views {
             string name = ChannelNameBox.Text?.Trim() ?? "", endpoint = ChannelEndpointBox.Text?.Trim() ?? "";
             if (name.Length == 0 || !AgentModelCatalog.IsChannelEndpoint(endpoint))
                 throw new ArgumentException("请填写渠道名称和有效的 HTTP(S) Base URL（不含用户名、查询参数或片段）。");
-            var draft = original with { Name = name, Endpoint = endpoint, Enabled = ChannelEnabled.IsChecked == true };
+            var draft = original with {
+                Name = name, Endpoint = endpoint, Enabled = ChannelEnabled.IsChecked == true,
+                RequestType = (AgentRequestType)ChannelRequestType.SelectedIndex,
+            };
             if (YegouApi.IsManaged(original)) return draft;
             if (KeyMode.SelectedItem is AuthOption { Mode: Auth.Anonymous })
                 return draft with { AllowAnonymous = true, ProtectedKey = "", KeyEnvironment = "" };
@@ -164,6 +169,7 @@ namespace OpenUtau.App.Views {
                     if (!response.IsSuccessStatusCode) { ChannelStatus.Text = $"获取失败：HTTP {(int)response.StatusCode}。也可手动添加模型。"; return; }
                     string json = await response.Content.ReadAsStringAsync(cts.Token);
                     ids = AgentModelDiscovery.Parse(json).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+                    if (YegouApi.IsService(baseUrl)) ids = [.. ids.Where(YegouApi.IsChatModel)];
                 }
                 if (closed) return;
                 if (ids.Length == 0) { ChannelStatus.Text = "供应商没有返回可识别的模型 ID。也可手动添加模型。"; return; }

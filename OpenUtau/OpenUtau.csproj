@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="..\NextUtau.Version.props" />
+  <Import Project="WindowsOnnxRuntime.props"
+          Condition="('$(RuntimeIdentifier)' == 'win-x64' or '$(RuntimeIdentifier)' == 'win-arm64') and ('$(OpenUtauOnnxBackend)' == '' or '$(OpenUtauOnnxBackend)' == 'DirectML')" />
   <PropertyGroup Condition=" '$(OS)' == 'Windows_NT' ">
     <TargetFramework>net10.0-windows</TargetFramework>
   </PropertyGroup>

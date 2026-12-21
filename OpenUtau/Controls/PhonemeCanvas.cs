@@ -379,9 +379,22 @@ namespace OpenUtau.App.Controls {
                 return phraseEndPhonemes;
             }
             var phonemes = part.phonemes;
+            // 音素结果仍对应当前音符时，只访问乐句相交的父音符。
+            // 正在重新音素化的旧列表可能仍含已删除或移动的父音符，保留原来的回退路径。
+            var owners = part.PhonemesUpToDate ? NotePhonemes.For(part) : null;
+            var notes = owners == null ? null : NoteRangeIndex.For(part);
             foreach (var phrase in part.renderPhrases) {
                 int phraseStart = phrase.position - part.position;
                 int phraseEnd = phraseStart + phrase.duration;
+                if (owners != null && notes != null) {
+                    int lastIndex = -1;
+                    foreach (var note in notes.Candidates(phraseStart, phraseEnd)) {
+                        if (note.OverlapError || note.End <= phraseStart || note.position >= phraseEnd) continue;
+                        lastIndex = Math.Max(lastIndex, owners.LastIndex(note));
+                    }
+                    if (lastIndex >= 0) phraseEndPhonemes.Add(phonemes[lastIndex]);
+                    continue;
+                }
                 UPhoneme? last = null;
                 for (int i = 0; i < phonemes.Count; i++) {
                     var ph = phonemes[i];

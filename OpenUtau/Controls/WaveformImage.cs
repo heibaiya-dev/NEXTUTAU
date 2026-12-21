@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -10,7 +10,6 @@ using OpenUtau.App;
 using OpenUtau.App.ViewModels;
 using OpenUtau.Core;
 using OpenUtau.Core.Render;
-using OpenUtau.Core.SignalChain;
 using OpenUtau.Core.Ustx;
 using OpenUtau.Core.Util;
 using ReactiveUI;
@@ -65,6 +64,7 @@ namespace OpenUtau.App.Controls {
         private bool editorVisible;
         private IDisposable? renderSubscription;
         private IDisposable? themeSubscription;
+        private int refreshPending;
 
         internal void SetEditorVisible(bool visible) {
             editorVisible = visible;
@@ -88,21 +88,28 @@ namespace OpenUtau.App.Controls {
                 return;
             }
             PhraseWaveformCache.Changed += OnPhraseWaveformCacheChanged;
-            renderSubscription = RenderView.Inst.Observe(_ => OnPhraseWaveformCacheChanged());
+            renderSubscription = RenderView.Inst.Observe(snapshot => {
+                if (DataContext is NotesViewModel vm && ReferenceEquals(vm.Part, snapshot.Part))
+                    OnPhraseWaveformCacheChanged();
+            });
             themeSubscription = MessageBus.Current.Listen<ThemeChangedEvent>()
                 .Subscribe(_ => OnPhraseWaveformCacheChanged());
             CoalescedInvalidate.Request(this);
         }
 
         void OnPhraseWaveformCacheChanged() {
-            bitmapPixelsValid = false;
-            RequestRedraw();
+            // 缓存事件可能来自多个渲染线程，只投递一次并在 UI 线程失效。
+            if (Interlocked.Exchange(ref refreshPending, 1) != 0) return;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => {
+                Interlocked.Exchange(ref refreshPending, 0);
+                if (renderSubscription == null) return;
+                bitmapPixelsValid = false;
+                InvalidateVisual();
+            }, Avalonia.Threading.DispatcherPriority.Render);
         }
 
         void RequestRedraw() {
-            Avalonia.Threading.Dispatcher.UIThread.Post(
-                () => CoalescedInvalidate.Request(this),
-                Avalonia.Threading.DispatcherPriority.Render);
+            CoalescedInvalidate.Request(this);
         }
 
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
@@ -146,8 +153,8 @@ namespace OpenUtau.App.Controls {
             var bitmap = GetBitmap();
             var viewModel = (NotesViewModel?)DataContext;
             bool needsAnotherFrame = lastNeedsAnotherFrame;
+            IReadOnlyList<PhraseWaveformCache.RenderingRange>? renderRanges = null;
             if (bitmap != null) {
-                bool rebuilt = false;
                 if (viewModel != null && ShowWaveform &&
                     viewModel.TickWidth > ViewConstants.PianoRollTickWidthShowDetails) {
                     var project = viewModel.Project;
@@ -172,8 +179,7 @@ namespace OpenUtau.App.Controls {
                         long paintKey = BuildPaintKey(
                             viewModel, part, bitmap.PixelSize.Width, bitmap.PixelSize.Height, snapQ);
 
-                        if (!bitmapPixelsValid || paintKey != lastPaintKey) {
-                            rebuilt = true;
+                        if (!bitmapPixelsValid || needsAnotherFrame || paintKey != lastPaintKey) {
                             needsAnotherFrame = snapEase < 0.999f;
                             Array.Clear(bitmapData, 0, bitmapData.Length);
                             double leftMs = project.timeAxis.TickPosToMsPos(viewModel.TickOrigin + viewModel.TickOffset);
@@ -182,36 +188,16 @@ namespace OpenUtau.App.Controls {
                             sampleCount = (int)((rightMs - leftMs) * 44100 / 1000) * 2;
 
                             if (sampleData.Length < sampleCount) {
-                                Array.Resize(ref sampleData, sampleCount);
+                                sampleData = new float[sampleCount];
+                            } else {
+                                Array.Clear(sampleData, 0, sampleCount);
                             }
-                            Array.Clear(sampleData, 0, sampleCount);
 
                             var planner = PlaybackManager.Inst.MixPlanner;
                             var projection = RenderView.Inst.Current(part);
-                            var phraseView = new (ulong hash, double startMs, double endMs)[projection.Phrases.Count];
-                            for (int p = 0; p < projection.Phrases.Count; ++p) {
-                                var view = projection.Phrases[p];
-                                phraseView[p] = (view.Hash, view.Layout.StartMs, view.Layout.EndMs);
-                            }
-                            bool useAuthoritativeMix = false;
-                            List<(double posMs, double durMs, int channels, Frozen<float> pcm)>? pcmList = null;
-                            if (part.RenderMixComplete && !isRendering
-                                && MixPlanner.TryGetPartPlacements(planner, part, phraseView, out var placements)
-                                && placements.Count == phraseView.Length) {
-                                useAuthoritativeMix = true;
-                                pcmList = placements;
-                            }
                             try {
-                                if (useAuthoritativeMix && pcmList != null) {
-                                    var slots = new SampleSlot[pcmList.Count];
-                                    for (int i = 0; i < pcmList.Count; ++i) {
-                                        var p = pcmList[i];
-                                        slots[i] = new SampleSlot(p.posMs, p.durMs, 0, p.channels, p.pcm, SlotState.Ready);
-                                    }
-                                    var source = new SlotMixSource();
-                                    source.SetSlots(slots);
-                                    source.Mix(samplePos, sampleData, 0, sampleCount);
-                                } else {
+                                if (!part.RenderMixComplete || isRendering ||
+                                    !planner.TryMixProjection(projection, samplePos, sampleData, sampleCount)) {
                                     FillFromPhraseCache(part.trackNo, leftMs, ref needsAnotherFrame);
                                 }
                             } catch (Exception e) {
@@ -220,19 +206,22 @@ namespace OpenUtau.App.Controls {
                             }
 
                             float amplitudeGain = GetAmplitudeGain(part, project);
-                            var renderRanges = PhraseWaveformCache.GetRenderingRanges(part.trackNo);
+                            renderRanges = PhraseWaveformCache.GetRenderingRanges(part.trackNo);
+                            int rangeIndex = 0;
+                            int color = GetWaveformPeakColor();
+                            double tickOrigin = viewModel.TickOrigin + viewModel.TickOffset;
+                            double colStartMs = leftMs;
                             int startSample = 0;
                             for (int i = 0; i < bitmap.PixelSize.Width; ++i) {
-                                double startTick = viewModel.TickOrigin + viewModel.TickOffset + i / viewModel.TickWidth;
-                                double endTick = viewModel.TickOrigin + viewModel.TickOffset + (i + 1.0) / viewModel.TickWidth;
-                                double colStartMs = project.timeAxis.TickPosToMsPos(startTick);
+                                double endTick = tickOrigin + (i + 1.0) / viewModel.TickWidth;
                                 double endMs = project.timeAxis.TickPosToMsPos(endTick);
-                                if (OverlapsRenderingRange(renderRanges, colStartMs, endMs)) {
-                                    startSample = Math.Clamp((int)((endMs - leftMs) * 44100 / 1000) * 2, 0, sampleCount);
-                                    continue;
-                                }
+                                // 已合并的渲染区间按时间排序，游标只前进一次。
+                                while (rangeIndex < renderRanges.Count && renderRanges[rangeIndex].EndMs <= colStartMs)
+                                    rangeIndex++;
+                                bool pending = rangeIndex < renderRanges.Count && renderRanges[rangeIndex].StartMs < endMs;
+                                colStartMs = endMs;
                                 int endSample = Math.Clamp((int)((endMs - leftMs) * 44100 / 1000) * 2, 0, sampleCount);
-                                if (endSample > startSample) {
+                                if (!pending && endSample > startSample) {
                                     MinMaxRange(sampleData, startSample, endSample, out float rawMin, out float rawMax);
                                     rawMin = Math.Clamp(rawMin * amplitudeGain * snapEase, -1f, 1f);
                                     rawMax = Math.Clamp(rawMax * amplitudeGain * snapEase, -1f, 1f);
@@ -241,7 +230,7 @@ namespace OpenUtau.App.Controls {
                                     float yMax = Math.Clamp(max * bitmap.PixelSize.Height, 0, bitmap.PixelSize.Height - 1);
                                     float yMin = Math.Clamp(min * bitmap.PixelSize.Height, 0, bitmap.PixelSize.Height - 1);
                                     if (Math.Abs(yMax - yMin) > 0.01) {
-                                        DrawPeak(bitmapData, bitmap.PixelSize.Width, i, (int)Math.Round(yMin), (int)Math.Round(yMax));
+                                        DrawPeak(bitmapData, bitmap.PixelSize.Width, i, (int)Math.Round(yMin), (int)Math.Round(yMax), color);
                                     }
                                 }
                                 startSample = endSample;
@@ -258,10 +247,8 @@ namespace OpenUtau.App.Controls {
 
                 lastNeedsAnotherFrame = needsAnotherFrame;
                 if (needsAnotherFrame) {
-                    bitmapPixelsValid = false;
                     RequestRedraw();
                 }
-                _ = rebuilt;
             }
             base.Render(context);
             // Only blit when we have a valid peaks buffer for the current zoom level.
@@ -273,7 +260,8 @@ namespace OpenUtau.App.Controls {
             if (vm != null && ShowWaveform &&
                 vm.TickWidth > ViewConstants.PianoRollTickWidthShowDetails &&
                 vm.Project != null && vm.Part != null) {
-                bool animating = DrawRenderPlaceholders(context, vm);
+                renderRanges ??= PhraseWaveformCache.GetRenderingRanges(vm.Part.trackNo);
+                bool animating = DrawRenderPlaceholders(context, vm, renderRanges);
                 if (animating) {
                     RequestRedraw();
                 }
@@ -284,8 +272,8 @@ namespace OpenUtau.App.Controls {
         /// Draw traveling-wave placeholders over ms ranges currently rendering.
         /// Returns true when another frame is needed.
         /// </summary>
-        bool DrawRenderPlaceholders(DrawingContext context, NotesViewModel viewModel) {
-            var ranges = PhraseWaveformCache.GetRenderingRanges(viewModel.Part!.trackNo);
+        bool DrawRenderPlaceholders(DrawingContext context, NotesViewModel viewModel,
+                IReadOnlyList<PhraseWaveformCache.RenderingRange> ranges) {
             if (ranges.Count == 0) {
                 return false;
             }
@@ -318,19 +306,6 @@ namespace OpenUtau.App.Controls {
         static double MsToX(UProject project, NotesViewModel viewModel, double ms) {
             double tick = project.timeAxis.MsPosToTickPos(ms);
             return (tick - viewModel.TickOrigin - viewModel.TickOffset) * viewModel.TickWidth;
-        }
-
-        static bool OverlapsRenderingRange(
-            IReadOnlyList<PhraseWaveformCache.RenderingRange> ranges,
-            double startMs,
-            double endMs) {
-            for (int i = 0; i < ranges.Count; i++) {
-                var r = ranges[i];
-                if (endMs > r.StartMs && startMs < r.EndMs) {
-                    return true;
-                }
-            }
-            return false;
         }
 
         static void DrawTravelingWave(DrawingContext context, Rect band, Color peak, double phase) {
@@ -387,10 +362,6 @@ namespace OpenUtau.App.Controls {
             }
             foreach (var cacheItem in PhraseWaveformCache.GetForTrack(trackNo)) {
                 try {
-                    float visualScale = PhraseWaveformCache.GetVisualScale(in cacheItem, ref needsAnotherFrame);
-                    if (visualScale <= 0.001f) {
-                        continue;
-                    }
                     float[]? phraseSamples = cacheItem.WaveformSamples;
                     if (phraseSamples == null || phraseSamples.Length == 0) {
                         continue;
@@ -402,6 +373,8 @@ namespace OpenUtau.App.Controls {
                     if (endJ <= startJ) {
                         continue;
                     }
+                    float visualScale = PhraseWaveformCache.GetVisualScale(in cacheItem, ref needsAnotherFrame);
+                    if (visualScale <= 0.001f) continue;
                     for (int j = startJ; j < endJ; j++) {
                         int targetIdx = (phraseStartSampleIdx + j) * 2;
                         if (targetIdx < 0 || targetIdx + 1 >= sampleCount) {
@@ -516,8 +489,7 @@ namespace OpenUtau.App.Controls {
             if (max == float.MinValue) max = 0;
         }
 
-        private void DrawPeak(int[] data, int width, int x, int y1, int y2) {
-            int color = GetWaveformPeakColor();
+        private static void DrawPeak(int[] data, int width, int x, int y1, int y2, int color) {
             if (y1 > y2) {
                 int temp = y2;
                 y2 = y1;

@@ -25,9 +25,7 @@ namespace OpenUtau.App.Views {
             CandidatesList.ItemsSource = candidates;
             Yegou.SessionChanged += () => { SaveSlots(); Refresh(); };
             Yegou.Changed += () => UseYegouButton.IsEnabled = Yegou.Ready;
-            Yegou.AutoUseRequested += () => {
-                if (!AgentModelCatalog.Models.Any(m => m.IsValid)) ActivateYegou();
-            };
+            Yegou.AutoUseRequested += ActivateYegou;
             SyncStatus.Text = AgentModelSync.Status;
             AgentModelSync.Updated += UpdateSyncStatus;
             Closed += (_, _) => {
@@ -44,7 +42,7 @@ namespace OpenUtau.App.Views {
             try {
                 SaveSlots();
                 var model = Yegou.Selection(save: true);
-                if (AgentModelCatalog.Select(model.Id) == null) throw new ArgumentException("请检查分组和模型。");
+                if (AgentModelCatalog.Select(model.Id) == null) throw new ArgumentException("请刷新模型目录后重试。");
                 YegouSection.IsExpanded = false;
                 Refresh();
                 ServiceStatus.Text = $"已自动配置野狗 API，默认使用 {model.Name}。";

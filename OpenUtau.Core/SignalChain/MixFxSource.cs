@@ -66,6 +66,13 @@ namespace OpenUtau.Core.SignalChain {
         public bool IsReady(int position, int count) => source.IsReady(position, count);
 
         public int Mix(int position, float[] buffer, int index, int count) {
+            UMixFx? fx = getFx();
+            // 推子本身支持累加。总开关完全淡出后，跳过效果链的清零、复制及额外累加。
+            // 正在淡出的尾音仍须完成下方的交叉淡化和状态清理。
+            if (masterGain == 0f && fx?.Enabled != true && source is Fader)
+            {
+                return source.Mix(position, buffer, index, count);
+            }
             // Allocate / grow scratch as needed.  In the common case the
             // playback buffer size is constant so this is allocated once.
             if (scratch.Length < count) {
@@ -76,7 +83,6 @@ namespace OpenUtau.Core.SignalChain {
             Array.Clear(scratch, 0, count);
             int ret = source.Mix(position, scratch, 0, count);
 
-            var fx = getFx();
             if (fx != null) {
                 Sync(fx);
             }
@@ -100,9 +106,7 @@ namespace OpenUtau.Core.SignalChain {
             }
 
             // Additive mix into output (matches Fader / WaveMix convention).
-            for (int i = 0; i < count; i++) {
-                buffer[index + i] += scratch[i];
-            }
+            AudioBuffer.Add(scratch.AsSpan(0, count), buffer.AsSpan(index, count));
             return ret;
         }
 

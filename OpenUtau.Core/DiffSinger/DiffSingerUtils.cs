@@ -487,11 +487,7 @@ namespace OpenUtau.Core.DiffSinger {
             }
 
             var startMs = phrase.positionMs - headFrames * frameMs;
-            // Batch ms→tick once per curve sample instead of per-frame MsPosToTickPos.
-            Span<int> tickBuf = length <= 4096
-                ? stackalloc int[length]
-                : new int[length];
-            phrase.timeAxis.SampleMsToTickPos(startMs, frameMs, tickBuf);
+            ReadOnlySpan<int> tickBuf = phrase.FrameTicks(startMs, frameMs, length);
             int leadingOffset = phrase.position - phrase.leading;
             for (int i = 0; i < length; i++) {
                 int ticks = tickBuf[i] - leadingOffset;

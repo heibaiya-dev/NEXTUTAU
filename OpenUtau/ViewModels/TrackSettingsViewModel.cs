@@ -132,6 +132,7 @@ namespace OpenUtau.App.ViewModels {
         static string FormatRendererName(string id) {
             return id switch {
                 Renderers.CLASSIC => "Classic",
+                Renderers.HELIOS => $"Helios {OpenUtau.Classic.Helios.HeliosRenderer.Version}",
                 Renderers.WORLDLINE_R => "WORLDLINE-R",
                 Renderers.WORLDLINE_R11 => "WORLDLINE-R1.1",
                 Renderers.WORLDLINE_R2 => "WORLDLINE-R2",

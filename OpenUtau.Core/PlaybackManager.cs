@@ -292,13 +292,16 @@ namespace OpenUtau.Core {
         // Master playback can start on the caller or render thread. Wake a sleeping
         // UI clock on entry, including warm resumes. Preview tones do not use it.
         public event Action? MasterPlaybackStarted;
+        /// <summary>仅在工程播放、暂停或停止时通知一次，不在音频回调上逐帧采样。</summary>
+        public event Action? MasterPlaybackChanged;
         private volatile bool playingMaster;
         public bool PlayingMaster {
             get => playingMaster;
             private set {
-                bool started = value && !playingMaster;
+                if (playingMaster == value) return;
                 playingMaster = value;
-                if (started) MasterPlaybackStarted?.Invoke();
+                if (value) MasterPlaybackStarted?.Invoke();
+                MasterPlaybackChanged?.Invoke();
             }
         }
         public bool MetronomeEnabled { get; private set; }

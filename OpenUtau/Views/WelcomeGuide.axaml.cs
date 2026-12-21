@@ -19,7 +19,9 @@ namespace OpenUtau.App.Views {
         readonly CancellationTokenSource lifetime = new();
         int page;
         int previous = 3;
-        bool updating, initialized;
+        bool updating, authorizing, authorizationFailed;
+        bool HasAuthorizedModel => !authorizationFailed && YegouApi.IsConnected &&
+            AgentModelCatalog.Selected is { IsValid: true, HasYegouSession: true };
         internal int CurrentPage => page;
         bool NewService => ServiceBox.SelectedIndex == 0;
 
@@ -44,8 +46,12 @@ namespace OpenUtau.App.Views {
             ServiceBox.SelectionChanged += (_, _) => { if (!updating) FillModels(); };
             ModelBox.SelectionChanged += (_, _) => { if (!updating) FillEfforts(); };
             EffortBox.SelectionChanged += (_, _) => ResetTest();
-            RegistrationHelp.Text = $"已有账号可直接登录。首次注册时，链接会带上邀请码 {YegouApi.Affiliate}。";
+            RegistrationHelp.Text = $"已有账号可直接授权。新用户注册后请返回这里登录。注册链接包含邀请码 {YegouApi.Affiliate}。"
+                + (OperatingSystem.IsWindows() ? "" : "本次登录仅在应用运行期间有效。");
             YegouSetup.Changed += ResetTest;
+            YegouSetup.AutoUseRequested += () => {
+                if (page == SetupPage && NewService && YegouSetup.Ready) Next(this, new RoutedEventArgs());
+            };
             UpdateEffortLesson();
             if (resourcesOnly) {
                 Title = "NEXTUTAU · 模型资源";
@@ -90,6 +96,8 @@ namespace OpenUtau.App.Views {
         }
 
         void ShowPage(int next) {
+            // 保留模型与音高线教程。无论顺序翻页还是跳过教程，账号模型可用时都直接进入资源页。
+            if (next == SetupPage && HasAuthorizedModel) next = DownloadPage;
             if (next == SetupPage) previous = page;
             if (page == SetupPage) {
                 YegouSetup.Cancel();
@@ -105,6 +113,7 @@ namespace OpenUtau.App.Views {
             if (ScoreFrame.IsVisible) Score.SetExpression(page == 0 ? 64 : (int)ExpressionSlider.Value);
             Registration.IsVisible = page == 1;
             Recommendation.IsVisible = page == 1;
+            if (page == 1) UpdateAccountActions();
             ModelLesson.IsVisible = page == 2;
             PitchLesson.IsVisible = page == 3;
             Setup.IsVisible = page == SetupPage;
@@ -123,14 +132,13 @@ namespace OpenUtau.App.Views {
             };
             BackButton.IsVisible = page > 0;
             SkipButton.IsVisible = page != 3;
-            SkipButton.Content = page == SetupPage ? "跳过 AI 设置" : "跳过教程，直接设置";
-            NextButton.Content = page switch { 3 => "开始设置", SetupPage => "保存并继续", _ => "下一步" };
-            if (page == SetupPage && !initialized) {
-                initialized = true;
+            SkipButton.Content = page == SetupPage ? "跳过 AI 设置" :
+                HasAuthorizedModel ? "跳过教程" : "跳过教程，直接设置";
+            NextButton.Content = page switch { 3 when !HasAuthorizedModel => "开始设置", SetupPage => "保存并继续", _ => "下一步" };
+            if (page == SetupPage) {
                 FillServices();
                 ServiceBox.Focus();
             } else {
-                if (page == SetupPage) ResetTest();
                 NextButton.Focus();
             }
         }
@@ -155,8 +163,55 @@ namespace OpenUtau.App.Views {
         }
 
         void OpenPlatform(object? sender, RoutedEventArgs e) {
-            try { OS.OpenWeb(YegouApi.SignUpUrl); }
-            catch { ShowError($"无法打开浏览器，请手动访问 {YegouApi.SignUpUrl}"); }
+            if (authorizing || page != 1) return;
+            YegouSetup.OpenRegistration();
+            LoginStatus.Text = YegouSetup.StatusMessage;
+            LoginStatus.IsVisible = true;
+        }
+
+        void UpdateAccountActions() {
+            bool linked = HasAuthorizedModel;
+            AccountActions.IsVisible = !linked && !authorizing;
+            RegistrationHelp.IsVisible = !linked;
+            ConnectHint.IsVisible = !linked;
+            AuthorizeButton.Content = YegouApi.IsConnected ? "刷新并启用模型" : "授权登录";
+            PlatformLink.IsVisible = !YegouApi.IsConnected;
+            CancelLogin.IsVisible = authorizing;
+            Actions.IsEnabled = !authorizing;
+            LoginStatus.IsVisible = linked || authorizing;
+            LoginStatus.Text = linked ? "已授权并启用对话模型，可以继续教程。" :
+                YegouApi.IsConnected ? "正在获取对话模型…" : "请在浏览器中完成授权，然后返回 NEXTUTAU。";
+        }
+
+        void CancelAuthorization(object? sender, RoutedEventArgs e) => YegouSetup.Cancel();
+
+        /// <summary>使用已有授权组件的登录、目录选择和保存流程。授权取消或账号没有可用模型时仍保留设置入口。</summary>
+        async void Authorize(object? sender, RoutedEventArgs e) {
+            if (page != 1 || authorizing || YegouSetup.Busy) return;
+            var token = lifetime.Token;
+            authorizing = authorizationFailed = true;
+            Problem.IsVisible = false;
+            UpdateAccountActions();
+            try {
+                bool ready = await YegouSetup.AuthorizeFromGuideAsync();
+                if (token.IsCancellationRequested || page != 1) return;
+                if (!ready) {
+                    ShowError(YegouSetup.StatusMessage);
+                    return;
+                }
+                var model = YegouSetup.Selection(save: true);
+                if (AgentModelCatalog.Select(model.Id) is not { IsValid: true, HasYegouSession: true })
+                    throw new ArgumentException("账号暂无可用的对话模型，请检查权限后重试。");
+                authorizationFailed = false;
+            } catch (ArgumentException error) {
+                if (!token.IsCancellationRequested) ShowError(error.Message);
+            } catch (Exception) {
+                if (!token.IsCancellationRequested) ShowError("未能启用模型，请检查授权和本地设置。");
+            } finally {
+                authorizing = false;
+                if (!token.IsCancellationRequested && page == 1) UpdateAccountActions();
+            }
+            if (!token.IsCancellationRequested && page == 1 && HasAuthorizedModel) ShowPage(2);
         }
 
         async void OpenProviders(object? sender, RoutedEventArgs e) {

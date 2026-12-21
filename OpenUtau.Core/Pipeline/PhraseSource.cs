@@ -292,7 +292,7 @@ namespace OpenUtau.Core.Pipeline {
             int absStart = partPosition + phoneme.position;
             int absEnd = partPosition + phoneme.End;
             Tempos = axis.TemposBetweenTicks(absStart - Leading, absEnd);
-            NoteTempos = axis.TemposBetweenTicks(absStart, absEnd);
+            NoteTempos = Leading == 0 ? Tempos : axis.TemposBetweenTicks(absStart, absEnd);
             double fallbackBpm = project.tempos.Count > 0 ? project.tempos[0].bpm : 120;
             Tempo = NoteTempos.Length > 0 ? NoteTempos[0].bpm : fallbackBpm;
 
@@ -452,6 +452,9 @@ namespace OpenUtau.Core.Pipeline {
 
         public readonly NoteSource[] Notes;
         public readonly CurveSource[] Curves;
+        /// <summary>按描述符顺序提前解析，避免构造每个乐句时重复搜索和创建默认曲线。</summary>
+        internal readonly CurveSource[] RenderCurves;
+        internal readonly CurveSource? PitchDeviation;
         /// <summary>The supported curve descriptors in document order.</summary>
         public readonly UExpressionDescriptor[] CurveDescriptors;
         /// <summary>
@@ -529,6 +532,14 @@ namespace OpenUtau.Core.Pipeline {
             CurveDescriptorDefaults = CurveDescriptors
                 .Select(d => Util.ExpressionDefaultResolver.GetEffectiveDefaultInt(project, track, d.abbr))
                 .ToArray();
+            PitchDeviation = Curves.FirstOrDefault(c => c.Abbr == Format.Ustx.PITD);
+            RenderCurves = new CurveSource[CurveDescriptors.Length];
+            for (int i = 0; i < CurveDescriptors.Length; i++)
+            {
+                UExpressionDescriptor descriptor = CurveDescriptors[i];
+                RenderCurves[i] = Array.Find(Curves, curve => curve.Abbr == descriptor.abbr) ??
+                    CurveSource.Empty(descriptor.abbr, CurveDescriptorDefaults[i], (float)descriptor.min);
+            }
             Resolution = project.resolution;
             CurveDefaults = project.expressions.Values
                 .Where(d => d.type == UExpressionType.Curve)
