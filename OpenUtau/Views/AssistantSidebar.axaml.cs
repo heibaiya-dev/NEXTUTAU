@@ -108,7 +108,6 @@ namespace OpenUtau.App.Views {
             wineFox?.Dispose();
             wineFox = null;
             if (model != null) model.Chat.ConfirmAction = null;
-            HideSetup(restoreFocus: false);
             if (model != null) model.Chat.ModelSetupRequested -= PromptSetup;
             if (host != null) host.Closed -= OnHostClosed;
             host = null;

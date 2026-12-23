@@ -20,11 +20,6 @@
     <Style Selector="Border.guideCard"><Setter Property="Background" Value="{DynamicResource WorkspaceElevatedSurfaceBrush}"/>
       <Setter Property="CornerRadius" Value="14"/><Setter Property="Padding" Value="17,14"/>
       <Setter Property="BorderThickness" Value="1"/><Setter Property="BorderBrush" Value="{DynamicResource FluentControlStrokeBrush}"/></Style>
-    <Style Selector="Border.num"><Setter Property="Background" Value="{DynamicResource FluentAccentSoftBrush}"/>
-      <Setter Property="Width" Value="29"/><Setter Property="Height" Value="29"/><Setter Property="CornerRadius" Value="15"/>
-      <Setter Property="VerticalAlignment" Value="Top"/></Style>
-    <Style Selector="Border.num TextBlock"><Setter Property="Foreground" Value="{DynamicResource FluentAccentBrush}"/>
-      <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
     <Style Selector="ComboBox"><Setter Property="MinHeight" Value="36"/><Setter Property="CornerRadius" Value="8"/>
       <Setter Property="Margin" Value="0"/><Setter Property="HorizontalAlignment" Value="Stretch"/></Style>
     <Style Selector="CheckBox.modelGroup /template/ Grid#RootGrid">
@@ -47,35 +42,12 @@
         </StackPanel>
         <StackPanel Name="PageHeading" Spacing="8" IsVisible="False">
           <TextBlock Name="Section" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource FluentAccentBrush}"/>
-          <WrapPanel>
-            <TextBlock Name="Headline" FontSize="26" FontWeight="SemiBold" Margin="0,0,12,0"/>
-            <Border Name="Recommendation" IsVisible="False" Background="{DynamicResource FluentAccentSoftBrush}"
-                    Padding="10,4" CornerRadius="12" VerticalAlignment="Center">
-              <TextBlock Text="官方 API 站推荐" Foreground="{DynamicResource FluentAccentBrush}" FontSize="13" FontWeight="SemiBold"/>
-            </Border>
-          </WrapPanel>
+          <TextBlock Name="Headline" FontSize="26" FontWeight="SemiBold"/>
         </StackPanel>
         <Border Name="ScoreFrame" CornerRadius="18" ClipToBounds="True" Background="{DynamicResource FluentAccentSoftBrush}">
           <c:WelcomeScore x:Name="Score" Height="180" IsHitTestVisible="False"/>
         </Border>
         <TextBlock Name="IntroText" Text="从第一句歌词，到有起伏的歌声。" TextAlignment="Center" FontSize="16" Margin="0,5,0,0"/>
-        <!-- 注册与浏览器授权共用一页。仅在用户点击后连接，不在打开教程时发起请求。 -->
-        <StackPanel Name="Registration" IsVisible="False" Spacing="14">
-          <Border Classes="guideCard">
-            <StackPanel Spacing="10">
-              <TextBlock Name="RegistrationHelp" Classes="hint"/>
-              <TextBlock Name="ConnectHint" Text="在浏览器中核对权限并授权。启用可用模型后，将跳过后面的 AI 服务配置。"/>
-              <WrapPanel Name="AccountActions">
-                <Button Name="AuthorizeButton" Classes="accent" Content="授权登录" Click="Authorize" Margin="0,0,8,0"/>
-                <Button Name="PlatformLink" Content="注册账号" Click="OpenPlatform"/>
-              </WrapPanel>
-              <Button Name="CancelLogin" Content="取消授权" IsVisible="False" Click="CancelAuthorization"/>
-              <TextBlock Name="LoginStatus" Classes="hint" IsVisible="False"/>
-            </StackPanel>
-          </Border>
-          <TextBlock Classes="hint" Text="使用 AI 时，消息及任务所需的工程内容会发送给所选服务。调用模型会消耗套餐或余额，应用没有单独的消费上限。"/>
-          <TextBlock Classes="hint" Text="也可以直接继续教程，稍后使用个人密钥、配置其他服务或跳过 AI 设置。"/>
-        </StackPanel>
         <StackPanel Name="ModelLesson" IsVisible="False" Spacing="15">
           <TextBlock Text="点击工程顶部的 Agent，再点输入框下方的模型名。选择“会话模型”可切换服务，拖动思考强度滑块即可为本次对话调档。" LineHeight="23"/>
           <Border Classes="guideCard">
@@ -117,7 +89,8 @@
             <Button Grid.Column="1" Name="OtherProviders" Classes="guideLink" Content="管理其他服务…" Click="OpenProviders"/>
           </Grid>
           <ComboBox Name="ServiceBox" AutomationProperties.Name="AI 服务"/>
-          <views:YegouSetupPanel Name="YegouSetup"/>
+          <TextBlock Name="NoServiceHint" Classes="hint" IsVisible="False"
+                     Text="暂无可用的 AI 模型。请点击右上角“管理其他服务…”添加自定义渠道，或跳过 AI 设置。"/>
           <Grid Name="ExistingSelection" ColumnDefinitions="3*,2*" ColumnSpacing="14" RowDefinitions="Auto,Auto" RowSpacing="6">
             <TextBlock Text="默认模型" Classes="step"/><TextBlock Grid.Column="1" Text="思考强度" Classes="step"/>
             <ComboBox Name="ModelBox" Grid.Row="1" AutomationProperties.Name="默认模型"/>

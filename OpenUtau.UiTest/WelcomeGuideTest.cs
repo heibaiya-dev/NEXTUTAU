@@ -6,10 +6,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using OpenUtau.App.Controls;
 using OpenUtau.App.Views;
 using OpenUtau.Core;
-using OpenUtau.Core.Assistant.Agents;
 using OpenUtau.Core.Util;
 using Xunit;
 
@@ -47,28 +47,28 @@ namespace OpenUtau.UiTest {
                 Assert.Equal(1, score.Progress);
                 HeadlessUi.SaveScreenshot(guide, "Welcome-1-Intro");
                 Click(guide, "NextButton");
-                Assert.True(guide.FindControl<Button>("PlatformLink")!.IsEffectivelyVisible);
-                Assert.True(guide.FindControl<Border>("Recommendation")!.IsEffectivelyVisible);
-                Assert.Contains(YegouApi.Affiliate, guide.FindControl<TextBlock>("RegistrationHelp")!.Text);
-                HeadlessUi.SaveScreenshot(guide, "Welcome-2-Yegou");
-                Click(guide, "NextButton");
+                Assert.Equal(1, guide.CurrentPage);
                 guide.FindControl<Slider>("LessonSlider")!.Value = 2;
                 HeadlessUi.Flush();
                 Assert.Equal("最高", guide.FindControl<TextBlock>("EffortReadout")!.Text);
-                HeadlessUi.SaveScreenshot(guide, "Welcome-3-Effort");
+                HeadlessUi.SaveScreenshot(guide, "Welcome-2-Effort");
                 Click(guide, "NextButton");
+                Assert.Equal(2, guide.CurrentPage);
                 guide.FindControl<Slider>("ExpressionSlider")!.Value = 90;
                 HeadlessUi.Flush();
                 Assert.True(score.IsEffectivelyVisible);
-                HeadlessUi.SaveScreenshot(guide, "Welcome-4-Pitch");
+                HeadlessUi.SaveScreenshot(guide, "Welcome-3-Pitch");
                 Click(guide, "NextButton");
-                Assert.Equal(4, guide.CurrentPage);
-                guide.FindControl<ComboBox>("ServiceBox")!.SelectedIndex = 0;
-                Assert.Contains("野狗 API", guide.FindControl<ComboBox>("ServiceBox")!.SelectedItem?.ToString());
-                Assert.True(guide.FindControl<YegouSetupPanel>("YegouSetup")!.IsEffectivelyVisible);
-                HeadlessUi.SaveScreenshot(guide, "Welcome-5-Setup");
+                Assert.Equal(3, guide.CurrentPage);
+                Assert.Null(guide.FindControl<Button>("PlatformLink"));
+                Assert.Null(guide.FindControl<Button>("AuthorizeButton"));
+                Assert.Null(guide.FindControl<StackPanel>("Registration"));
+                Assert.Null(guide.FindControl<Control>("YegouSetup"));
+                var services = guide.FindControl<ComboBox>("ServiceBox")!.ItemsSource?.Cast<object>().Select(item => item.ToString()) ?? [];
+                Assert.DoesNotContain(services, item => item?.Contains("野狗 API") == true);
+                HeadlessUi.SaveScreenshot(guide, "Welcome-4-Setup");
                 Click(guide, "SkipButton");
-                Assert.Equal(5, guide.CurrentPage);
+                Assert.Equal(4, guide.CurrentPage);
                 Click(guide, "SkipButton");
                 Assert.Same(project, DocManager.Inst.Project);
                 Assert.Equal(revision, DocManager.Inst.Revision);
@@ -91,7 +91,7 @@ namespace OpenUtau.UiTest {
                 WaitFor(() => host.OwnedWindows.OfType<WelcomeGuide>().Any());
                 var guide = Assert.Single(host.OwnedWindows.OfType<WelcomeGuide>());
                 Click(guide, "SkipButton");
-                Assert.Equal(4, guide.CurrentPage);
+                Assert.Equal(3, guide.CurrentPage);
                 Click(guide, "BackButton");
                 Assert.Equal(0, guide.CurrentPage);
                 Click(guide, "SkipButton");
@@ -198,44 +198,49 @@ namespace OpenUtau.UiTest {
         });
 
         [Fact]
-        public void QuickSetupSavesProtectedYegouChannelWithoutSendingRequests() => HeadlessUi.Run(() => {
-            if (!OperatingSystem.IsWindows()) return;
+        public void GuideShowsNoLoginOrRegistrationEntryPoints() => HeadlessUi.Run(() => {
             MainWindowTest.InitCore();
-            var previous = Preferences.Default;
-            Preferences.Default = new Preferences.SerializablePreferences { ReduceAnimations = true };
             var guide = new WelcomeGuide();
             try {
                 guide.Show();
+                Assert.Null(guide.FindControl<Button>("PlatformLink"));
+                Assert.Null(guide.FindControl<Button>("AuthorizeButton"));
+                Assert.Null(guide.FindControl<StackPanel>("Registration"));
+                WaitFor(() => guide.FindControl<Grid>("Actions")!.IsVisible);
                 Click(guide, "SkipButton");
-                Click(guide, "NextButton");
-                Assert.True(guide.FindControl<TextBlock>("Problem")!.IsVisible);
-                var panel = guide.FindControl<YegouSetupPanel>("YegouSetup")!;
-                panel.FindControl<Button>("SwitchButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(3, guide.CurrentPage);
+                Assert.Null(guide.FindControl<Control>("YegouSetup"));
+                Assert.Empty(guide.GetVisualDescendants().OfType<Button>()
+                    .Where(button => button.Content?.ToString() is "授权登录" or "注册账号"));
+                Assert.Empty(guide.GetVisualDescendants().OfType<TextBlock>()
+                    .Where(text => text.Text?.Contains("野狗 API") == true));
+            } finally { if (guide.IsVisible) guide.Close(); }
+        });
+
+        [Fact]
+        public void CanaryV5NoticeShowsOnceOnStartup() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var prefs = Preferences.Default;
+            var previous = (prefs.CanaryV5NoticeShown, prefs.WelcomeGuideCompleted, prefs.ReduceAnimations);
+            prefs.CanaryV5NoticeShown = false;
+            prefs.WelcomeGuideCompleted = true;
+            prefs.ReduceAnimations = true;
+            var host = new MainWindow();
+            try {
+                host.Show();
+                host.ShowStartupNotices();
+                WaitFor(() => host.OwnedWindows.OfType<MessageBox>().Any());
+                var notice = Assert.Single(host.OwnedWindows.OfType<MessageBox>());
+                Assert.Equal("NEXTUTAU · CanaryV5 更新提示", notice.Title);
+                notice.Close();
+                WaitFor(() => prefs.CanaryV5NoticeShown);
+                Assert.Empty(host.OwnedWindows.OfType<WelcomeGuide>());
+                host.ShowStartupNotices();
                 HeadlessUi.Flush();
-                var key = panel.FindControl<TextBox>("KeyBox")!;
-                const string fakeKey = "test-onboarding-value-no-provider";
-                Assert.NotEqual('\0', key.PasswordChar);
-                key.Text = fakeKey;
-                panel.FindControl<TextBox>("ModelId")!.Text = "deepseek-v4.1-flash";
-                Click(guide, "NextButton");
-                Assert.Equal(5, guide.CurrentPage);
-                Click(guide, "SkipButton");
-                Assert.False(guide.IsVisible);
-                var selected = AgentModelCatalog.Selected!;
-                Assert.Equal("deepseek-v4.1-flash", selected.Model);
-                Assert.Equal("DeepSeek V4.1 Flash", selected.DisplayName);
-                Assert.Equal(1000000, selected.ContextWindow);
-                Assert.Equal(128000, selected.MaxOutputTokens);
-                Assert.Equal(YegouApi.Endpoint, selected.Endpoint);
-                Assert.Equal("low", selected.ReasoningEffort);
-                Assert.Equal(new[] { "low", "high", "max" }, selected.ReasoningEfforts);
-                Assert.Equal(fakeKey, selected.ApiKey);
-                Assert.DoesNotContain(fakeKey, Preferences.Default.AssistantModelRegistry);
-                Assert.DoesNotContain(fakeKey, Preferences.Default.AssistantModelChannels);
-                Assert.Single(AgentModelCatalog.Models);
+                Assert.Empty(host.OwnedWindows.OfType<MessageBox>());
             } finally {
-                if (guide.IsVisible) guide.Close();
-                Preferences.Default = previous;
+                host.Close();
+                (prefs.CanaryV5NoticeShown, prefs.WelcomeGuideCompleted, prefs.ReduceAnimations) = previous;
                 Preferences.Save();
             }
         });

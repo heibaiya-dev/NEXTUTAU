@@ -23,32 +23,14 @@ namespace OpenUtau.App.Views {
             AgentModelCatalog.MigrateChannelsIfPossible();
             AgentModelCatalog.ImportShippedProviderPreset();
             CandidatesList.ItemsSource = candidates;
-            Yegou.SessionChanged += () => { SaveSlots(); Refresh(); };
-            Yegou.Changed += () => UseYegouButton.IsEnabled = Yegou.Ready;
-            Yegou.AutoUseRequested += ActivateYegou;
             SyncStatus.Text = AgentModelSync.Status;
             AgentModelSync.Updated += UpdateSyncStatus;
             Closed += (_, _) => {
                 AgentModelSync.Updated -= UpdateSyncStatus;
-                Yegou.Clear();
             };
             Refresh();
         }
         void UpdateSyncStatus() => Avalonia.Threading.Dispatcher.UIThread.Post(() => SyncStatus.Text = AgentModelSync.Status);
-        void OpenYegou(object? sender, RoutedEventArgs e) => Yegou.RefreshSession();
-        void CloseYegou(object? sender, RoutedEventArgs e) => Yegou.Clear();
-        void SaveYegou(object? sender, RoutedEventArgs e) => ActivateYegou();
-        void ActivateYegou() {
-            try {
-                SaveSlots();
-                var model = Yegou.Selection(save: true);
-                if (AgentModelCatalog.Select(model.Id) == null) throw new ArgumentException("请刷新模型目录后重试。");
-                YegouSection.IsExpanded = false;
-                Refresh();
-                ServiceStatus.Text = $"已自动配置野狗 API，默认使用 {model.Name}。";
-            } catch (ArgumentException error) { ServiceStatus.Text = error.Message; }
-            catch (Exception) { ServiceStatus.Text = "无法保存，请检查系统密钥保护和本地设置目录。"; }
-        }
         static string ChannelStatus(AgentModelChannel ch) => !ch.Enabled ? "已禁用"
             : YegouApi.IsManaged(ch) ? YegouApi.IsConnectedChannel(ch) ? "账号已授权" : "请连接对应的野狗 API 账号"
             : ch.AllowAnonymous ? "无需密钥" : ch.HasKey ? "已配置密钥" : "缺少密钥";

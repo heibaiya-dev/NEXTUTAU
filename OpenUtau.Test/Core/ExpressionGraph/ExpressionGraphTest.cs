@@ -863,6 +863,65 @@ namespace OpenUtau.Core.ExpressionGraph {
             Assert.Equal(5000f, phrase.pitches[(0 - start) / 5]);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SingingTargetsFollowTakeChangesBeforePitdAndRespectPito(bool rendered) {
+            var graph = ExpressionGraphEdits.CreateDefault("g", "G", Renderer, rendersPitch: rendered);
+            var (project, track, part) = Fixture(graph);
+            if (rendered) {
+                var rp = new UMaskedCurve("rpit");
+                rp.Set(0, 6150, 480, 5830);
+                part.maskedCurves.Add(rp);
+            }
+            var note = part.notes.First();
+            var manual = part.curves.Single(c => c.abbr == "pitd");
+            var control = new Editing.SingingStore(part).Read(project, part, note) with {
+                Anchors = [new(120, -32)], Style = new(86, 61, true),
+            };
+            Editing.SingingStore.Build(part, [control]).Execute();
+            float At120() {
+                var phrase = RenderPhrase.FromPart(project, track, part)[0];
+                int start = phrase.position - phrase.leading - part.position;
+                return phrase.pitches[(120 - start) / UCurve.interval];
+            }
+            float expected = note.AdjustedTone * 100 - 32 + manual.Sample(120);
+            Assert.Equal(expected, At120(), 2);
+            var take = new UMaskedCurve();
+            take.Set(0, 33, 240, 82);
+            Editing.PitchTakes.Create(part, take, 5, "local", 0).Execute();
+            Assert.Equal(expected, At120(), 2);
+            var absolute = new UMaskedCurve("pito");
+            absolute.Set(80, 7190, 160, 7190);
+            part.maskedCurves.Add(absolute);
+            Assert.Equal(7190f, At120());
+        }
+
+        [Fact]
+        public void PitchVersionIsAppliedOnceAndRespectsTheGraphOverride() {
+            var graph = ExpressionGraphEdits.CreateDefault("g", "G", Renderer, rendersPitch: false);
+            var (project, track, part) = Fixture(graph);
+            var before = RenderPhrase.FromPart(project, track, part)[0];
+            var delta = new UMaskedCurve();
+            delta.Set(0, 37, 480, 37);
+            var command = Editing.PitchTakes.Create(part, delta, 9, "local", 0);
+            command.Execute();
+            var after = RenderPhrase.FromPart(project, track, part)[0];
+            int start = after.position - after.leading - part.position;
+            int index = (120 - start) / UCurve.interval;
+            Assert.Equal(before.pitches[index] + 37, after.pitches[index], 2);
+            var manual = new UMaskedCurve("pito");
+            manual.Set(80, 4700, 160, 4700);
+            part.maskedCurves.Add(manual);
+            var masked = RenderPhrase.FromPart(project, track, part)[0];
+            float[] scratch = [];
+            var preview = new ClassicPitchPreview(project, part).Read(masked, 0, masked.pitches.Length, ref scratch);
+            Assert.Equal(4700, masked.pitches[index]);
+            Assert.Equal(4700, preview[index]);
+            command.Unexecute();
+            Assert.Same(manual, Assert.Single(part.maskedCurves));
+        }
+
         [Fact]
         public void DefaultGraphsForPitchRenderersUseTheRenderedPitch() {
             var graph = ExpressionGraphEdits.CreateDefault("g", "G", Renderer, rendersPitch: true);

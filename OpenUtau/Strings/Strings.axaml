@@ -767,6 +767,8 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="pianoroll.tool.drawpitch">Draw Pitch Tool (Shift + 1)
     Left click to draw
     Right click to reset
+    Alt + left click to add or drag a pitch target
+    Alt + right click to remove a target. Esc cancels dragging.
     Hold Ctrl to select</system:String>
   <system:String x:Key="pianoroll.tool.pitchpoint">Pitch Point Tool
     Left click to add point
@@ -844,6 +846,11 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="window.caption.restore">Restore down</system:String>
   <system:String x:Key="window.caption.close">Close window</system:String>
   <system:String x:Key="smartpitch.menu">Smart Pitch Curve…</system:String>
+  <system:String x:Key="singing.menu">Singing controls · Pitch anchors and style…</system:String>
+  <system:String x:Key="singing.title">Singing controls · Pitch anchors and style</system:String>
+  <system:String x:Key="singing.edited">{0} notes edited · Undo as one step</system:String>
+  <system:String x:Key="singing.draft">Apply to keep controls across takes</system:String>
+  <system:String x:Key="singing.stale">The selection changed. Reopen Singing controls.</system:String>
   <system:String x:Key="smartpitch.title">Smart Pitch Curve</system:String>
   <system:String x:Key="smarttension.menu">Smart tension curve…</system:String>
   <system:String x:Key="smarttension.title">Smart tension curve</system:String>
@@ -855,7 +862,7 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="retake.timing">Timing</system:String>
   <system:String x:Key="retake.pronunciation">Pronunciation</system:String>
   <system:String x:Key="retake.all">Retake all</system:String>
-  <system:String x:Key="retake.pitch.hint">Regenerate attacks, transitions and vibrato while keeping the written notes.</system:String>
+  <system:String x:Key="retake.pitch.hint">Save new attacks, transitions and vibrato as a separate take. Your hand-drawn pitch stays intact. Switch takes in Smart Pitch.</system:String>
   <system:String x:Key="retake.timbre.hint">Vary tension and breathiness while preserving pitch.</system:String>
   <system:String x:Key="retake.timing.hint">Adjust phoneme onsets while keeping note positions and lengths.</system:String>
   <system:String x:Key="retake.pronunciation.hint">Vary articulation and use only aliases available in the voicebank. Lyrics stay unchanged.</system:String>
@@ -888,13 +895,21 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="smartpitch.preview.caption">Pitch deviation preview</system:String>
   <system:String x:Key="smartpitch.graph.disconnected">The pitch output in this track’s expression graph does not use PITD. Connect PITD to hear changes.</system:String>
   <system:String x:Key="smartpitch.graph.override">This range contains pitch overrides (PITO). They may take priority over PITD during playback.</system:String>
-  <system:String x:Key="smartpitch.preview.note">Note {0} · Pitch deviation</system:String>
+  <system:String x:Key="smartpitch.preview.note">Note {0} · New take preview</system:String>
   <system:String x:Key="smartpitch.preview.excerpt">Note {0} · Attack preview</system:String>
   <system:String x:Key="smartpitch.preview.peak">Peak {0} cents</system:String>
   <system:String x:Key="smartpitch.preview.next">Next note</system:String>
-  <system:String x:Key="smartpitch.preview.protected">These notes already have pitch curves. Enable replacement to preview a new take.</system:String>
+  <system:String x:Key="smartpitch.preview.protected">Include notes with hand-drawn pitch to preview a new take.</system:String>
   <system:String x:Key="smartpitch.preview.empty">No eligible notes. Check for overlaps or notes outside the part.</system:String>
-  <system:String x:Key="smartpitch.replace.hint">This replaces hand-drawn PITD in the target notes. Undo once to restore it.</system:String>
+  <system:String x:Key="smartpitch.replace.hint">Takes preserve hand-drawn PITD and inherit the current pitch outside your selection.</system:String>
+  <system:String x:Key="smartpitch.take.label">Pitch takes</system:String>
+  <system:String x:Key="smartpitch.take.delete">Delete take</system:String>
+  <system:String x:Key="smartpitch.take.use">Use for entire part</system:String>
+  <system:String x:Key="smartpitch.take.selection">Use for selection</system:String>
+  <system:String x:Key="smartpitch.take.hint">The check marks the active take. Applying a selection creates a new take. Original keeps only your own edits. You can undo each change.</system:String>
+  <system:String x:Key="smartpitch.take.new">Create take</system:String>
+  <system:String x:Key="smartpitch.take.retake">Retake selection</system:String>
+  <system:String x:Key="smartpitch.take.stale">Takes changed. Reopen Smart Pitch to refresh the list.</system:String>
   <system:String x:Key="smartpitch.expression">Expression</system:String>
   <system:String x:Key="smartpitch.vibrato1">Tail vibrato</system:String>
   <system:String x:Key="smartpitch.vibrato2">Tail boost</system:String>
@@ -904,7 +919,7 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="smartpitch.seed">Random seed</system:String>
   <system:String x:Key="smartpitch.seed.invalid">Enter a whole number from 0 to 2147483647.</system:String>
   <system:String x:Key="smartpitch.correction">Pitch correction</system:String>
-  <system:String x:Key="smartpitch.replace">Replace existing pitch curves</system:String>
+  <system:String x:Key="smartpitch.replace">Include notes with hand-drawn pitch</system:String>
   <system:String x:Key="smartpitch.generating">Generating pitch…</system:String>
   <system:String x:Key="smartpitch.generate">Generate</system:String>
   <system:String x:Key="prefs.appearance.showghostnotes">Show other tracks' notes on piano roll</system:String>

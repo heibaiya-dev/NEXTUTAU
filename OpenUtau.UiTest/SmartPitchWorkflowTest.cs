@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -32,7 +33,7 @@ namespace OpenUtau.UiTest {
             project.parts.Add(part);
             var dialog = new SmartPitchDialog(project, part, part.notes.ToArray());
             const string correctionText = "\u542F\u7528\u97F3\u9AD8\u8865\u6B63";
-            const string replaceText = "\u8986\u76D6\u5DF2\u6709\u97F3\u9AD8\u7EBF";
+            const string replaceText = "包含手绘音高的音符";
             dialog.Resources["smartpitch.title"] = "\u667A\u80FD\u97F3\u9AD8\u7EBF";
             dialog.Resources["smartpitch.correction"] = correctionText;
             dialog.Resources["smartpitch.replace"] = replaceText;
@@ -280,6 +281,196 @@ namespace OpenUtau.UiTest {
         });
 
         [Fact]
+        public void SingingDraftCommitAndTakeSwitchPreserveControlsOnReload() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var project = Expr.Create();
+            var part = new UVoicePart { trackNo = 0, name = "Verse", Duration = 1920 };
+            part.notes.Add(project.CreateNote(60, 0, 480));
+            part.notes.Add(project.CreateNote(62, 480, 480));
+            project.parts.Add(part);
+            var dm = DocManager.Inst;
+            dm.ExecuteCmd(new LoadProjectNotification(project));
+            project.tracks[0].RendererSettings.Renderer = new WorldlineRenderer(10);
+            var manual = new UCurve(project.expressions[Expr.PITD]) { xs = [0, 235, 479], ys = [0, 29, 0] };
+            part.curves.Add(manual);
+            var notes = part.notes.ToArray();
+            var settings = new SmartPitchSettings(Seed: 180, ReplaceExisting: true);
+            Assert.True(SmartPitch.Prepare(project, part, notes, settings).Generate().Apply().Ok);
+            var initial = new SingingSession(project, part, notes);
+            initial.AddAnchor(235, 85);
+            var stale = new SingingSession(project, part, notes);
+            stale.AddAnchor(235, -44);
+            initial.SetPad(-30, 85);
+            initial.CopyStyleToSelection();
+            Assert.Single(part.maskedCurves);
+            var p = initial.Preview().Points.Single(sample => sample.Tick == 235);
+            Assert.Equal(85f, p.Guided, 2);
+            Assert.Equal(114f, p.WithManual, 2);
+            Assert.True(initial.Apply().Ok);
+            Assert.False(stale.Apply().Ok);
+            dm.Undo();
+            Assert.Single(part.maskedCurves);
+            dm.Redo();
+            Assert.True(PitchTakes.Select(part, 0).Ok);
+            var switched = new SingingSession(project, part, notes);
+            Assert.Equal(85, Assert.Single(switched.Anchors).Cents);
+            Assert.Equal(114f, switched.Preview().Points.Single(sample => sample.Tick == 235).WithManual, 2);
+            Assert.Same(manual, Assert.Single(part.curves));
+            string path = Path.Combine(Path.GetTempPath(), $"singing-controls-{Guid.NewGuid():N}.ustx");
+            try {
+                project.ustxVersion = Expr.kUstxVersion;
+                project.BeforeSave();
+                try { File.WriteAllText(path, Yaml.DefaultSerializer.Serialize(project)); }
+                finally { project.AfterSave(); }
+                var reopened = Expr.Load(path);
+                var voice = Assert.IsType<UVoicePart>(Assert.Single(reopened.parts));
+                var restored = new SingingSession(reopened, voice, voice.notes.ToArray());
+                Assert.Equal(new SingingAnchor(235, 85), Assert.Single(restored.Anchors));
+                Assert.Equal(-30, restored.Precision);
+                Assert.Equal(85, restored.Energy);
+                restored.Index = 1;
+                Assert.Empty(restored.Anchors);
+                Assert.Equal(-30, restored.Precision);
+                Assert.Equal(85, restored.Energy);
+                Assert.True(PitchTakes.List(voice)[0].Active);
+            } finally { File.Delete(path); }
+        });
+
+        [Fact]
+        public void SingingDialogEditsLocallyAndCancelLeavesNoCurves() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var project = Expr.Create();
+            var part = new UVoicePart { trackNo = 0, name = "Chorus", Duration = 1920 };
+            part.notes.Add(project.CreateNote(60, 0, 480));
+            part.notes.Add(project.CreateNote(62, 480, 480));
+            project.parts.Add(part);
+            DocManager.Inst.ExecuteCmd(new LoadProjectNotification(project));
+            project.tracks[0].RendererSettings.Renderer = new WorldlineRenderer(10);
+            var owner = new Window();
+            var dialog = new SingingDialog(project, part, part.notes.ToArray(), false, () => true);
+            try {
+                owner.Show();
+                var completion = dialog.ShowDialog<bool>(owner);
+                HeadlessUi.Flush();
+                var editor = dialog.FindControl<SingingEditor>("ControlsEditor")!;
+                var session = editor.Session!;
+                var apply = dialog.FindControl<Button>("ApplySinging")!;
+                Assert.False(apply.IsEnabled);
+                var surface = editor.FindControl<SingingPitchSurface>("AnchorPlot")!;
+                var center = surface.TranslatePoint(new Point(surface.Bounds.Width / 2, surface.Bounds.Height / 2), dialog)!.Value;
+                dialog.MouseDown(center, Avalonia.Input.MouseButton.Left);
+                dialog.MouseMove(center + new Vector(12, -20), Avalonia.Input.RawInputModifiers.LeftMouseButton);
+                dialog.MouseUp(center + new Vector(12, -20), Avalonia.Input.MouseButton.Left);
+                HeadlessUi.Flush();
+                Assert.True(Assert.Single(session.Anchors).Cents > 0);
+                Assert.True(apply.IsEnabled);
+                session.SetPad(70, 42);
+                editor.FindControl<Button>("CopyStyleButton")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(2, session.ChangedNotes);
+                HeadlessUi.Flush();
+                HeadlessUi.SaveScreenshot(dialog, "SingingControls");
+                dialog.FindControl<Button>("Dismiss")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                HeadlessUi.Flush();
+                Assert.True(completion.IsCompletedSuccessfully && !completion.GetAwaiter().GetResult());
+                Assert.Empty(part.maskedCurves);
+                Assert.Empty(part.curves);
+            } finally { dialog.Close(); owner.Close(); }
+        });
+
+        [Fact]
+        public void TakesSwitchMergeDeleteUndoAndRoundTripWithoutReplacingPitd() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var project = Expr.Create();
+            var part = new UVoicePart { trackNo = 0, name = "Verse", Duration = 1920 };
+            for (int i = 0; i < 3; i++) part.notes.Add(project.CreateNote(60 + i, 480 * i, 480));
+            project.parts.Add(part);
+            DocManager.Inst.ExecuteCmd(new LoadProjectNotification(project));
+            var notes = part.notes.ToArray();
+            var pitd = new UCurve(project.expressions[Expr.PITD]) { xs = [0, 350, 460], ys = [0, 27, 0] };
+            part.curves.Add(pitd);
+            SmartPitch.Result Generate(SmartPitchSettings preset, int seed) {
+                project.tracks[0].RendererSettings.Renderer = new WorldlineRenderer(10);
+                return SmartPitch.Prepare(project, part, notes, preset with { Seed = seed, ReplaceExisting = true }).Generate();
+            }
+            int Active() => PitchTakes.List(part).Single(t => t.Active).Id;
+            Assert.True(Generate(SmartPitchSettings.Gentle, 7).Apply().Ok);
+            var early = part.maskedCurves[0].ToSteps();
+            Assert.True(Generate(SmartPitchSettings.Strong, 19).Apply().Ok);
+            var late = part.maskedCurves[1].ToSteps();
+            var pending = Generate(SmartPitchSettings.Natural, 91);
+            Assert.Equal(2, Active());
+            Assert.False(PitchTakes.Delete(part, 0).Ok);
+            Assert.False(PitchTakes.Select(part, 27).Ok);
+            var owner = new Window();
+            owner.Show();
+            void Use(int index, string action) {
+                project.tracks[0].RendererSettings.Renderer = new WorldlineRenderer(10);
+                var dialog = new SmartPitchDialog(project, part, [notes[1]]);
+                try {
+                    var completion = dialog.ShowDialog<bool>(owner);
+                    HeadlessUi.Flush();
+                    var list = dialog.FindControl<ComboBox>("VersionBox")!;
+                    Assert.True(list.IsEffectivelyVisible);
+                    Assert.Equal(Active(), PitchTakes.List(part)[list.SelectedIndex].Id);
+                    int current = Active();
+                    list.SelectedIndex = index;
+                    HeadlessUi.Flush();
+                    Assert.Equal(current, Active());
+                    if (index == 0) Assert.False(dialog.FindControl<Button>("DeleteVersion")!.IsEnabled);
+                    var button = dialog.FindControl<Button>(action)!;
+                    Assert.True(button.IsEnabled && button.IsEffectivelyVisible);
+                    if (action == "UseSelection") {
+                        var whole = dialog.FindControl<Button>("UseVersion")!;
+                        Assert.True(whole.Bounds.Right <= button.Bounds.Left);
+                        AssertVerticallyInside(button, dialog);
+                        HeadlessUi.SaveScreenshot(dialog, "PitchTakes");
+                    }
+                    button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                    HeadlessUi.Flush();
+                    Assert.True(completion.IsCompleted && completion.GetAwaiter().GetResult());
+                    Assert.Same(pitd, Assert.Single(part.curves));
+                } finally { dialog.Close(); }
+            }
+            try {
+                Use(1, "UseSelection");
+                Assert.Equal(3, Active());
+                var combined = part.maskedCurves[2].ToSteps();
+                Assert.Contains(early, p => p.Key is > 480 and < 960 && p.Value != late[p.Key]);
+                foreach (var (tick, value) in combined)
+                    Assert.Equal(tick is > 480 and < 960 ? early[tick] : late[tick], value);
+                Assert.False(pending.Apply().Ok);
+                Use(0, "UseVersion");
+                Assert.Equal(0, Active());
+                Use(1, "UseVersion");
+                Assert.Equal(1, Active());
+                Use(1, "DeleteVersion");
+                Assert.Equal(0, Active());
+                Assert.DoesNotContain(PitchTakes.List(part), t => t.Id == 1);
+                DocManager.Inst.Undo();
+                Assert.Equal(1, Active());
+                DocManager.Inst.Redo();
+                Assert.Equal(0, Active());
+                DocManager.Inst.Undo();
+                Assert.Equal(1, Active());
+            } finally { owner.Close(); }
+            string path = Path.Combine(Path.GetTempPath(), $"nextutau-pitch-{Guid.NewGuid():N}.ustx");
+            try {
+                project.ustxVersion = Expr.kUstxVersion;
+                project.BeforeSave();
+                try { File.WriteAllText(path, Yaml.DefaultSerializer.Serialize(project)); }
+                finally { project.AfterSave(); }
+                var loaded = Expr.Load(path);
+                var saved = Assert.IsType<UVoicePart>(Assert.Single(loaded.parts));
+                Assert.Equal(PitchTakes.List(part), PitchTakes.List(saved));
+                Assert.Equal(3, saved.maskedCurves.Count);
+                Assert.Equal(27, Assert.Single(saved.curves).Sample(350));
+                Assert.Equal(early, saved.maskedCurves[0].ToSteps());
+                Assert.Equal(late, saved.maskedCurves[1].ToSteps());
+                Assert.Equal(part.maskedCurves[2].ToSteps(), saved.maskedCurves[2].ToSteps());
+            } finally { File.Delete(path); }
+        });
+
+        [Fact]
         public void DialogAndAgentGenerateTheSameSeededCurveAndCanUndo() => HeadlessUi.Run(() => {
             MainWindowTest.InitCore();
             var project = Expr.Create();
@@ -310,13 +501,15 @@ namespace OpenUtau.UiTest {
             Assert.True(result.Ok, result.Summary);
             using var resultDetail = JsonDocument.Parse(result.Detail!);
             Assert.Equal(123456, resultDetail.RootElement.GetProperty("seed").GetInt32());
-            var curve = Assert.Single(part.curves);
-            Assert.Contains(curve.ys, y => y != 0 && y != 37);
-            Assert.Equal(37, curve.Sample(2000));
-            var expectedX = curve.xs.ToArray();
-            var expectedY = curve.ys.ToArray();
+            Assert.Same(before, Assert.Single(part.curves));
+            var curve = Assert.Single(part.maskedCurves);
+            Assert.Contains(curve.runs.SelectMany(run => run.ys), y => y != 0 && y != 37);
+            Assert.False(curve.TrySample(2000, out _));
+            Assert.Equal(37, before.Sample(2000));
+            var expected = curve.ToSteps().ToArray();
             DocManager.Inst.Undo();
             Assert.Same(before, Assert.Single(part.curves));
+            Assert.Empty(part.maskedCurves);
 
             // Undo revalidates singerless tracks and may select a preference-dependent fallback.
             project.tracks[0].RendererSettings.Renderer = new WorldlineRenderer(10);
@@ -336,10 +529,11 @@ namespace OpenUtau.UiTest {
                 generate.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
                 Assert.True(SpinWait.SpinUntil(() => { HeadlessUi.Flush(); return completion.IsCompleted; }, TimeSpan.FromSeconds(5)));
                 Assert.True(completion.GetAwaiter().GetResult());
-                Assert.Equal(expectedX, Assert.Single(part.curves).xs);
-                Assert.Equal(expectedY, Assert.Single(part.curves).ys);
+                Assert.Equal(expected, Assert.Single(part.maskedCurves).ToSteps().ToArray());
+                Assert.Same(before, Assert.Single(part.curves));
                 DocManager.Inst.Undo();
                 Assert.Same(before, Assert.Single(part.curves));
+                Assert.Empty(part.maskedCurves);
             } finally { dialog.Close(); owner.Close(); }
         });
     }

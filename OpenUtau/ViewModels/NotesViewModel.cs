@@ -1703,6 +1703,8 @@ namespace OpenUtau.App.ViewModels {
             if (track.RendererSettings.Renderer == null) {
                 return true;
             }
+            if (expKey == Core.Format.Ustx.TENC && Core.Editing.PitchCapabilities.UsesExternalResampler(track))
+                return false;
             if (track.TryGetExpDescriptor(Project, expKey, out var descriptor)) {
                 // Masked curves are for expression graphs, which read them whatever the renderer.
                 return descriptor.type == UExpressionType.MaskedCurve
@@ -2110,6 +2112,11 @@ namespace OpenUtau.App.ViewModels {
             LivePitchNormal = mode == LivePitchMode.Normal;
             LivePitchSuperFast = mode == LivePitchMode.SuperFast;
             Preferences.Default.RealTimePitchMode = (int)mode;
+            if (mode != LivePitchMode.Off && Part != null && (uint)Part.trackNo < (uint)Project.tracks.Count &&
+                Core.Editing.PitchCapabilities.For(Project, Project.tracks[Part.trackNo]).ClassicPreview) {
+                ShowPitch = true;
+                ShowFinalPitch = true;
+            }
             Preferences.Save();
             livePitchSyncing = false;
         }

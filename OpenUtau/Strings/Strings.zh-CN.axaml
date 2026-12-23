@@ -622,6 +622,8 @@ OpenUtau 是一个开源项目, 旨在为 UTAU 用户社区提供现代的用户
   <system:String x:Key="pianoroll.tool.drawpitch">自由绘制工具 (Shift + 1)
     左键绘制
     右键重置
+    Alt + 左键添加或拖动音高锚点
+    Alt + 右键删除锚点，Esc 取消拖动
     按住 Ctrl 选择</system:String>
   <system:String x:Key="pianoroll.tool.eraser">橡皮工具 (3)</system:String>
   <system:String x:Key="pianoroll.tool.knife">分割工具 (4)</system:String>
@@ -684,6 +686,11 @@ OpenUtau 是一个开源项目, 旨在为 UTAU 用户社区提供现代的用户
   <system:String x:Key="window.caption.restore">还原窗口</system:String>
   <system:String x:Key="window.caption.close">关闭窗口</system:String>
   <system:String x:Key="smartpitch.menu">智能音高线…</system:String>
+  <system:String x:Key="singing.menu">演唱控制 · 音高锚点与风格…</system:String>
+  <system:String x:Key="singing.title">演唱控制 · 音高锚点与风格</system:String>
+  <system:String x:Key="singing.edited">已调整 {0} 个音符 · 可一次撤销</system:String>
+  <system:String x:Key="singing.draft">应用后生效，切换音高版本时保留</system:String>
+  <system:String x:Key="singing.stale">选区已变化，请重新打开演唱控制。</system:String>
   <system:String x:Key="smartpitch.title">智能音高线</system:String>
   <system:String x:Key="smarttension.menu">智能张力曲线…</system:String>
   <system:String x:Key="smarttension.title">智能张力曲线</system:String>
@@ -695,7 +702,7 @@ OpenUtau 是一个开源项目, 旨在为 UTAU 用户社区提供现代的用户
   <system:String x:Key="retake.timing">时值</system:String>
   <system:String x:Key="retake.pronunciation">发音</system:String>
   <system:String x:Key="retake.all">重录全部</system:String>
-  <system:String x:Key="retake.pitch.hint">重新生成起音、换音和尾颤，保留谱面音高。</system:String>
+  <system:String x:Key="retake.pitch.hint">起音、换音和尾颤会保存为新音高版本。保留手绘音高，可在智能音高线里换回原版。</system:String>
   <system:String x:Key="retake.timbre.hint">改变张力与气声，保留原音高走向。</system:String>
   <system:String x:Key="retake.timing.hint">微调音素进入的时机。谱面音符的位置和时长保持不变。</system:String>
   <system:String x:Key="retake.pronunciation.hint">调整咬字速度，读音只接受声库支持的音素别名。歌词不变。</system:String>
@@ -728,13 +735,21 @@ OpenUtau 是一个开源项目, 旨在为 UTAU 用户社区提供现代的用户
   <system:String x:Key="smartpitch.preview.caption">音高偏移预览</system:String>
   <system:String x:Key="smartpitch.graph.disconnected">这条轨道的音高输出未接入 PITD。请在表情图中连接 PITD，才能听到变化。</system:String>
   <system:String x:Key="smartpitch.graph.override">目标范围内有 PITO 覆盖音高。播放时表情图可能优先使用它。</system:String>
-  <system:String x:Key="smartpitch.preview.note">第 {0} 个音符 · 音高偏移</system:String>
+  <system:String x:Key="smartpitch.preview.note">第 {0} 个音符 · 新版偏移预览</system:String>
   <system:String x:Key="smartpitch.preview.excerpt">第 {0} 个音符 · 起音预览</system:String>
   <system:String x:Key="smartpitch.preview.peak">峰值 {0} 音分</system:String>
   <system:String x:Key="smartpitch.preview.next">下一音</system:String>
-  <system:String x:Key="smartpitch.preview.protected">可用音符都已有曲线。勾选「覆盖已有音高线」可先预览，点击「生成」才会替换。</system:String>
+  <system:String x:Key="smartpitch.preview.protected">选中的音符已有手绘音高。勾选「包含手绘音高的音符」即可预览叠加效果。</system:String>
   <system:String x:Key="smartpitch.preview.empty">没有可预览的音符，请检查音符是否重叠或超出片段。</system:String>
-  <system:String x:Key="smartpitch.replace.hint">生成后会替换目标音符内的手绘音高线，可一次撤销。</system:String>
+  <system:String x:Key="smartpitch.replace.hint">新版本与手绘音高叠加，保留原有 PITD。选区外沿用当前版本。</system:String>
+  <system:String x:Key="smartpitch.take.label">音高版本</system:String>
+  <system:String x:Key="smartpitch.take.delete">删除版本</system:String>
+  <system:String x:Key="smartpitch.take.use">切换整个片段</system:String>
+  <system:String x:Key="smartpitch.take.selection">仅用在选中音符</system:String>
+  <system:String x:Key="smartpitch.take.hint">✓ 表示当前版本。只替换选区会另存为新版。选择「原曲线」可停用生成的音高。</system:String>
+  <system:String x:Key="smartpitch.take.new">生成新版本</system:String>
+  <system:String x:Key="smartpitch.take.retake">重录选中音符</system:String>
+  <system:String x:Key="smartpitch.take.stale">版本列表已变化，请重新打开智能音高线。</system:String>
   <system:String x:Key="smartpitch.expression">表现力</system:String>
   <system:String x:Key="smartpitch.vibrato1">尾颤深度</system:String>
   <system:String x:Key="smartpitch.vibrato2">尾颤加强</system:String>
@@ -744,7 +759,7 @@ OpenUtau 是一个开源项目, 旨在为 UTAU 用户社区提供现代的用户
   <system:String x:Key="smartpitch.seed">随机种子</system:String>
   <system:String x:Key="smartpitch.seed.invalid">请输入 0 到 2147483647 之间的整数。</system:String>
   <system:String x:Key="smartpitch.correction">启用音高补正</system:String>
-  <system:String x:Key="smartpitch.replace">覆盖已有音高线</system:String>
+  <system:String x:Key="smartpitch.replace">包含手绘音高的音符</system:String>
   <system:String x:Key="smartpitch.generating">正在生成音高…</system:String>
   <system:String x:Key="smartpitch.generate">生成</system:String>
   <system:String x:Key="prefs.appearance.showghostnotes">在钢琴窗上显示其他音轨的音符</system:String>

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
@@ -20,12 +21,14 @@ namespace OpenUtau.App.Views {
         private SmartTension? tensionJob;
         private int previewIndex;
         private bool changingPreset;
+        private readonly IReadOnlyList<PitchTakeInfo> versions;
 
         public SmartPitchDialog(UProject project, UVoicePart part, IReadOnlyCollection<UNote> notes, bool tension = false) {
             this.project = project;
             this.part = part;
             this.notes = notes;
             this.tension = tension;
+            versions = tension ? [] : PitchTakes.List(part);
             InitializeComponent();
             DialogCaption.Attach(this, closeOnly: true);
             Seed.Text = SmartPitch.NewSeed().ToString(CultureInfo.InvariantCulture);
@@ -50,7 +53,25 @@ namespace OpenUtau.App.Views {
                 foreach (var slider in new[] { TensionStrength, TensionBias, TensionAttack, TensionRelease })
                     slider.ValueChanged += (_, _) => RefreshPreview();
                 SetTension(SmartTensionSettings.Natural);
-            } else SetPreset(SmartPitchSettings.Natural);
+            } else {
+                bool subset = notes.Count < part.notes.Count;
+                GenerateButton.Content = ThemeManager.GetString(subset ? "smartpitch.take.retake" : "smartpitch.take.new");
+                if (versions.Count > 1) {
+                    bool zh = Core.Util.Preferences.Default.Language?.StartsWith("zh", StringComparison.OrdinalIgnoreCase) == true;
+                    VersionPanel.IsVisible = true;
+                    VersionBox.ItemsSource = versions.Select(v => v.Label(zh) + (v.Active ? "  ✓" : "")).ToArray();
+                    VersionBox.SelectionChanged += (_, _) => {
+                        int i = VersionBox.SelectedIndex;
+                        bool valid = (uint)i < (uint)versions.Count;
+                        DeleteVersion.IsEnabled = valid && versions[i].Id != 0;
+                        UseVersion.IsEnabled = UseSelection.IsEnabled = valid && !versions[i].Active;
+                    };
+                    UseSelection.IsVisible = subset;
+                    if (!subset) Grid.SetColumnSpan(UseVersion, 2);
+                    VersionBox.SelectedIndex = versions.Select((v, i) => v.Active ? i : -1).FirstOrDefault(i => i >= 0);
+                }
+                SetPreset(SmartPitchSettings.Natural);
+            }
             Opened += (_, _) => {
                 var screen = Screens.ScreenFromWindow(Owner ?? this) ?? Screens.Primary;
                 if (screen != null) {
@@ -58,6 +79,20 @@ namespace OpenUtau.App.Views {
                 }
             };
             Closing += (_, _) => active?.Cancel();
+        }
+
+        private void OnVersion(object? sender, RoutedEventArgs e) {
+            if (active != null || (uint)VersionBox.SelectedIndex >= (uint)versions.Count) return;
+            if (!versions.SequenceEqual(PitchTakes.List(part))) {
+                ShowStatus(ThemeManager.GetString("smartpitch.take.stale"));
+                return;
+            }
+            int id = versions[VersionBox.SelectedIndex].Id;
+            var result = sender == DeleteVersion ? PitchTakes.Delete(part, id)
+                : sender == UseSelection ? PitchTakes.ApplyToSelection(part, id, notes)
+                : PitchTakes.Select(part, id);
+            if (!result.Ok || versions.SequenceEqual(PitchTakes.List(part))) ShowStatus(result.Summary);
+            else Close(true);
         }
 
         private void OnCancel(object? sender, RoutedEventArgs e) => Close(false);
@@ -191,7 +226,7 @@ namespace OpenUtau.App.Views {
             using var cancel = new CancellationTokenSource();
             active = cancel;
             Status.IsVisible = false;
-            NextNote.IsEnabled = PitchSettings.IsEnabled = GenerateButton.IsEnabled = false;
+            VersionPanel.IsEnabled = NextNote.IsEnabled = PitchSettings.IsEnabled = GenerateButton.IsEnabled = false;
             PitchProgress.Value = 0;
             GenerationProgress.IsVisible = true;
             try {
@@ -227,7 +262,7 @@ namespace OpenUtau.App.Views {
                 active = null;
                 if (IsVisible) {
                     GenerationProgress.IsVisible = false;
-                    NextNote.IsEnabled = PitchSettings.IsEnabled = true;
+                    VersionPanel.IsEnabled = NextNote.IsEnabled = PitchSettings.IsEnabled = true;
                     GenerateButton.IsEnabled = !tension || PreviewPlot.IsVisible && TensionStrength.Value > 0;
                 }
             }

@@ -171,6 +171,10 @@ namespace OpenUtau.App.ViewModels {
             if (IsDiffSingerTrack(trackNo)) {
                 return project.tracks[trackNo].GetSupportedExps(project);
             }
+            if ((uint)trackNo < (uint)project.tracks.Count &&
+                Core.Editing.PitchCapabilities.UsesExternalResampler(project.tracks[trackNo])) {
+                return project.expressions.Values.Where(d => d.abbr != Core.Format.Ustx.TENC);
+            }
             return project.expressions.Values;
         }
 

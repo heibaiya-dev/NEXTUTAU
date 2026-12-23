@@ -1,0 +1,32 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:OpenUtau.App.Views" xmlns:c="using:OpenUtau.App.Controls"
+        x:Class="OpenUtau.App.Views.SingingDialog" Title="{DynamicResource singing.title}"
+        Width="518" MinWidth="350" MaxWidth="880" SizeToContent="Height" WindowStartupLocation="CenterOwner"
+        CanMaximize="False" CanMinimize="False" Background="{DynamicResource WorkspaceCanvasBrush}">
+  <Grid RowDefinitions="Auto,*,Auto" Margin="{Binding $parent[Window].WindowDecorationMargin}">
+    <Border Classes="appTopBar" Background="{DynamicResource WorkspaceCardBrush}"
+            IsVisible="{Binding #DialogCaption.IsVisible}">
+      <views:IntegratedWindowCaption Name="DialogCaption"/>
+    </Border>
+    <!-- 编辑区可滚动，窄屏或高缩放下确认按钮仍然在窗口内。 -->
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="18,12,18,14" Spacing="10">
+        <TextBlock Name="ScopeLabel" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <c:SingingEditor Name="ControlsEditor"/>
+      </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="2" Padding="18,10,18,14" BorderThickness="0,1,0,0"
+            BorderBrush="{DynamicResource FluentControlStrokeBrush}">
+      <StackPanel Spacing="8">
+        <TextBlock Name="Status" IsVisible="False" TextWrapping="Wrap"/>
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+          <TextBlock Name="Changes" VerticalAlignment="Center" FontSize="12" TextWrapping="Wrap"
+                     Foreground="{DynamicResource ForegroundBrushSecondary}"/>
+          <Button Grid.Column="1" Name="Dismiss" MinWidth="76" Content="{DynamicResource button.cancel}" IsCancel="True" Click="OnDismiss"/>
+          <Button Grid.Column="2" Name="ApplySinging" MinWidth="84" Classes="dialogPrimary" IsEnabled="False"
+                  Content="{DynamicResource button.apply}" Click="OnApply"/>
+        </Grid>
+      </StackPanel>
+    </Border>
+  </Grid>
+</Window>

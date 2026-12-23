@@ -175,8 +175,8 @@ You can still open it. Unknown fields from the newer format may be ignored, and 
   <system:String x:Key="pianoroll.toggle.finalpitch">View Final Pitch to Render</system:String>
   <system:String x:Key="pianoroll.toggle.fullscreen">Expand piano roll in window</system:String>
   <system:String x:Key="pianoroll.toggle.keyscale">Show key scale</system:String>
-  <system:String x:Key="pianoroll.toggle.livepitch">Live Pitch (DiffSinger)</system:String>
-  <system:String x:Key="pianoroll.toggle.livepitch.fast">Live Pitch Turbo (DiffSinger)</system:String>
+  <system:String x:Key="pianoroll.toggle.livepitch">Live Pitch · Classic preview or DiffSinger generation</system:String>
+  <system:String x:Key="pianoroll.toggle.livepitch.fast">Live Pitch · Classic preview or fast DiffSinger generation</system:String>
   <system:String x:Key="pianoroll.toggle.noteparams">View Note Parameters</system:String>
   <system:String x:Key="pianoroll.toggle.phoneme">View Phonemes</system:String>
   <system:String x:Key="pianoroll.toggle.pitch">View Pitch Bend</system:String>
@@ -189,6 +189,8 @@ You can still open it. Unknown fields from the newer format may be ignored, and 
   <system:String x:Key="pianoroll.tool.drawpitch">Draw Pitch Tool (4)
     Left click to draw
     Right click to reset
+    Alt + left click to add or drag a pitch target
+    Alt + right click to remove a target. Esc cancels dragging.
     Hold Ctrl to select</system:String>
   <system:String x:Key="pianoroll.tool.drawvocoderpitch">Draw Vocoder Pitch (DiffSinger)
     Left click to draw

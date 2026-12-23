@@ -8,7 +8,27 @@ using Serilog;
 
 namespace OpenUtau.App.Views {
     public partial class MainWindow {
+        const string CanaryV5Notice = "将暂时移除接入野狗 API 的大模型服务，已有充值不影响，余额用完后将无法再次使用，正在与模型提供方协商";
         bool showingGuide;
+
+        /// <summary>更新到新版本后先弹出公告，再按需显示首次使用教程。</summary>
+        internal void ShowStartupNotices() {
+            Dispatcher.UIThread.Post(async () => {
+                await ShowUpdateNoticeAsync();
+                ShowFirstRunGuide();
+            }, DispatcherPriority.Background);
+        }
+
+        async Task ShowUpdateNoticeAsync() {
+            if (Preferences.Default.CanaryV5NoticeShown) return;
+            try {
+                await MessageBox.Show(this, CanaryV5Notice, "NEXTUTAU · CanaryV5 更新提示", MessageBox.MessageBoxButtons.Ok);
+                Preferences.Default.CanaryV5NoticeShown = true;
+                Preferences.Save();
+            } catch (Exception e) {
+                Log.Error(e, "Could not show the update notice");
+            }
+        }
 
         internal void ShowFirstRunGuide() {
             // A recovery or a project opened from the file manager takes priority.

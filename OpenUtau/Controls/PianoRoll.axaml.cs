@@ -1579,6 +1579,7 @@ namespace OpenUtau.App.Controls {
         }
 
         public void NotesCanvasPointerPressed(object sender, PointerPressedEventArgs args) {
+            if (NotesCanvas.IsSingingDrag) { args.Handled = true; return; }
             // A keyboard split is in progress (key held): ignore mouse clicks so the
             // current tool does not trigger a second action by accident
             if (keyboardSplitState != null) {
@@ -1605,6 +1606,13 @@ namespace OpenUtau.App.Controls {
                 } else {
                     return;
                 }
+            }
+            if (args.KeyModifiers == KeyModifiers.Alt && ViewModel.EditTool.CurrentTool == EditTools.DrawPitchTool &&
+                (point.Properties.IsLeftButtonPressed || point.Properties.IsRightButtonPressed)) {
+                args.PreventGestureRecognition();
+                NotesCanvas.BeginSingingDrag(ViewModel.NotesViewModel, point);
+                args.Handled = true;
+                return;
             }
             // Gestures with modifiers work on the open part, as selecting more of its notes.
             bool pitchPointTool = ViewModel.EditTool.CurrentTool == EditTools.PitchPointTool;
@@ -1839,6 +1847,10 @@ namespace OpenUtau.App.Controls {
                             InputGesture = KeyTranslator.GetGesture("DeleteNotes"),
                         });
                         AddConversationMenuItem();
+                        ViewModel.NotesContextMenuItems.Add(new MenuItemViewModel() {
+                            Header = ThemeManager.GetString("singing.menu"),
+                            Command = ReactiveCommand.CreateFromTask(EditSingingAsync),
+                        });
                         if (ViewModel.NotesViewModel.Selection.Count > 1) {
                             ViewModel.NotesContextMenuItems.Add(new MenuItemViewModel() {
                                 Header = ThemeManager.GetString("context.note.merge"),
@@ -1931,6 +1943,10 @@ namespace OpenUtau.App.Controls {
             lastNotesCanvas = control;
             lastNotesCanvasPoint = point.Position;
             args.Handled = true;
+            if (NotesCanvas.IsSingingDrag) {
+                NotesCanvas.MoveSingingDrag(ViewModel.NotesViewModel, args.Pointer, point.Position);
+                return;
+            }
             if (ValueTipCanvas != null) {
                 valueTipPointerPosition = args.GetCurrentPoint(ValueTipCanvas!).Position;
             }
@@ -1992,6 +2008,12 @@ namespace OpenUtau.App.Controls {
         }
 
         public void NotesCanvasPointerReleased(object sender, PointerReleasedEventArgs args) {
+            if (NotesCanvas.IsSingingDrag) {
+                if (args.InitialPressMouseButton == MouseButton.Left)
+                    NotesCanvas.EndSingingDrag(ViewModel.NotesViewModel, args.Pointer, args.GetPosition(NotesCanvas));
+                args.Handled = true;
+                return;
+            }
             if (editState == null) {
                 return;
             }
@@ -2029,6 +2051,11 @@ namespace OpenUtau.App.Controls {
         }
 
         public void NotesCanvasDoubleTapped(object sender, TappedEventArgs args) {
+            if (NotesCanvas.IsSingingDrag ||
+                args.KeyModifiers == KeyModifiers.Alt && ViewModel.EditTool.CurrentTool == EditTools.DrawPitchTool) {
+                args.Handled = true;
+                return;
+            }
             if (!(sender is Control control)) {
                 return;
             }
@@ -2520,6 +2547,11 @@ namespace OpenUtau.App.Controls {
         #endregion
 
         void OnKeyDown(object? sender, KeyEventArgs args) {
+            if (NotesCanvas.IsSingingDrag && args.Key == Key.Escape) {
+                NotesCanvas.CancelSingingDrag();
+                args.Handled = true;
+                return;
+            }
             var notesVm = ViewModel.NotesViewModel;
             if (notesVm.Part == null) {
                 args.Handled = false;

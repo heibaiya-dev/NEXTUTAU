@@ -21,7 +21,7 @@ using OpenUtau.Core.Util;
 using ReactiveUI;
 
 namespace OpenUtau.App.Controls {
-    class NotesCanvas : Control {
+    partial class NotesCanvas : Control {
         internal NotesViewModel? EditorNotes { get; set; }
         // Recent Agent edits are a view-local overlay. They never set UNote.Selected, change
         // the playback highlight or mark notes from another part drawn in the same viewport.
@@ -313,6 +313,8 @@ namespace OpenUtau.App.Controls {
             hoverTimer.Tick += (_, _) => UpdateHoverGlow();
 
             this.WhenAnyValue(x => x.Part).Subscribe(_ => {
+                CancelSingingDrag();
+                singingTargets.Clear();
                 if (trackedPart != null && trackedPart != Part) HighlightEdits(null, []);
                 ResetAnimations();
                 RefreshGhostNotes();
@@ -323,6 +325,8 @@ namespace OpenUtau.App.Controls {
             if (editorVisible == visible) return;
             editorVisible = visible;
             if (!visible) {
+                CancelSingingDrag();
+                singingTargets.Clear();
                 subscriptions.Clear();
                 ResetAnimations();
                 partsOnOtherTracks.Clear();
@@ -750,6 +754,8 @@ namespace OpenUtau.App.Controls {
                         }
                     }
                 }
+                if ((ShowFinalPitch && !hidePitch && pitchFocusDim) || IsSingingDrag)
+                    RenderSingingTargets(viewModel, context, leftTick, rightTick);
                 // Draw last so pitch editing's dimmed layer cannot hide the edited block.
                 // Use the actual body bounds, including microtones and playback bounce.
                 if (trackedRects.Count > 0) {
@@ -1276,6 +1282,8 @@ namespace OpenUtau.App.Controls {
             context.DrawLine(pen, periodEnd, periodEnd + new Vector(0, height));
         }
 
+        private float[] pitchPreviewBuffer = [];
+
         private void RenderFinalPitch(
             double leftTick, double rightTick, NotesViewModel viewModel, DrawingContext context,
             double? thickness = null) {
@@ -1287,16 +1295,19 @@ namespace OpenUtau.App.Controls {
             bool hasPitch = false;
             var geometry = new StreamGeometry();
             lock (Part) {
+                var preview = viewModel.LivePitchNormal || viewModel.LivePitchSuperFast
+                    ? new ClassicPitchPreview(viewModel.Project, Part) : default;
                 using var path = geometry.Open();
                 foreach (var phrase in Part.renderPhrases) {
-                    if (phrase.position - Part.position > rightTick || phrase.end - Part.position < leftTick) {
+                    if (phrase.position - phrase.leading - Part.position > rightTick || phrase.end - Part.position < leftTick) {
                         continue;
                     }
                     int pitchStart = phrase.position - phrase.leading - Part.position;
                     int startIdx = (int)Math.Max(0, (leftTick - pitchStart) / UCurve.interval);
                     int endIdx = (int)Math.Min(phrase.pitches.Length, (rightTick - pitchStart) / UCurve.interval + 2);
                     if (endIdx - startIdx < 2) continue;
-                    AppendPitch(path, viewModel, phrase.pitches, null, pitchStart, startIdx, endIdx);
+                    var samples = preview.Read(phrase, startIdx, endIdx, ref pitchPreviewBuffer);
+                    AppendPitch(path, viewModel, samples, null, pitchStart, startIdx, endIdx);
                     hasPitch = true;
                 }
             }
@@ -1304,7 +1315,7 @@ namespace OpenUtau.App.Controls {
         }
 
         // One figure per continuous run. Flat interiors need no intermediate vertices.
-        static void AppendPitch(StreamGeometryContext path, NotesViewModel vm, float[] pitch, float[]? vocoder,
+        static void AppendPitch(StreamGeometryContext path, NotesViewModel vm, ClassicPitchPreview.Samples pitch, float[]? vocoder,
                 int start, int from, int to) {
             float Cents(int i) => pitch[i] + (vocoder == null ? 0 : vocoder[i]);
             Point At(int i, float cents) => vm.TickToneToPoint(start + i * UCurve.interval, cents / 100 - .5);
@@ -1372,7 +1383,7 @@ namespace OpenUtau.App.Controls {
                         int drawStart = runStart + 1;
                         int drawEnd = runEndExclusive - 1; // exclusive → last interior is drawEnd-1
                         if (drawEnd - drawStart >= 2) {
-                            AppendPitch(path, viewModel, phrase.pitches, phrase.vocoderPitch, pitchStart, drawStart, drawEnd);
+                            AppendPitch(path, viewModel, new(phrase.pitches), phrase.vocoderPitch, pitchStart, drawStart, drawEnd);
                             hasPitch = true;
                         }
                         runStart = -1;

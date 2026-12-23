@@ -768,6 +768,7 @@ errors.txt
 ";
             public string RecoveryPath = string.Empty;
             public bool WelcomeGuideCompleted;
+            public bool CanaryV5NoticeShown;
             public bool DetachPianoRoll = false;
 
             /// <summary>Connect DAW plugin instances as soon as they are advertised.</summary>

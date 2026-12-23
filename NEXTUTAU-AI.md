@@ -6,10 +6,9 @@
 
 首次进入首页会显示欢迎动画。点击「下一步」可以学习配置 AI 和绘制音高，点击「跳过教程，直接设置」可直接打开设置。暂时不用 AI 可以点「跳过 AI 设置」，照常进入本地模型资源页。以后从「帮助 → 新手教程与开始设置」重新打开。等待恢复的工程和从文件管理器打开的工程优先。
 
-1. **野狗 API · 官方 API 站推荐**。在「配置 AI 服务」或 Agent 面板点击「授权登录」，在系统浏览器核对权限后返回。新用户可先点「注册账号」，[注册链接](https://yegou.work/sign-up?aff=syqW)带有邀请码 `syqW`。没有可用模型时直接发送也会打开接入选项。草稿和音符引用会保留，授权后需要你再次点击发送。
-2. 授权完成后，助手自动添加可用的对话模型并选好默认型号。引导会继续到资源页。授权本身不会发送对话。发送消息或测试连接会消耗套餐或余额，应用没有单独的消费上限。
-3. 在「模型服务」展开「野狗 API」可刷新目录、添加模型或断开授权。Windows 使用系统加密保存登录凭据，也可改用个人 API Key。其他桌面系统仅在本次运行期间保持授权。其他服务可从「自定义渠道」添加。
-4. 智能音高线在本机生成，无需 AI 密钥。双击声乐片段打开钢琴卷帘，选中音符后点击「编辑 → 智能音高线…」。用「轻柔」「自然」「有力」对比第一个可处理音符的偏移和峰值。换种子会改变细节。点「生成」并试听，未选音符时作用于整个片段，默认保留已有曲线。
+1. CanaryV5 暂时移除了野狗 API 的登录与注册入口，更新后首次启动会弹出公告。已有充值不受影响，余额用完后将无法再次使用，目前正在与模型提供方协商。已保存的渠道和模型仍可在「模型服务」中查看和使用。
+2. 「配置 AI 服务」只列出已配置且可用的模型。需要新服务时，请通过「管理其他服务…」或「模型服务 → 自定义渠道」添加 OpenAI 兼容渠道；只使用本地功能时可以跳过 AI 设置。
+3. 智能音高线在本机生成，无需 AI 密钥。双击声乐片段打开钢琴卷帘，选中音符后点击「编辑 → 智能音高线…」。用「轻柔」「自然」「有力」对比第一个可处理音符的偏移和峰值。换种子会改变细节。点「生成」并试听，未选音符时作用于整个片段，默认保留已有曲线。
 
 ## 自动配置与同步
 
@@ -224,8 +223,8 @@ MCP 集成测试使用仓库内的回显服务，分别走 stdio 与本机 Strea
 
 ## 发布版本与 Windows 安装包
 
-- 本次发布使用 **CanaryV4.1**，对外完整版本为 `26.1-Aurora-CanaryV4.1`，Windows 安装包内部版本为 `26.1.0-canary.4.aurora.1`。默认版本号在 `NextUtau.Version.props`。标题栏、关于页和 Windows 文件名使用完整版本。Aurora 冬季构建使用专用图标。
-- 在安装了 Windows PowerShell 5.1 或 PowerShell 7、.NET 10 SDK 和 Velopack CLI 的 Windows 上，运行 `powershell -File scripts/build-windows-release.ps1 -Version 26.1-Aurora-CanaryV4.1`（PowerShell 7 用 `pwsh`），可生成自包含的 x64 / DirectML 安装包、便携 ZIP 和 SHA-256 校验文件。加 `-VersionOnly` 仅检查版本。
+- 本次发布使用 **CanaryV5**，对外完整版本为 `26.1-Aurora-CanaryV5`，Windows 安装包内部版本为 `26.1.0-canary.5.aurora`。默认版本号在 `NextUtau.Version.props`。标题栏、关于页和 Windows 文件名使用完整版本。Aurora 冬季构建使用专用图标。
+- 在安装了 Windows PowerShell 5.1 或 PowerShell 7、.NET 10 SDK 和 Velopack CLI 的 Windows 上，运行 `powershell -File scripts/build-windows-release.ps1 -Version 26.1-Aurora-CanaryV5`（PowerShell 7 用 `pwsh`），可生成自包含的 x64 / DirectML 安装包、便携 ZIP 和 SHA-256 校验文件。加 `-VersionOnly` 仅检查版本。
 - 默认输出到 `dist/NEXTUTAU-<版本>-win-x64/`；如果存在同名目录，新包会另存。可用 `-OutputDirectory` 指定一个尚不存在的目录。脚本不会安装程序、提交代码、移动标签或发布到 GitHub。
 
 ### 单轨区间编辑与音符引用

@@ -162,8 +162,8 @@
   <system:String x:Key="pianoroll.toggle.finalpitch">显示最终渲染音高</system:String>
   <system:String x:Key="pianoroll.toggle.fullscreen">在窗口中展开钢琴卷轴</system:String>
   <system:String x:Key="pianoroll.toggle.keyscale">显示调性音阶</system:String>
-  <system:String x:Key="pianoroll.toggle.livepitch">实时音高（DiffSinger）</system:String>
-  <system:String x:Key="pianoroll.toggle.livepitch.fast">实时音高加速（DiffSinger）</system:String>
+  <system:String x:Key="pianoroll.toggle.livepitch">实时音高 · Classic 只读预览，DiffSinger 自动生成</system:String>
+  <system:String x:Key="pianoroll.toggle.livepitch.fast">实时音高 · Classic 只读预览，DiffSinger 快速生成</system:String>
   <system:String x:Key="pianoroll.toggle.noteparams">显示音符参数</system:String>
   <system:String x:Key="pianoroll.toggle.phoneme">显示音素</system:String>
   <system:String x:Key="pianoroll.toggle.pitch">显示弯音</system:String>
@@ -176,6 +176,8 @@
   <system:String x:Key="pianoroll.tool.drawpitch">绘制音高工具 (4)
     左键绘制
     右键重置
+    Alt + 左键添加或拖动音高锚点
+    Alt + 右键删除锚点，Esc 取消拖动
     按住 Ctrl 进行选择</system:String>
   <system:String x:Key="pianoroll.tool.knife">分割工具 (5)</system:String>
   <system:String x:Key="pianoroll.tool.pitchesinewave">音高正弦波工具 (Shift + 3)

@@ -101,6 +101,33 @@ namespace OpenUtau.UiTest {
         }
 
         [Fact]
+        public void AltDragStoresTargetsWithoutPenStrokesAndDeletesWithUndo() => WithPianoRoll((window, notesVm, canvas, part) => {
+            notesVm.TickOffset = notesVm.ClampTickOffset(0);
+            HeadlessUi.Flush();
+            Point At(int tick, double cents) => canvas.TranslatePoint(
+                notesVm.TickToneToPoint(tick, 59.5 + cents / 100), window)!.Value;
+            window.MouseDown(At(180, 0), MouseButton.Left, RawInputModifiers.Alt);
+            window.MouseMove(At(350, 50), RawInputModifiers.Alt | RawInputModifiers.LeftMouseButton);
+            HeadlessUi.Flush();
+            Assert.Empty(part.maskedCurves);
+            window.MouseUp(At(350, 50), MouseButton.Left, RawInputModifiers.Alt);
+            HeadlessUi.Flush();
+            var draft = new Core.Editing.SingingSession(notesVm.Project, part, part.notes.ToArray());
+            var point = Assert.Single(draft.Anchors);
+            Assert.InRange(point.Tick, 345, 355);
+            Assert.InRange(point.Cents, 44, 56);
+            Assert.Empty(part.curves);
+            window.MouseDown(At(point.Tick, point.Cents), MouseButton.Right, RawInputModifiers.Alt);
+            window.MouseUp(At(point.Tick, point.Cents), MouseButton.Right, RawInputModifiers.Alt);
+            HeadlessUi.Flush();
+            Assert.Empty(part.maskedCurves);
+            DocManager.Inst.Undo();
+            Assert.Single(part.maskedCurves);
+            DocManager.Inst.Undo();
+            Assert.Empty(part.maskedCurves);
+        });
+
+        [Fact]
         public void StrokeOverThePartWritesTheDeviationAndUndoes() => WithPianoRoll((window, notesVm, canvas, part) => {
             notesVm.TickOffset = notesVm.ClampTickOffset(0);
             HeadlessUi.Flush();

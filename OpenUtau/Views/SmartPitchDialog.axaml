@@ -47,6 +47,19 @@
     <ScrollViewer Name="SettingsScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
      <StackPanel Margin="20,16,20,10" Spacing="12">
       <TextBlock Name="ScopeLabel" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap"/>
+      <!-- 原曲线、整段版本和选区合并共用选择器，切换前不改变当前演唱。 -->
+      <StackPanel Name="VersionPanel" IsVisible="False" Spacing="6">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <ComboBox Name="VersionBox" HorizontalAlignment="Stretch" MinHeight="32"
+                    AutomationProperties.Name="{DynamicResource smartpitch.take.label}"/>
+          <Button Name="DeleteVersion" Grid.Column="1" Content="{DynamicResource smartpitch.take.delete}" Click="OnVersion"/>
+        </Grid>
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+          <Button Name="UseVersion" Classes="preset" Content="{DynamicResource smartpitch.take.use}" Click="OnVersion"/>
+          <Button Name="UseSelection" Grid.Column="1" Classes="preset" Content="{DynamicResource smartpitch.take.selection}" Click="OnVersion"/>
+        </Grid>
+        <TextBlock Classes="caption" Text="{DynamicResource smartpitch.take.hint}"/>
+      </StackPanel>
       <TextBlock Name="PlaybackHint" Classes="caption" IsVisible="False"/>
       <Border Background="{DynamicResource WorkspaceCardBrush}" CornerRadius="12" Padding="14,11,14,8"
               BorderBrush="{DynamicResource FluentControlStrokeBrush}" BorderThickness="1">

@@ -7,6 +7,23 @@ using Expr = OpenUtau.Core.Format.Ustx;
 
 namespace OpenUtau.App.Controls {
     public partial class PianoRoll {
+        private async void OnMenuSinging(object? sender, RoutedEventArgs e) => await EditSingingAsync();
+
+        private async System.Threading.Tasks.Task EditSingingAsync() {
+            var notes = ViewModel.NotesViewModel;
+            var part = notes.Part;
+            if (part == null || part.notes.Count == 0) return;
+            bool whole = notes.Selection.IsEmpty;
+            var target = whole ? part.notes.ToArray() : notes.Selection.ToArray();
+            var captured = target.ToHashSet();
+            bool Current() => notes.Part == part && (whole
+                ? notes.Selection.IsEmpty && captured.SetEquals(part.notes)
+                : captured.SetEquals(notes.Selection.ToArray()));
+            var dialog = new SingingDialog(notes.Project, part, target, whole, Current);
+            if (await dialog.ShowDialog<bool>(RootWindow) && notes.Part == part)
+                notes.ShowPitch = notes.ShowFinalPitch = true;
+        }
+
         private async void OnMenuRetake(object? sender, RoutedEventArgs e) {
             var notes = ViewModel.NotesViewModel;
             var part = notes.Part;

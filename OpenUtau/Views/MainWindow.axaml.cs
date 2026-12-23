@@ -2475,6 +2475,7 @@ namespace OpenUtau.App.Views {
                     for (var i = 0; i < shiftCurve.xs.Count; i++) {
                         shiftCurve.xs[i] += deltaPos;
                     }
+                    for (var i = 0; i < shiftCurve.breaks.Count; i++) shiftCurve.breaks[i] += deltaPos;
                     shiftPart.curves.Add(shiftCurve);
                 }
                 SortedSet<UNote> newNotes = [.. leftPart.notes, .. shiftPart.notes];
@@ -2489,6 +2490,18 @@ namespace OpenUtau.App.Views {
                     Duration = newDuration,
                 };
             });
+            mergedPart.maskedCurves = PitchTakes.MergeVersions(voiceParts, mergedPart.position);
+            foreach (var group in voiceParts.OrderBy(p => p.position)
+                    .SelectMany(p => p.maskedCurves.Where(c => !PitchTakes.IsVersion(c))
+                        .Select(c => (curve: c, offset: p.position - mergedPart.position)))
+                    .GroupBy(item => item.curve.abbr)) {
+                var merged = new UMaskedCurve(group.Key);
+                foreach (var (curve, offset) in group)
+                    foreach (var run in curve.runs)
+                        merged.runs.Add(new UMaskedRun { x = run.x + offset, ys = [.. run.ys] });
+                merged.SetSteps(merged.ToSteps());
+                if (!merged.IsEmpty) mergedPart.maskedCurves.Add(merged);
+            }
             ValidateOptions options = new ValidateOptions() {
                 SkipTiming = true,
                 Part = mergedPart,
@@ -2535,6 +2548,8 @@ namespace OpenUtau.App.Views {
                         : zipped.Where(z => z.x < relTick);
                     cloned.xs = [.. filtered.Select(z => z.x)];
                     cloned.ys = [.. filtered.Select(z => z.y)];
+                    cloned.breaks = [.. c.breaks.Where(x => after ? x >= relTick : x < relTick)
+                        .Select(x => after ? x - relTick : x)];
                     return cloned;
                 }).ToList();
 
@@ -2550,6 +2565,7 @@ namespace OpenUtau.App.Views {
                 position = vp.position,
                 notes = notesBefore,
                 curves = curvesBefore,
+                maskedCurves = PitchTakes.SplitMasks(vp, tick - vp.position, false),
                 Duration = tick - vp.position
             };
             var secondPart = new UVoicePart {
@@ -2559,6 +2575,7 @@ namespace OpenUtau.App.Views {
                 position = tick,
                 notes = notesAfter,
                 curves = curvesAfter,
+                maskedCurves = PitchTakes.SplitMasks(vp, tick - vp.position, true),
                 Duration = vp.End - tick
             };
 

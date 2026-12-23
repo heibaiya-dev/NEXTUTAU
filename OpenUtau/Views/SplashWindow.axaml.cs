@@ -100,7 +100,7 @@ namespace OpenUtau.App.Views {
                 desktop.MainWindow = mainWindow;
                 mainWindow.InitProject(pending);
                 splash?.Close();
-                mainWindow.ShowFirstRunGuide();
+                mainWindow.ShowStartupNotices();
             } catch (Exception error) when (UnhandledExceptionGuard.IsCancellation(error)) {
                 desktop.Shutdown();
             } catch (Exception error) {

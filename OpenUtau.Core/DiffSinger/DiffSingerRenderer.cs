@@ -794,12 +794,15 @@ namespace OpenUtau.Core.DiffSinger {
         /// Generate pitch with another DiffSinger bank's pitch model (phonemes remapped as needed).
         /// </summary>
         internal RenderPitchResult? LoadRenderedPitchFromSource(
-            RenderPhrase phrase, HashSet<int> selectedNotePositions, DiffSingerSinger pitchSinger) {
-            uint seed = (uint)Random.Shared.Next(1, int.MaxValue);
+            RenderPhrase phrase, HashSet<int> selectedNotePositions, DiffSingerSinger pitchSinger, uint? seed = null) {
             return LoadRenderedPitch(
                 phrase, selectedNotePositions, pitchSteps: null, fastRealtime: false,
-                noiseSeed: seed, pitchSinger: pitchSinger);
+                noiseSeed: seed ?? (uint)Random.Shared.Next(1, int.MaxValue), pitchSinger: pitchSinger);
         }
+
+        /// <summary>让同一轮手动重录的乐句共享种子，沿用预测器现有的选区掩码和上下文。</summary>
+        internal RenderPitchResult? LoadPitchTake(RenderPhrase phrase, HashSet<int> positions, uint seed) =>
+            LoadRenderedPitch(phrase, positions, pitchSteps: null, fastRealtime: false, noiseSeed: seed, pitchSinger: null);
 
         /// <summary>Live pitch: partial retake for changed notes with fast sampling settings.</summary>
         internal RenderPitchResult? LoadRenderedPitchLive(

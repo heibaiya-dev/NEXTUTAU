@@ -66,20 +66,12 @@
                 <TextBlock Text="Agent" FontSize="12" LineHeight="18" FontWeight="Medium" Foreground="{DynamicResource AgentAccentBrush}"/>
               </Border>
             </StackPanel>
-            <!-- 未配置模型时可直接注册或授权，不影响下方的本地工程操作。 -->
+            <!-- 野狗 API 的登录与注册入口已暂时移除，保留已配置模型与其他渠道。 -->
             <StackPanel Name="AgentProviderOffer" Spacing="4" IsVisible="{Binding Chat.NeedsModelSetup}">
-              <TextBlock Text="野狗 API · 官方 API 站推荐" FontSize="13" FontWeight="SemiBold"
+              <TextBlock Text="还没有可用模型" FontSize="13" FontWeight="SemiBold"
                          HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
-              <TextBlock IsVisible="{Binding !Chat.HasYegouAccount}" Classes="agentMeta" FontSize="12" TextWrapping="Wrap"
-                         HorizontalAlignment="Center" TextAlignment="Center" Text="还没配置模型，要注册还是授权已有账号？"/>
-              <WrapPanel HorizontalAlignment="Center" IsVisible="{Binding !Chat.HasYegouAccount}">
-                <Button Name="AgentRegister" Click="RegisterYegou" Content="注册账号" Classes="agentGhost"
-                        MinHeight="32" Padding="12,5" Margin="0,0,8,0" CornerRadius="10"/>
-                <Button Name="AgentAuthorize" Click="AuthorizeYegou" Content="授权登录" Classes="accent"
-                        MinHeight="32" Padding="14,5" CornerRadius="10"/>
-              </WrapPanel>
-              <Button Name="AgentConnect" Click="ConfigureYegou" Classes="accent" HorizontalAlignment="Center"
-                      IsVisible="{Binding Chat.HasYegouAccount}" Content="自动配置模型" CornerRadius="10"/>
+              <TextBlock Classes="agentMeta" FontSize="12" TextWrapping="Wrap"
+                         HorizontalAlignment="Center" TextAlignment="Center" Text="请在模型服务中添加自定义渠道。"/>
             </StackPanel>
             <Border IsVisible="{Binding !Chat.NeedsModelSetup}" HorizontalAlignment="Center" CornerRadius="16" Padding="12,6" Background="{DynamicResource AgentSubtleBrush}">
               <Grid ColumnDefinitions="Auto,*" ColumnSpacing="7">
@@ -679,25 +671,6 @@
           </Border>
         </Grid>
       </Grid>
-    </Grid>
-    <!-- 接入过程留在当前侧栏，关闭后返回原对话和未发送的草稿。 -->
-    <Grid Name="AgentSetupLayer" IsVisible="False" RowDefinitions="*,Auto" Margin="14,12" RowSpacing="12"
-          KeyDown="OnSetupKeyDown">
-      <ScrollViewer Name="AgentSetupScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-        <StackPanel Spacing="12" Margin="1,2,5,2">
-          <TextBlock Text="野狗 API · 官方 API 站推荐" FontWeight="SemiBold" FontSize="17" TextWrapping="Wrap"/>
-          <TextBlock Name="AgentSetupHint" TextWrapping="Wrap" FontSize="14"/>
-          <ContentControl Name="AgentSetupHost" HorizontalContentAlignment="Stretch"/>
-          <TextBlock Name="AgentSetupError" IsVisible="False" TextWrapping="Wrap" FontSize="13"/>
-        </StackPanel>
-      </ScrollViewer>
-      <WrapPanel Grid.Row="1" HorizontalAlignment="Right">
-        <Button Click="OtherServices" Classes="agentGhost" Content="其他服务" MinHeight="34" Padding="8,5"/>
-        <Button Name="AgentSetupLater" Click="CloseSetup" Classes="agentGhost" Content="稍后再说"
-                MinHeight="34" Padding="8,5" Margin="4,0"/>
-        <Button Name="AgentSetupUse" Click="UseYegou" Content="使用此模型" Classes="accent"
-                IsVisible="False" MinHeight="34" Padding="10,5" CornerRadius="9"/>
-      </WrapPanel>
     </Grid>
     </Grid>
   </Border>

@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -10,10 +11,15 @@ using Xunit;
 
 namespace OpenUtau.UiTest {
     public class AssistantComposerTest {
+        static void WaitFor(Func<bool> condition) {
+            Assert.True(SpinWait.SpinUntil(() => { HeadlessUi.Flush(); return condition(); }, TimeSpan.FromSeconds(6)));
+            HeadlessUi.Flush();
+        }
+
         [Theory]
         [InlineData(300, 400)]
         [InlineData(460, 720)]
-        public void SetupFromSendSelectsModelAndDoesNotTransmitDraft(int width, int height) => HeadlessUi.Run(() => {
+        public void SendWithoutModelOpensModelSettingsAndPreservesDraft(int width, int height) => HeadlessUi.Run(() => {
             if (!OperatingSystem.IsWindows()) return;
             MainWindowTest.InitCore();
             var old = OpenUtau.Core.Util.Preferences.Default;
@@ -28,23 +34,16 @@ namespace OpenUtau.UiTest {
                 chat.Input = "保留原草稿";
                 HeadlessUi.Flush();
                 Click(window, panel.FindControl<Button>("AgentSendButton")!);
-                var setup = Assert.IsType<YegouSetupPanel>(panel.FindControl<ContentControl>("AgentSetupHost")!.Content);
-                HeadlessUi.SaveScreenshot(window, $"YegouConnect-{width}");
-                Click(window, setup.FindControl<Button>("SwitchButton")!);
-                setup.FindControl<TextBox>("KeyBox")!.Text = "fake-key";
-                setup.FindControl<TextBox>("ModelId")!.Text = "glm-5.3";
+                WaitFor(() => window.OwnedWindows.OfType<AssistantModelDialog>().Any());
+                var dialog = Assert.Single(window.OwnedWindows.OfType<AssistantModelDialog>());
+                Assert.Empty(chat.Messages);
+                Assert.Equal("保留原草稿", chat.Input);
+                Assert.Null(panel.FindControl<Control>("AgentSetupLayer"));
+                dialog.Close();
                 HeadlessUi.Flush();
-                var use = panel.FindControl<Button>("AgentSetupUse")!;
-                Assert.True(use.IsEffectivelyVisible);
-                Click(window, use);
-                Assert.True(chat.IsModelConfigured);
-                Assert.False(chat.NeedsModelSetup);
-                Assert.Equal("glm-5.3", chat.CurrentModel!.Model);
-                Assert.Equal(1000000, chat.CurrentModel.ContextWindow);
                 Assert.Equal("保留原草稿", chat.Input);
                 Assert.Empty(chat.Messages);
-                Assert.False(panel.FindControl<StackPanel>("AgentProviderOffer")!.IsEffectivelyVisible);
-                Assert.Null(panel.FindControl<ContentControl>("AgentSetupHost")!.Content);
+                Assert.True(panel.FindControl<StackPanel>("AgentProviderOffer")!.IsEffectivelyVisible);
             } finally {
                 window.Close();
                 OpenUtau.Core.Util.Preferences.Default = old;
@@ -66,7 +65,7 @@ namespace OpenUtau.UiTest {
         }
 
         [Fact]
-        public void EnterWithoutAModelOffersSetupAndPreservesTheDraftAndNewlineShortcuts() {
+        public void EnterWithoutAModelOpensSettingsAndPreservesTheDraftAndNewlineShortcuts() {
             HeadlessUi.Run(() => {
                 MainWindowTest.InitCore();
                 HeadlessUi.Errors.Clear();
@@ -90,12 +89,11 @@ namespace OpenUtau.UiTest {
                     Press(window, Key.Enter, RawInputModifiers.None);
                     Assert.Equal(before, chat.Messages.Count);
                     Assert.Equal("回车发送测试", chat.Input);
-                    Assert.True(panel.FindControl<Grid>("AgentSetupLayer")!.IsEffectivelyVisible);
-                    var setup = Assert.IsType<YegouSetupPanel>(panel.FindControl<ContentControl>("AgentSetupHost")!.Content);
-                    Assert.True(setup.FindControl<Button>("RegisterButton")!.IsEffectivelyVisible);
-                    Assert.True(setup.FindControl<Button>("LoginButton")!.IsEffectivelyVisible);
-                    Click(window, panel.FindControl<Button>("AgentSetupLater")!);
+                    WaitFor(() => window.OwnedWindows.OfType<AssistantModelDialog>().Any());
+                    Assert.Single(window.OwnedWindows.OfType<AssistantModelDialog>()).Close();
+                    HeadlessUi.Flush();
                     Assert.True(panel.FindControl<StackPanel>("AgentProviderOffer")!.IsEffectivelyVisible);
+                    Assert.Null(panel.FindControl<Control>("AgentSetupLayer"));
                     Assert.Equal("回车发送测试", input.Text);
                     input.Focus();
 

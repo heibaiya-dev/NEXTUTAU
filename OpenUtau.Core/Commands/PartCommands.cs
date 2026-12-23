@@ -70,6 +70,7 @@ namespace OpenUtau.Core {
             if (fromStart) {
                 part.position -= deltaDur;
                 part.Duration += deltaDur;
+                Editing.PitchTakes.ShiftOrigin(part, deltaDur);
                 foreach (var note in part.notes) {
                     note.position += deltaDur;
                 }
@@ -86,6 +87,7 @@ namespace OpenUtau.Core {
             if (fromStart) {
                 part.position += deltaDur;
                 part.Duration -= deltaDur;
+                Editing.PitchTakes.ShiftOrigin(part, -deltaDur);
                 foreach (var note in part.notes) {
                     note.position -= deltaDur;
                 }
