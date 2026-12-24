@@ -124,6 +124,22 @@ namespace OpenUtau.UiTest {
         });
 
         [Fact]
+        public void WorkerCanFinishWhileTheLiveProjectIsLockedForAnotherEdit() => WithProject("song.ustx", (doc, path) => {
+            Action? commit = null;
+            lock (doc.Project) {
+                Assert.True(doc.AutoSave(ok => Assert.True(ok), action => Volatile.Write(ref commit, action)));
+                AddPart(doc);
+                Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref commit) != null, TimeSpan.FromSeconds(10)));
+            }
+            commit!();
+            Assert.Single(Ustx.Load(Preferences.Default.RecoveryPath).parts);
+            Assert.Equal(2, doc.Project.parts.Count);
+            Assert.False(doc.ChangesSaved);
+            Pending(doc, ok => Assert.True(ok))();
+            Assert.Equal(2, Ustx.Load(Preferences.Default.RecoveryPath).parts.Count);
+        });
+
+        [Fact]
         public void ProjectSwitchDiscardsOldBackup() => WithProject("song.ustx", (doc, path) => {
             var finish = Pending(doc, _ => Assert.Fail("Old project notified the user."));
             doc.ExecuteCmd(new LoadProjectNotification(Ustx.Create()));
