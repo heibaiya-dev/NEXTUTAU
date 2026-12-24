@@ -38,6 +38,29 @@ namespace OpenUtau.Core.Ustx {
 
         public virtual void Validate(ValidateOptions options, UProject project, UTrack track) { }
 
+        // Wave metadata consists of values and strings. Never reload or copy PCM.
+        internal UPart CopyForSave() {
+            var copy = (UPart)MemberwiseClone();
+            if (copy is UVoicePart voice) {
+                // UNote's normal tie-breaker uses object identity. Keep the exact
+                // source sequence even when multiple notes share a start tick.
+                var order = new Dictionary<UNote, int>(voice.notes.Count);
+                var notes = new SortedSet<UNote>(Comparer<UNote>.Create(
+                    (a, b) => order[a].CompareTo(order[b])));
+                foreach (var note in voice.notes) {
+                    var item = note.CopyForSave();
+                    order.Add(item, order.Count);
+                    notes.Add(item);
+                }
+                voice.notes = notes;
+                voice.curves = voice.curves.ConvertAll(c => new UCurve(c.abbr) {
+                    xs = new(c.xs), ys = new(c.ys), breaks = c.breaks?.ToList(),
+                });
+                voice.maskedCurves = voice.maskedCurves.ConvertAll(c => c.Clone());
+            }
+            return copy;
+        }
+
         public abstract UPart Clone();
     }
 
