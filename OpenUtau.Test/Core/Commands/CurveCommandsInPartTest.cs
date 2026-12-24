@@ -51,6 +51,67 @@ namespace OpenUtau.Test.Core.Commands {
             Assert.True(part.maskedCurves.Single(c => c.abbr == Ustx.PITO).TrySample(-720, out _));
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void BrushMatchesIndividualPointsBeforeAndAfterMerge(bool trackOverride) {
+            var (project, part) = Part();
+            var descriptor = project.expressions[Ustx.PITD];
+            descriptor.min = -90;
+            descriptor.max = 120;
+            descriptor.CustomDefaultValue = 23;
+            if (trackOverride) project.tracks[0].ExpressionDefaultOverrides = new() { [Ustx.PITD] = -33.75f };
+            int baseline = trackOverride ? -34 : 23;
+            var original = new UCurve(descriptor) { xs = [30, 80, 1800], ys = [25, 80, 20], breaks = [60, 900] };
+            part.curves.Add(original.Clone());
+            var reference = new UVoicePart { Duration = part.Duration, curves = [original.Clone()] };
+            var group = new UCommandGroup("command.pitch.edit", false);
+            var individual = new UCommandGroup("command.pitch.edit", false);
+            void Check(UCurve expected) {
+                var curve = Assert.Single(part.curves);
+                Assert.Equal(expected.xs, curve.xs);
+                Assert.Equal(expected.ys, curve.ys);
+                Assert.Equal(expected.breaks, curve.breaks);
+            }
+            void Draw(params (int x, int y)[] points) {
+                var brush = new SetCurveCommand(project, part, Ustx.PITD, points, withinPart: true);
+                group.Commands.Add(brush);
+                brush.Execute();
+                foreach (var (x, y) in points) {
+                    var point = new SetCurveCommand(project, reference, Ustx.PITD, x, y, x, y, withinPart: true);
+                    individual.Commands.Add(point);
+                    point.Execute();
+                }
+                Check(reference.curves.Single());
+            }
+            Draw((-5, 40), (0, -500), (5, 400), (60, 10));
+            Assert.Equal(baseline, part.curves[0].Sample(-5));
+            Assert.Equal(-90, part.curves[0].Sample(0));
+            Assert.Equal(120, part.curves[0].Sample(5));
+            Draw((65, 50), (60, 40), (55, 30), (60, 20));
+            Draw((1915, 70), (1920, 80), (1925, 90));
+            Assert.Equal(baseline, part.curves[0].Sample(1925));
+            Assert.Equal(new[] { 900 }, part.curves[0].breaks);
+            individual.Merge();
+            group.Merge();
+            var merged = Assert.IsType<MergedSetCurveCommand>(Assert.Single(group.Commands));
+            Check(reference.curves.Single());
+            merged.Unexecute();
+            Check(original);
+            merged.Execute();
+            Check(reference.curves.Single());
+        }
+
+        [Fact]
+        public void BrushOutsideThePartCreatesNoCurve() {
+            var (project, part) = Part();
+            var command = new SetCurveCommand(project, part, Ustx.PITD, [(-5, 10), (1925, 20)], withinPart: true);
+            command.Execute();
+            Assert.Empty(part.curves);
+            command.Unexecute();
+            Assert.Empty(part.curves);
+        }
+
         [Fact]
         public void MaskedCurveEditsStayInThePart() {
             var (project, part) = Part();
