@@ -250,6 +250,7 @@ namespace OpenUtau.Core {
         UCommandGroup? undoGroup = null;
         UCommandGroup? savedPoint = null;
         UCommandGroup? autosavedPoint = null;
+        bool autosavedPointValid = true;
         public bool Recovered { get; set; } = false; // Flag to not overwrite backup file
 
         public bool ChangesSaved {
@@ -339,7 +340,7 @@ namespace OpenUtau.Core {
             if (!Preferences.Default.AutosaveEnabled || HasOpenUndoGroup) {
                 return null;
             }
-            if (undoQueue.LastOrDefault() == autosavedPoint) {
+            if (autosavedPointValid && undoQueue.LastOrDefault() == autosavedPoint) {
                 Log.Information("Autosave skipped.");
                 return null;
             }
@@ -370,6 +371,9 @@ namespace OpenUtau.Core {
                         if (written) {
                             File.Move(tempPath, backup, true);
                             success = true;
+                            // An older copy was replaced. Undoing to its former point
+                            // must schedule another backup, even if that point was null.
+                            autosavedPointValid = sameRevision;
                             if (sameRevision) autosavedPoint = undoPoint;
                             if (sidecarOnly) return;
                             if (inPlace) {
@@ -457,6 +461,7 @@ namespace OpenUtau.Core {
                     undoGroup = null;
                     savedPoint = null;
                     autosavedPoint = null;
+                    autosavedPointValid = true;
                     autosaveCommit = AutosaveCommit.Discard;
                     Project = notification.project;
                     playPosTick = 0;

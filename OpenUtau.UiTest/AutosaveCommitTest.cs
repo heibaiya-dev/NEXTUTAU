@@ -105,6 +105,24 @@ namespace OpenUtau.UiTest {
             Assert.Null(doc.AutoSave());
         });
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void UndoToPreviousBackupPointStillRetriesAfterReplacingIt(int previousParts) => WithProject("song.ustx", (doc, path) => {
+            string backup = Path.Combine(Path.GetDirectoryName(path)!, "song-autosave.ustx");
+            if (previousParts == 1) {
+                Pending(doc, ok => Assert.True(ok))();
+                AddPart(doc);
+            }
+            var finish = Pending(doc, ok => Assert.True(ok));
+            doc.Undo();
+            finish();
+            Assert.Equal(previousParts + 1, Ustx.Load(backup).parts.Count);
+            Pending(doc, ok => Assert.True(ok))();
+            Assert.Equal(previousParts, Ustx.Load(backup).parts.Count);
+            Assert.Null(doc.AutoSave());
+        });
+
         [Fact]
         public void ProjectSwitchDiscardsOldBackup() => WithProject("song.ustx", (doc, path) => {
             var finish = Pending(doc, _ => Assert.Fail("Old project notified the user."));
