@@ -355,6 +355,9 @@ namespace OpenUtau.Core {
                 Log.Information("Autosave {Backup}.", backup);
                 string originalPath = project.FilePath;
                 string tempPath = Path.Join(Path.GetDirectoryName(backup), $"{Guid.NewGuid():N}.tmp");
+                // Capture the requested undo point while still on the UI thread.
+                // The worker never locks or reads the live document.
+                var snapshot = project.CaptureForSave(backup);
                 autosaveCommit = AutosaveCommit.Current;
 
                 void Commit(bool written) {
@@ -364,8 +367,8 @@ namespace OpenUtau.Core {
                         bool inPlace = backup == originalPath;
                         bool sidecarOnly = autosaveCommit == AutosaveCommit.SidecarOnly;
                         bool sameRevision = Revision == revision && !HasOpenUndoGroup;
-                        // The worker may have serialized a later edit. Never associate
-                        // its output with a different undo point, even after undo.
+                        // A stale sidecar can still help recovery, but must never
+                        // replace the main file or mark subsequent edits as saved.
                         if (inPlace && (sidecarOnly || !sameRevision)) return;
                         if (sidecarOnly && originalPath != project.FilePath) return;
                         if (written) {
@@ -401,8 +404,9 @@ namespace OpenUtau.Core {
                 Task.Run(() => {
                     bool written = false;
                     try {
-                        string yaml = Format.Ustx.SerializeProject(project, backup);
-                        File.WriteAllText(tempPath, yaml, System.Text.Encoding.UTF8);
+                        using (var writer = new StreamWriter(tempPath, false, System.Text.Encoding.UTF8)) {
+                            Yaml.DefaultSerializer.Serialize(writer, snapshot);
+                        }
                         written = true;
                     } catch (Exception e) {
                         Log.Error(e, "Autosave failed.");
