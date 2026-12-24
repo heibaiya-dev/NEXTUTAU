@@ -78,6 +78,13 @@ namespace OpenUtau.Core.Ustx {
             };
         }
 
+        // Preserve even an explicit default equal to defaultValue.
+        internal UExpressionDescriptor CopyForSave() {
+            var copy = (UExpressionDescriptor)MemberwiseClone();
+            copy.options = (string[])options?.Clone();
+            return copy;
+        }
+
         public UExpressionDescriptor Clone() {
             return new UExpressionDescriptor() {
                 name = name,

@@ -290,6 +290,17 @@ namespace OpenUtau.Core.Ustx {
             return discrepancy;
         }
 
+        internal UTrack CopyForSave() {
+            var copy = (UTrack)MemberwiseClone();
+            copy.RendererSettings = RendererSettings?.Clone();
+            copy.MixFx = MixFx?.Clone();
+            copy.TrackExpressions = TrackExpressions?.ConvertAll(d => d.CopyForSave());
+            copy.ExpressionDefaultOverrides = ExpressionDefaultOverrides == null
+                ? null : new(ExpressionDefaultOverrides);
+            // BeforeSave replaces VoiceColorNames with a new array.
+            return copy;
+        }
+
         public void BeforeSave() {
             singer = NuSingerId ?? Singer?.Id;
             phonemizer = Phonemizer.Id;

@@ -121,8 +121,8 @@ namespace OpenUtau.App.Views {
             autosaveTimer = new DispatcherTimer(
                 TimeSpan.FromSeconds(1),
                 DispatcherPriority.Normal,
-                (_, _) => {
-                    if (!Preferences.Default.AutosaveEnabled) {
+                async (_, _) => {
+                    if (!Preferences.Default.AutosaveEnabled || DocManager.Inst.HasOpenUndoGroup) {
                         return;
                     }
                     if ((DateTime.UtcNow - lastAutosave).TotalSeconds
@@ -133,21 +133,23 @@ namespace OpenUtau.App.Views {
 
                     bool hasPath = !string.IsNullOrWhiteSpace(DocManager.Inst.Project?.FilePath);
                     if (Preferences.Default.AutosaveInPlace && hasPath) {
-                        viewModel.SaveProject();
+                        if (!await DocManager.Inst.SaveProjectAsync(automatic: true)) return;
                         string message = string.Format(
                             ThemeManager.GetString("progress.saved"), DateTime.Now);
                         DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, message, autoClearSeconds: 3));
                     } else {
-                        var result = DocManager.Inst.AutoSave();
-                        if (result == true) {
+                        void Completed(bool success) {
+                            if (!success) {
+                                DocManager.Inst.ExecuteCmd(new ToastNotification(
+                                    "MainWindow", "Failed to autosave", "errors.failed.autosave"));
+                                return;
+                            }
                             string message = string.Format(
                                 ThemeManager.GetString("progress.autosaved"), DateTime.Now);
                             DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, message, autoClearSeconds: 3));
                             viewModel.RaisePropertyChanged(nameof(viewModel.Title));
-                        } else if (result == false) {
-                            DocManager.Inst.ExecuteCmd(new ToastNotification(
-                                "MainWindow", "Failed to autosave", "errors.failed.autosave"));
                         }
+                        if (DocManager.Inst.AutoSave(Completed) == false) Completed(false);
                     }
                 });
             notificationManager = new WindowNotificationManager(this) {
@@ -208,6 +210,7 @@ namespace OpenUtau.App.Views {
             Log.Information("Created main window.");
             this.Cursor = null;
             Closed += (_, _) => {
+                DocManager.Inst.PreservePendingSidecarOnly(DocManager.Inst.Project);
                 if (!Preferences.Default.DeleteAutoSaveOnClose) {
                     return;
                 }
@@ -580,24 +583,23 @@ namespace OpenUtau.App.Views {
         }
 
         async void OnMenuSave(object sender, RoutedEventArgs args) => await Save();
-        public async Task Save() {
+        public async Task<bool> Save() {
             if (!viewModel.ProjectSaved) {
-                await SaveAs();
-            } else {
-                viewModel.SaveProject();
-                string message = ThemeManager.GetString("progress.saved");
-                message = string.Format(message, DateTime.Now);
-                DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, message));
+                return await SaveAs();
             }
+            if (!await DocManager.Inst.SaveProjectAsync()) return false;
+            string message = string.Format(ThemeManager.GetString("progress.saved"), DateTime.Now);
+            DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, message));
+            return true;
         }
 
         async void OnMenuSaveAs(object sender, RoutedEventArgs args) => await SaveAs();
-        async Task SaveAs() {
+        async Task<bool> SaveAs() {
+            var project = DocManager.Inst.Project;
             var file = await FilePicker.SaveFileAboutProject(
                 this, "menu.file.saveas", FilePicker.USTX);
-            if (!string.IsNullOrEmpty(file)) {
-                viewModel.SaveProject(file);
-            }
+            return !string.IsNullOrEmpty(file) && ReferenceEquals(project, DocManager.Inst.Project)
+                && await DocManager.Inst.SaveProjectAsync(file);
         }
 
         void OnMenuSaveTemplate(object sender, RoutedEventArgs args) {
@@ -2687,8 +2689,19 @@ namespace OpenUtau.App.Views {
             }
         }
 
-        public void WindowClosing(object? sender, WindowClosingEventArgs e) {
-            if (forceClose || DocManager.Inst.ChangesSaved) {
+        bool waitingForSave;
+        public async void WindowClosing(object? sender, WindowClosingEventArgs e) {
+            if (!forceClose && DocManager.Inst.PendingSave is { } pending) {
+                e.Cancel = true;
+                if (waitingForSave) return;
+                waitingForSave = true;
+                var project = DocManager.Inst.Project;
+                bool saved = await pending;
+                waitingForSave = false;
+                if (saved && SafeToLeave(project)) Close();
+                return;
+            }
+            if (forceClose || (DocManager.Inst.ChangesSaved && !DocManager.Inst.HasOpenUndoGroup)) {
                 if (pianoRoll?.ViewModel.IsTikTokMode == true && tikTokStateWasSaved) {
                     RestoreTikTokPreferencesOnClose();
                     pianoRoll.ViewModel.IsTikTokMode = false;
@@ -2705,14 +2718,18 @@ namespace OpenUtau.App.Views {
                 return;
             }
             e.Cancel = true;
-            AskIfSaveAndContinue().ContinueWith(t => {
-                if (!t.Result) {
-                    return;
-                }
+            if (waitingForSave) return;
+            waitingForSave = true;
+            var closingProject = DocManager.Inst.Project;
+            try {
+                if (!await AskIfSaveAndContinue() || !ReferenceEquals(closingProject, DocManager.Inst.Project)
+                        || DocManager.Inst.PendingSave != null || DocManager.Inst.HasOpenUndoGroup) return;
                 pianoRollWindow?.Close();
                 forceClose = true;
                 Close();
-            }, TaskScheduler.FromCurrentSynchronizationContext());
+            } finally {
+                waitingForSave = false;
+            }
         }
 
         async Task<bool?> AskOpenOrImportDroppedProjectAsync() {
@@ -2825,16 +2842,24 @@ namespace OpenUtau.App.Views {
             }
         }
 
+        static bool SafeToLeave(UProject project) {
+            var doc = DocManager.Inst;
+            return ReferenceEquals(project, doc.Project) && doc.ChangesSaved
+                && !doc.HasOpenUndoGroup && doc.PendingSave == null;
+        }
+
         private async Task<bool> AskIfSaveAndContinue() {
+            var project = DocManager.Inst.Project;
+            if (DocManager.Inst.PendingSave is { } pending) return await pending && SafeToLeave(project);
             var result = await MessageBox.Show(
                 this,
                 ThemeManager.GetString("dialogs.exitsave.message"),
                 ThemeManager.GetString("dialogs.exitsave.caption"),
                 MessageBox.MessageBoxButtons.YesNoCancel);
+            if (!ReferenceEquals(project, DocManager.Inst.Project)) return false;
             switch (result) {
                 case MessageBox.MessageBoxResult.Yes:
-                    await Save();
-                    goto case MessageBox.MessageBoxResult.No;
+                    return await Save() && SafeToLeave(project);
                 case MessageBox.MessageBoxResult.No:
                     return true; // Continue.
                 default:

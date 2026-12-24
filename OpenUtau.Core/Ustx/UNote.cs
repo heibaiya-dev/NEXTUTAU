@@ -91,6 +91,7 @@ namespace OpenUtau.Core.Ustx {
         }
 
         public void BeforeSave(UProject project, UTrack track, UVoicePart part) {
+            if (phonemeExpressions.Count < 2) return;
             phonemeExpressions = phonemeExpressions
                 .OrderBy(exp => exp.index)
                 .ThenBy(exp => exp.abbr)
@@ -262,6 +263,17 @@ namespace OpenUtau.Core.Ustx {
             }
         }
 
+        internal UNote CopyForSave() {
+            var copy = (UNote)MemberwiseClone();
+            copy.pitch = pitch?.Clone();
+            copy.vibrato = vibrato?.CopyForSave();
+            // A missing or changed descriptor must not drop or clamp an authored value.
+            copy.phonemeExpressions = phonemeExpressions.ConvertAll(e =>
+                new UExpression(e.abbr) { index = e.index, value = e.value });
+            copy.phonemeOverrides = phonemeOverrides.ConvertAll(o => o.Clone());
+            return copy;
+        }
+
         public UNote Clone() {
             return new UNote() {
                 position = position,
@@ -339,6 +351,9 @@ namespace OpenUtau.Core.Ustx {
         public float volLink { get => _volLink; set => _volLink = Math.Max(-100, Math.Min(100, value)); }
 
         [YamlIgnore] public float NormalizedStart => 1f - length / 100f;
+
+        // Reapplying the interdependent fade setters can round the other endpoint.
+        internal UVibrato CopyForSave() => (UVibrato)MemberwiseClone();
 
         public UVibrato Clone() {
             var result = new UVibrato {

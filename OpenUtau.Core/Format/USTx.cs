@@ -114,31 +114,67 @@ namespace OpenUtau.Core.Format {
             return project;
         }
 
-        public static void Save(string filePath, UProject project) {
+        public static void Save(string filePath, UProject project) => TrySave(filePath, project);
+
+        internal static bool TrySave(string filePath, UProject project) {
             try {
-                project.ustxVersion = kUstxVersion;
-                project.FilePath = filePath;
-                project.BeforeSave();
-                File.WriteAllText(filePath, Yaml.DefaultSerializer.Serialize(project), Encoding.UTF8);
-                project.Saved = true;
-                project.AfterSave();
-                Preferences.Default.RecoveryPath = string.Empty;
-                Preferences.Save();
-                DocManager.Inst.Recovered = false;
+                lock (project) {
+                    WriteProject(filePath, project);
+                }
             } catch (Exception ex) {
                 var e = new MessageCustomizableException($"Failed to save ustx: {filePath}", $"<translate:errors.failed.save>: {filePath}", ex);
                 DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(e));
+                return false;
+            }
+            return true;
+        }
+
+        static void WriteProject(string filePath, UProject project) {
+            // Save As needs the new directory for relative audio paths, but a failed
+            // attempt must leave subsequent saves pointing at the original file.
+            var originalPath = project.FilePath;
+            try {
+                project.ustxVersion = kUstxVersion;
+                project.FilePath = filePath;
+                File.WriteAllText(filePath, SerializeProject(project), Encoding.UTF8);
+                CompleteSave(filePath, project);
+            } catch {
+                project.FilePath = originalPath;
+                project.AfterSave();
+                throw;
+            }
+        }
+
+        internal static void CompleteSave(string filePath, UProject project) {
+            project.FilePath = filePath;
+            project.ustxVersion = kUstxVersion;
+            project.Saved = true;
+            DocManager.Inst.ProjectWritten(project);
+            Preferences.Default.RecoveryPath = string.Empty;
+            Preferences.Save();
+            DocManager.Inst.Recovered = false;
+        }
+
+        // BeforeSave publishes transient voiceParts/waveParts, and AfterSave clears them.
+        // Lock the whole operation, not just the YAML emitter. Disk I/O and notifications
+        // run after releasing the document lock.
+        internal static string SerializeProject(UProject project, string? destination = null) {
+            lock (project) {
+                try {
+                    project.ustxVersion = kUstxVersion;
+                    project.BeforeSave(destination ?? project.FilePath);
+                    return Yaml.DefaultSerializer.Serialize(project);
+                } finally {
+                    project.AfterSave();
+                }
             }
         }
 
         public static void AutoSave(string filePath, UProject project) {
             try {
-                project.ustxVersion = kUstxVersion;
-                project.BeforeSave();
                 string tempPath = filePath + ".tmp";
-                File.WriteAllText(tempPath, Yaml.DefaultSerializer.Serialize(project), Encoding.UTF8);
+                File.WriteAllText(tempPath, SerializeProject(project, filePath), Encoding.UTF8);
                 File.Move(tempPath, filePath, true);
-                project.AfterSave();
                 // In-place autosave writes the real project path; do not treat it as a recovery sidecar.
                 if (filePath != project.FilePath) {
                     Preferences.Default.RecoveryPath = filePath;
