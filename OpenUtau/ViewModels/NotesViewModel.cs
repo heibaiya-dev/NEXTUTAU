@@ -1463,7 +1463,7 @@ namespace OpenUtau.App.ViewModels {
         }
 
         public async void PasteSelectedParams(Window window) {
-            if (Part != null && DocManager.Inst.NotesClipboard != null && DocManager.Inst.NotesClipboard.Count > 0) {
+            if (Part is { } part && DocManager.Inst.NotesClipboard is { Count: > 0 }) {
                 var selectedNotes = Selection.ToList();
                 if (selectedNotes.Count == 0) {
                     return;
@@ -1474,41 +1474,8 @@ namespace OpenUtau.App.ViewModels {
                 dialog.DataContext = vm;
                 await dialog.ShowDialog(window);
 
-                if (dialog.Apply) {
-                    DocManager.Inst.StartUndoGroup("command.parameter.paste");
-
-                    int c = 0;
-                    var track = Project.tracks[Part.trackNo];
-                    foreach (var note in selectedNotes) {
-                        var copyNote = DocManager.Inst.NotesClipboard[c];
-
-                        for (int i = 0; i < vm.Params.Count; i++) {
-                            switch (i) {
-                                case 0:
-                                    if (vm.Params[i].IsSelected) {
-                                        DocManager.Inst.ExecuteCmd(new SetPitchPointsCommand(Part, note, copyNote.pitch));
-                                    }
-                                    break;
-                                case 1:
-                                    if (vm.Params[i].IsSelected) {
-                                        DocManager.Inst.ExecuteCmd(new SetVibratoCommand(Part, note, copyNote.vibrato));
-                                    }
-                                    break;
-                                default:
-                                    if (vm.Params[i].IsSelected) {
-                                        float?[] values = copyNote.GetExpressionNoteHas(Project, track, vm.Params[i].Abbr);
-                                        DocManager.Inst.ExecuteCmd(new SetNoteExpressionCommand(Project, track, Part, note, vm.Params[i].Abbr, values));
-                                    }
-                                    break;
-                            }
-                        }
-
-                        c++;
-                        if (c >= DocManager.Inst.NotesClipboard.Count) {
-                            c = 0;
-                        }
-                    }
-                    DocManager.Inst.EndUndoGroup();
+                if (dialog.Apply && Part == part) {
+                    vm.Apply(part, selectedNotes);
                 }
             }
         }
