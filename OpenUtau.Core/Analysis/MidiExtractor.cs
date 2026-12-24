@@ -22,14 +22,21 @@ public abstract class MidiExtractor<TOptions> : IDisposable where TOptions : new
         return batch.Select(s => TranscribeWaveform(s, options)).ToList();
     }
 
-    private float[] ToMono(float[] samples, int channels) {
+    internal float[] ToMono(float[] samples, int channels) {
         if (channels == 1) {
             return samples;
         }
 
         float[] monoSamples = new float[samples.Length / channels];
+        // Average(float[]) accumulates in double. Read interleaved samples
+        // directly, without allocating an array for each frame.
+        int source = 0;
         for (int i = 0; i < monoSamples.Length; i++) {
-            monoSamples[i] = samples[(i * channels)..((i + 1) * channels)].Average();
+            double sum = 0;
+            for (int c = 0; c < channels; c++) {
+                sum += samples[source++];
+            }
+            monoSamples[i] = (float)(sum / channels);
         }
 
         return monoSamples;
