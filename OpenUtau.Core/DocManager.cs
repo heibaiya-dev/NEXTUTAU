@@ -381,6 +381,23 @@ namespace OpenUtau.Core {
             }
         }
 
+        /// <summary>Draw one sample of a freehand pitch deviation stroke in the open part.</summary>
+        public void DrawPitchDeviation(UVoicePart part, int x, int y, int lastX, int lastY) {
+            double y0 = y, y1 = lastY;
+            if (!part.ClipToPart(ref x, ref y0, ref lastX, ref y1)) return;
+            y = (int)Math.Round(y0);
+            lastY = (int)Math.Round(y1);
+            // A rollback clears Commands. The next sample must take a fresh snapshot, as
+            // must the first sample after a different edit or a switch to another part.
+            if (undoGroup?.DeferValidate == true &&
+                undoGroup.Commands.LastOrDefault() is SetCurveCommand.PitchStroke previous &&
+                previous.Part == part) {
+                ExecuteCmd(new SetCurveCommand.PitchStroke(previous, x, y, lastX, lastY));
+            } else {
+                ExecuteCmd(new SetCurveCommand.PitchStroke(Project, part, x, y, lastX, lastY));
+            }
+        }
+
         public void ExecuteCmd(UCommand cmd) {
             if (CommandSink != null) {
                 CommandSink(cmd);
@@ -645,14 +662,14 @@ namespace OpenUtau.Core {
             undoGroup.Commands.Clear();
         }
 
-        // Local pitch-override edits depend on their predecessors. A shortcut while
-        // drawing must not change the runs under the pending stroke. Rollback is safe:
-        // it undoes the pending commands themselves, in reverse order.
-        bool EditingPitchOverride => undoGroup?.Commands.Exists(
-            command => command is MaskedCurveCommand { Key: Format.Ustx.PITO }) == true;
+        // A shortcut must not change the curve underneath an active stroke. Rollback
+        // is safe because it undoes the pending commands themselves, in reverse order.
+        bool EditingPitchStroke => undoGroup?.Commands.Exists(command =>
+            command is MaskedCurveCommand { Key: Format.Ustx.PITO } ||
+            command is SetCurveCommand.PitchStroke) == true;
 
         public void Undo() {
-            if (undoQueue.Count == 0 || EditingPitchOverride) {
+            if (undoQueue.Count == 0 || EditingPitchStroke) {
                 return;
             }
             var group = undoQueue.RemoveFromBack();
@@ -672,7 +689,7 @@ namespace OpenUtau.Core {
         }
 
         public void Redo() {
-            if (redoQueue.Count == 0 || EditingPitchOverride) {
+            if (redoQueue.Count == 0 || EditingPitchStroke) {
                 return;
             }
             var group = redoQueue.RemoveFromBack();

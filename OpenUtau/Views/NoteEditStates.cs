@@ -1922,11 +1922,10 @@ namespace OpenUtau.App.Views {
                 if (pitch == null) {
                     return;
                 }
-                DocManager.Inst.ExecuteCmd(new SetCurveCommand(
-                    notesVm.Project, notesVm.Part, Core.Format.Ustx.PITD,
+                DocManager.Inst.DrawPitchDeviation(notesVm.Part,
                     tick, (int)Math.Round(tone * 100 - pitch.Value),
                     lastPitch == null ? tick : notesVm.PointToTick(lastPoint),
-                    (int)Math.Round(tone * 100 - (lastPitch ?? pitch.Value)), withinPart: true));
+                    (int)Math.Round(tone * 100 - (lastPitch ?? pitch.Value)));
                 lastPitch = pitch;
             }
             preview.Append(point, notesVm.Part);

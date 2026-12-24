@@ -371,7 +371,7 @@ namespace OpenUtau.Core {
             CurveCommandUtil.RestoreCurvePoints(Part.curves.FirstOrDefault(c => c.abbr == abbr), oldXs, oldYs, oldBreaks);
         }
         public override bool CanMerge(IList<UCommand> commands) {
-            return commands.All(c => c is SetCurveCommand);
+            return commands.All(c => c is SetCurveCommand edit && edit.Part == Part && edit.abbr == abbr);
         }
         public override UCommand Merge(IList<UCommand> commands) {
             var first = commands.First() as SetCurveCommand;
@@ -392,6 +392,36 @@ namespace OpenUtau.Core {
             return new MergedSetCurveCommand(
                 last.project, last.Part, last.abbr,
                 first.oldXs, first.oldYs, first.oldBreaks, newXs, newYs, newBreaks);
+        }
+
+        // Only the first segment of an uninterrupted stroke owns its before-image.
+        // Later segments use the normal Execute and Merge paths without copying the curve.
+        private SetCurveCommand(SetCurveCommand previous, int x, int y, int lastX, int lastY) : base(previous.Part) {
+            project = previous.project;
+            Key = abbr = previous.abbr;
+            (oldXs, oldYs, oldBreaks) = (previous.oldXs, previous.oldYs, previous.oldBreaks);
+            (this.x, this.y, this.lastX, this.lastY) = (x, y, lastX, lastY);
+        }
+
+        internal sealed class PitchStroke : SetCurveCommand {
+            readonly bool continuation;
+            public override int? EditStartTick { get; }
+
+            internal PitchStroke(UProject project, UVoicePart part, int x, int y, int lastX, int lastY)
+                : base(project, part, Format.Ustx.PITD, x, y, lastX, lastY) {
+                EditStartTick = base.EditStartTick;
+            }
+
+            internal PitchStroke(PitchStroke previous, int x, int y, int lastX, int lastY)
+                : base(previous, x, y, lastX, lastY) {
+                continuation = true;
+                EditStartTick = Math.Max(0, Math.Min(x, lastX));
+            }
+
+            // Rollback walks backwards to the first segment, which restores the whole stroke.
+            public override void Unexecute() {
+                if (!continuation) base.Unexecute();
+            }
         }
     }
 

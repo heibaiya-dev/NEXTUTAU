@@ -261,6 +261,90 @@ namespace OpenUtau.UiTest {
         });
 
         [Fact]
+        public void DeviationStrokeMatchesIndividualLinesAndRestoresBreaks() => WithPianoRoll((_, vm, _, part) => {
+            var doc = DocManager.Inst;
+            const string key = Core.Format.Ustx.PITD;
+            var descriptor = vm.Project.expressions[key];
+            descriptor.min = -90;
+            descriptor.max = 120;
+            vm.Project.tracks[part.trackNo].ExpressionDefaultOverrides = new() { [key] = -33.75f };
+            var curve = new UCurve(descriptor) {
+                xs = [15, 20, 25, 80, 1700], ys = [10, 20, 30, 15, 60], breaks = [35, 900],
+            };
+            var original = curve.Clone();
+            part.curves.Add(curve);
+            var reference = new UVoicePart { Duration = part.Duration, curves = [curve.Clone()] };
+            var individual = new UCommandGroup("command.pitch.draw", true);
+            void Check(UCurve expected) {
+                Assert.Equal(expected.xs, curve.xs);
+                Assert.Equal(expected.ys, curve.ys);
+                Assert.Equal(expected.breaks, curve.breaks);
+            }
+            void Line(int x, int y, int lastX, int lastY) {
+                var command = new SetCurveCommand(vm.Project, reference, key, x, y, lastX, lastY, withinPart: true);
+                individual.Commands.Add(command);
+                command.Execute();
+                doc.DrawPitchDeviation(part, x, y, lastX, lastY);
+                Check(reference.curves[0]);
+            }
+
+            doc.StartUndoGroup(deferValidate: true);
+            doc.DrawPitchDeviation(part, -10, 100, -20, 100);
+            doc.EndUndoGroup();
+            Check(original); // No simplification outside the part.
+
+            doc.StartUndoGroup(deferValidate: true);
+            Line(0, -900, 0, -900);
+            Assert.Equal(-34, curve.Sample(-5));
+            Line(77, 140, 0, -900);
+            Line(31, 10, 77, 140);
+            Line(-10, 70, 31, 10);
+            Line(1927, 45, 1880, 25);
+            Line(1890, -50, 1927, 45);
+            Assert.Equal(new[] { 900 }, curve.breaks);
+            doc.EndUndoGroup();
+            individual.Merge();
+            Check(reference.curves[0]);
+            doc.Undo();
+            Check(original);
+            doc.Redo();
+            Check(reference.curves[0]);
+        });
+
+        [Fact]
+        public void CancelledDeviationStrokeKeepsUndoAndRedoHistory() => WithPianoRoll((_, vm, _, part) => {
+            var doc = DocManager.Inst;
+            var curve = new UCurve(vm.Project.expressions[Core.Format.Ustx.PITD]);
+            part.curves.Add(curve);
+            void Draw(int value) {
+                doc.DrawPitchDeviation(part, 100, value, 100, value);
+                doc.DrawPitchDeviation(part, 200, value, 100, value);
+            }
+            doc.StartUndoGroup(deferValidate: true);
+            Draw(10);
+            doc.EndUndoGroup();
+            doc.StartUndoGroup(deferValidate: true);
+            Draw(20);
+            doc.Undo();
+            Assert.Equal(20, curve.Sample(100));
+            doc.RollBackUndoGroup();
+            Assert.Equal(10, curve.Sample(100));
+            Draw(30);
+            doc.EndUndoGroup();
+            doc.Undo();
+            Assert.Equal(10, curve.Sample(100));
+            doc.StartUndoGroup(deferValidate: true);
+            Draw(40);
+            doc.Redo();
+            Assert.Equal(40, curve.Sample(100));
+            doc.RollBackUndoGroup();
+            doc.EndUndoGroup();
+            Assert.Equal(10, curve.Sample(100));
+            doc.Redo();
+            Assert.Equal(30, curve.Sample(100));
+        });
+
+        [Fact]
         public void StrokeBetweenThePartsIsIgnoredAndTheNextStrokeStillWorks() => WithPianoRoll((window, notesVm, canvas, part) => {
             // The piano roll shows the track around the open part, where a curve has no effect.
             // Merging such a stroke used to throw, which left the undo group open for good.
