@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Newtonsoft.Json.Linq;
 
 namespace OpenUtau.Core.Format {
@@ -61,8 +62,7 @@ namespace OpenUtau.Core.Format {
       var interpolated = Interpolate(merged, pitchMode);
       var mergedEnv = Merge(vibratoEnvPoints);
       var interpolatedEnv = Interpolate(mergedEnv, vibratoEnvMode);
-      var vibratoMap = ExtendEveryTick(interpolatedEnv);
-      var withVibrato = AppendVibrato(interpolated, notes, defaultVibrato, tempos, vibratoMap);
+      var withVibrato = AppendVibrato(interpolated, notes, defaultVibrato, tempos, interpolatedEnv);
       return RemoveRedundant(withVibrato);
     }
 
@@ -118,11 +118,17 @@ namespace OpenUtau.Core.Format {
     }
 
     static List<PitchPoint> Merge(List<PitchPoint> points) {
-      return points
-          .GroupBy(p => p.Tick)
-          .Select(g => new PitchPoint(g.Key, g.Average(p => p.Semitones)))
-          .OrderBy(p => p.Tick)
-          .ToList();
+      // A single curve usually has unique, ordered ticks. Combined curves may not.
+      for (int i = 1; i < points.Count; i++) {
+        if (points[i - 1].Tick >= points[i].Tick) {
+          return points
+              .GroupBy(p => p.Tick)
+              .Select(g => new PitchPoint(g.Key, g.Average(p => p.Semitones)))
+              .OrderBy(p => p.Tick)
+              .ToList();
+        }
+      }
+      return points;
     }
 
     static List<PitchPoint> Interpolate(List<PitchPoint> points, string? mode) {
@@ -186,22 +192,21 @@ namespace OpenUtau.Core.Format {
       return result;
     }
 
-    static Dictionary<long, double> ExtendEveryTick(List<PitchPoint> points) {
-      var map = new Dictionary<long, double>();
-      if (points.Count == 0) {
-        return map;
+    // Hold each sample until the next one, without materializing a value for every tick.
+    static double EnvelopeAt(List<PitchPoint> points, long tick) {
+      if (points.Count == 0 || tick < points[0].Tick || tick > points[^1].Tick) {
+        return 1.0;
       }
-      PitchPoint? last = null;
-      foreach (var point in points) {
-        if (last is { } prev) {
-          for (long t = prev.Tick + 1; t < point.Tick; t++) {
-            map[t] = prev.Semitones;
-          }
+      int lo = 0, hi = points.Count - 1;
+      while (lo < hi) {
+        int mid = lo + (hi - lo + 1) / 2;
+        if (points[mid].Tick <= tick) {
+          lo = mid;
+        } else {
+          hi = mid - 1;
         }
-        map[point.Tick] = point.Semitones;
-        last = point;
       }
-      return map;
+      return points[lo].Semitones;
     }
 
     static List<PitchPoint> AppendVibrato(
@@ -209,7 +214,7 @@ namespace OpenUtau.Core.Format {
         IReadOnlyList<NoteVibrato> notes,
         DefaultVibrato? defaults,
         IReadOnlyList<(long tick, double bpm)> tempos,
-        Dictionary<long, double> vibratoEnv) {
+        List<PitchPoint> vibratoEnv) {
       var transformer = new TickTimeTransformer(tempos);
       var ranges = new List<(long start, long end, NoteVibrato? note)>();
       long lastTick = 0;
@@ -222,34 +227,36 @@ namespace OpenUtau.Core.Format {
       }
       ranges.Add((lastTick, long.MaxValue, null));
 
-      var sorted = pitchPoints.OrderBy(p => p.Tick).ToList();
-      var result = new List<PitchPoint>();
+      // Merge orders ticks, and interpolation preserves that order.
+      var result = new List<PitchPoint>(pitchPoints.Count + notes.Count);
+      ReadOnlySpan<PitchPoint> samples = CollectionsMarshal.AsSpan(pitchPoints);
       int pitchIndex = 0;
       foreach (var (start, end, note) in ranges) {
-        while (pitchIndex < sorted.Count && sorted[pitchIndex].Tick < start) {
+        while (pitchIndex < pitchPoints.Count && pitchPoints[pitchIndex].Tick < start) {
           pitchIndex++;
         }
         int startIndex = pitchIndex;
-        while (pitchIndex < sorted.Count && sorted[pitchIndex].Tick < end) {
+        while (pitchIndex < pitchPoints.Count && pitchPoints[pitchIndex].Tick < end) {
           pitchIndex++;
         }
         if (startIndex < pitchIndex) {
-          var subset = sorted.GetRange(startIndex, pitchIndex - startIndex);
-          result.AddRange(AppendVibratoInNote(subset, note, defaults, transformer, tempos, vibratoEnv));
+          AppendVibratoInNote(samples[startIndex..pitchIndex], note, defaults, transformer, tempos, vibratoEnv, result);
         }
       }
       return result;
     }
 
-    static List<PitchPoint> AppendVibratoInNote(
-        List<PitchPoint> basePoints,
+    static void AppendVibratoInNote(
+        ReadOnlySpan<PitchPoint> basePoints,
         NoteVibrato? note,
         DefaultVibrato? defaults,
         TickTimeTransformer transformer,
         IReadOnlyList<(long tick, double bpm)> tempos,
-        Dictionary<long, double> vibratoEnv) {
+        List<PitchPoint> vibratoEnv,
+        List<PitchPoint> result) {
       if (note == null || note.NoteStartTick < 0) {
-        return basePoints;
+        result.AddRange(basePoints);
+        return;
       }
 
       double noteStartSec = transformer.TickToSec(note.NoteStartTick);
@@ -260,7 +267,8 @@ namespace OpenUtau.Core.Format {
       double easeOut = note.EaseOutSec ?? defaults?.EaseOutSec ?? VibratoDefaultEaseOutSec;
       double depth = (note.DepthSemitone ?? defaults?.DepthSemitone ?? VibratoDefaultDepthSemitone) * 0.5;
       if (depth == 0) {
-        return basePoints;
+        result.AddRange(basePoints);
+        return;
       }
       double phase = note.PhaseRad ?? VibratoDefaultPhaseRad;
       double frequency = note.FrequencyHz ?? defaults?.FrequencyHz ?? VibratoDefaultFrequencyHz;
@@ -268,6 +276,7 @@ namespace OpenUtau.Core.Format {
       double bpm = tempos.Where(t => t.tick <= note.NoteStartTick).Select(t => t.bpm).LastOrDefault(120);
       double secPerTick = 60.0 / TicksPerBeat / bpm;
 
+      long vibratoStartTick = transformer.SecToTick(vibratoStartSec);
       double VibratoAt(long tick) {
         double sec = transformer.TickToSec(tick);
         if (sec < vibratoStartSec) {
@@ -275,36 +284,22 @@ namespace OpenUtau.Core.Format {
         }
         double easeInFactor = easeIn > 0 ? Math.Clamp((sec - vibratoStartSec) / easeIn, 0, 1) : 1;
         double easeOutFactor = easeOut > 0 ? Math.Clamp((noteEndSec - sec) / easeOut, 0, 1) : 1;
-        long vibratoStartTick = transformer.SecToTick(vibratoStartSec);
         double rad = 2 * Math.PI * frequency * secPerTick * (tick - vibratoStartTick) + phase;
-        double envelope = vibratoEnv.TryGetValue(tick, out var env) ? env : 1.0;
+        double envelope = EnvelopeAt(vibratoEnv, tick);
         return envelope * depth * easeInFactor * easeOutFactor * Math.Sin(rad);
       }
 
-      var points = basePoints.Count > 0
-          ? new List<PitchPoint>(basePoints)
-          : new List<PitchPoint> {
-            new(note.NoteStartTick, 0),
-            new(note.NoteEndTick, 0),
-          };
-      if (points[^1].Tick != note.NoteEndTick) {
-        points.Add(new PitchPoint(note.NoteEndTick, points[^1].Semitones));
-      }
-
-      var result = new List<PitchPoint>();
-      PitchPoint? prev = null;
-      foreach (var point in points) {
-        if (prev == null) {
-          result.Add(new PitchPoint(point.Tick, point.Semitones + VibratoAt(point.Tick)));
-        } else {
-          for (long t = prev.Value.Tick + SamplingIntervalTick; t < point.Tick; t += SamplingIntervalTick) {
-            result.Add(new PitchPoint(t, prev.Value.Semitones + VibratoAt(t)));
-          }
-          result.Add(new PitchPoint(point.Tick, point.Semitones + VibratoAt(point.Tick)));
+      // The caller passes a nonempty half-open range. Hold the last pitch to the note end.
+      var prev = basePoints[0];
+      result.Add(new PitchPoint(prev.Tick, prev.Semitones + VibratoAt(prev.Tick)));
+      for (int i = 1; i <= basePoints.Length; i++) {
+        var point = i < basePoints.Length ? basePoints[i] : new PitchPoint(note.NoteEndTick, prev.Semitones);
+        for (long t = prev.Tick + SamplingIntervalTick; t < point.Tick; t += SamplingIntervalTick) {
+          result.Add(new PitchPoint(t, prev.Semitones + VibratoAt(t)));
         }
+        result.Add(new PitchPoint(point.Tick, point.Semitones + VibratoAt(point.Tick)));
         prev = point;
       }
-      return result;
     }
 
     static List<PitchPoint> RemoveRedundant(List<PitchPoint> points) {
@@ -321,6 +316,7 @@ namespace OpenUtau.Core.Format {
 
     sealed class TickTimeTransformer {
       readonly List<Segment> segments;
+      readonly bool ordered = true;
 
       sealed class Segment {
         public long Start;
@@ -338,6 +334,9 @@ namespace OpenUtau.Core.Format {
         for (int i = 0; i < tempos.Count; i++) {
           long start = tempos[i].tick;
           long end = i + 1 < tempos.Count ? tempos[i + 1].tick : long.MaxValue;
+          if (end < start) {
+            ordered = false;
+          }
           double secPerTick = 60.0 / TicksPerBeat / tempos[i].bpm;
           double offset = segments.Count == 0
               ? 0
@@ -347,6 +346,20 @@ namespace OpenUtau.Core.Format {
       }
 
       Segment GetSegment(long tick) {
+        if (ordered) {
+          // Find the active tempo, taking the last change at a duplicate tick.
+          int lo = 0, hi = segments.Count - 1;
+          while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            if (tick < segments[mid].End) {
+              hi = mid;
+            } else {
+              lo = mid + 1;
+            }
+          }
+          return tick < segments[lo].End ? segments[lo] : segments[0];
+        }
+        // Malformed projects can have overlapping segments. Preserve first-match semantics.
         foreach (var seg in segments) {
           if (tick >= seg.Start && tick < seg.End) {
             return seg;
