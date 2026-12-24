@@ -101,6 +101,105 @@ namespace OpenUtau.Core.Ustx {
             }
         }
 
+        // A stroke overwrites one contiguous interval. Keep only the overwritten samples,
+        // plus each touched run's old boundaries so undo can put the holes back exactly.
+        internal sealed class LineEdit {
+            readonly record struct SavedRun(int X, int Length, int Offset, float[] Values);
+            readonly int index;
+            readonly SavedRun[] saved = [];
+            readonly UMaskedCurve? snapshot;
+
+            // Splitting a part off the grid shifts all the following tick origins.
+            // Preserve those exact positions using Set's general dictionary path.
+            static bool IsCanonical(List<UMaskedRun> runs) {
+                long last = long.MinValue;
+                foreach (var run in runs) {
+                    if (run.x % interval != 0 || run.ys.Length == 0 || run.x <= last + interval) return false;
+                    last = run.x + (run.ys.Length - 1L) * interval;
+                    if (last > int.MaxValue) return false;
+                }
+                return true;
+            }
+
+            internal LineEdit(UMaskedCurve curve, int x0, float y0, int x1, float y1) {
+                if (!IsCanonical(curve.runs)) {
+                    snapshot = curve.Clone();
+                    curve.Set(x0, y0, x1, y1);
+                    return;
+                }
+                x0 = Snap(x0);
+                x1 = Snap(x1);
+                if (x1 < x0) {
+                    (x0, y0, x1, y1) = (x1, y1, x0, y0);
+                }
+                var runs = curve.runs;
+                // Include adjacent runs: drawing in the last empty step joins both sides.
+                int lo = 0, hi = runs.Count;
+                while (lo < hi) {
+                    int mid = lo + (hi - lo) / 2;
+                    if (runs[mid].End < (long)x0 - interval) lo = mid + 1;
+                    else hi = mid;
+                }
+                index = lo;
+                int end = index;
+                while (end < runs.Count && runs[end].x <= (long)x1 + interval) ++end;
+                saved = new SavedRun[end - index];
+                for (int i = index; i < end; i++) {
+                    var old = runs[i];
+                    int from = Math.Max(0, (x0 - old.x) / interval);
+                    int to = Math.Min(old.ys.Length, (x1 - old.x) / interval + 1);
+                    saved[i - index] = new(old.x, old.ys.Length, from, old.ys[from..to]);
+                }
+
+                UMaskedRun line;
+                if (saved.Length == 1 && runs[index].x <= x0 && runs[index].End >= x1) {
+                    // The common case: no run boundaries change, even for a very long curve.
+                    line = runs[index];
+                } else {
+                    int start = index == end ? x0 : Math.Min(x0, runs[index].x);
+                    int last = index == end ? x1 : Math.Max(x1, runs[end - 1].End);
+                    line = new UMaskedRun { x = start, ys = new float[(last - start) / interval + 1] };
+                    if (start < x0) runs[index].ys.AsSpan(0, (x0 - start) / interval).CopyTo(line.ys);
+                    if (last > x1) {
+                        int tail = (last - x1) / interval;
+                        runs[end - 1].ys.AsSpan(^tail..).CopyTo(line.ys.AsSpan(^tail..));
+                    }
+                    runs.RemoveRange(index, saved.Length);
+                    runs.Insert(index, line);
+                }
+                int offset = (x0 - line.x) / interval;
+                int count = (x1 - x0) / interval + 1;
+                for (int i = 0; i < count; i++) {
+                    line.ys[offset + i] = Interpolate(x0, y0, x1, y1, x0 + i * interval);
+                }
+            }
+
+            internal void Undo(UMaskedCurve curve) {
+                var runs = curve.runs;
+                if (snapshot != null) {
+                    curve.runs = snapshot.runs;
+                    return;
+                }
+                var line = runs[index];
+                if (saved.Length == 1 && saved[0].X == line.x && saved[0].Length == line.ys.Length) {
+                    saved[0].Values.CopyTo(line.ys, saved[0].Offset);
+                    return;
+                }
+                var restored = new UMaskedRun[saved.Length];
+                for (int i = 0; i < saved.Length; i++) {
+                    var old = saved[i];
+                    var values = line.ys.AsSpan((old.X - line.x) / interval, old.Length).ToArray();
+                    old.Values.CopyTo(values, old.Offset);
+                    restored[i] = new UMaskedRun { x = old.X, ys = values };
+                }
+                runs.RemoveAt(index);
+                runs.InsertRange(index, restored);
+            }
+        }
+
+        static float Interpolate(int x0, float y0, int x1, float y1, int x) =>
+            x1 == x0 ? y1 : y0 + (y1 - y0) * (x - x0) / (float)(x1 - x0);
+
         /// <summary>Draws a straight line of values from one tick to another, replacing what was there.</summary>
         public void Set(int x0, float y0, int x1, float y1) {
             x0 = Snap(x0);
@@ -110,7 +209,7 @@ namespace OpenUtau.Core.Ustx {
             }
             var steps = ToSteps();
             for (int x = x0; x <= x1; x += interval) {
-                steps[x] = x1 == x0 ? y1 : y0 + (y1 - y0) * (x - x0) / (float)(x1 - x0);
+                steps[x] = Interpolate(x0, y0, x1, y1, x);
             }
             SetSteps(steps);
         }

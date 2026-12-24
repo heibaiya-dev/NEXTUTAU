@@ -2,13 +2,16 @@ using System.Linq;
 using OpenUtau.Core.Ustx;
 
 namespace OpenUtau.Core {
-    /// <summary>A change to one masked curve of a part, undone by restoring a copy of the curve.</summary>
+    /// <summary>A change to one masked curve, with a whole-curve snapshot unless the edit provides its own undo.</summary>
     public abstract class MaskedCurveCommand : ExpCommand {
         readonly UMaskedCurve? before;
+        private protected bool CreatedCurve { get; private set; }
 
-        protected MaskedCurveCommand(UVoicePart part, string abbr) : base(part) {
+        protected MaskedCurveCommand(UVoicePart part, string abbr) : this(part, abbr, true) { }
+
+        private protected MaskedCurveCommand(UVoicePart part, string abbr, bool snapshot) : base(part) {
             Key = abbr;
-            before = part.maskedCurves.FirstOrDefault(c => c.abbr == abbr)?.Clone();
+            if (snapshot) before = part.maskedCurves.FirstOrDefault(c => c.abbr == abbr)?.Clone();
         }
 
         public override ValidateOptions ValidateOptions => new ValidateOptions {
@@ -20,6 +23,7 @@ namespace OpenUtau.Core {
 
         public override void Execute() {
             var curve = Part.maskedCurves.FirstOrDefault(c => c.abbr == Key);
+            CreatedCurve = curve == null;
             if (curve == null) {
                 curve = new UMaskedCurve(Key);
                 Part.maskedCurves.Add(curve);
@@ -47,12 +51,13 @@ namespace OpenUtau.Core {
         readonly float y0, y1;
         // The line lies outside the part, where values would have no effect.
         readonly bool outside;
+        UMaskedCurve.LineEdit? edit;
         public override bool Silent => true;
 
         /// <param name="withinPart">
         /// Cut the line to the part's ticks, as for drawing in the piano roll, which shows the track around the part.
         /// </param>
-        public SetMaskedCurveCommand(UVoicePart part, string abbr, int x0, float y0, int x1, float y1, bool withinPart = false) : base(part, abbr) {
+        public SetMaskedCurveCommand(UVoicePart part, string abbr, int x0, float y0, int x1, float y1, bool withinPart = false) : base(part, abbr, abbr != Format.Ustx.PITO) {
             double clippedY0 = y0;
             double clippedY1 = y1;
             outside = withinPart && !part.ClipToPart(ref x0, ref clippedY0, ref x1, ref clippedY1);
@@ -60,9 +65,28 @@ namespace OpenUtau.Core {
         }
 
         public override string ToString() => "Edit masked curve";
+        public override void Execute() {
+            if (!outside) base.Execute();
+        }
+
         protected override void Change(UMaskedCurve curve) {
-            if (!outside) {
+            if (Key == Format.Ustx.PITO) {
+                edit = new UMaskedCurve.LineEdit(curve, x0, y0, x1, y1);
+            } else {
                 curve.Set(x0, y0, x1, y1);
+            }
+        }
+
+        public override void Unexecute() {
+            if (outside) return;
+            if (Key != Format.Ustx.PITO) {
+                base.Unexecute();
+                return;
+            }
+            if (edit != null) {
+                var curve = Part.maskedCurves.First(c => c.abbr == Key);
+                edit.Undo(curve);
+                if (CreatedCurve) Part.maskedCurves.Remove(curve);
             }
         }
     }
