@@ -30,23 +30,26 @@ public static class AudioSlicer {
         }
     }
 
-    static double[] get_rms(
+    internal static double[] get_rms(
         float[] samples,
         int frame_length = 2048,
         int hop_length = 512
     ) {
         //reference: https://github.com/openvpi/audio-slicer/blob/main/slicer2.py#L5
-        //y = np.pad(samples, padding, mode="constant")
-        float[] y = new float[samples.Length + frame_length];
-        Array.Copy(samples, 0, y, frame_length / 2, samples.Length);
-        for (int i = 0; i < y.Length; i++) {
-            y[i] = y[i] * y[i];
+        // Treat samples outside the signal as zero, including them in the
+        // divisor. Preserve float squares and the double accumulation of Average.
+        var rms = new double[samples.Length / hop_length];
+        for (int i = 0; i < rms.Length; i++) {
+            int start = i * hop_length - frame_length / 2;
+            int end = Math.Min(samples.Length, start + frame_length);
+            double sum = 0;
+            for (int j = Math.Max(0, start); j < end; j++) {
+                float sample = samples[j];
+                sum += sample * sample;
+            }
+            rms[i] = Math.Sqrt((float)(sum / frame_length));
         }
-
-        int output_size = samples.Length / hop_length;
-        return Enumerable.Range(0, output_size)
-            .Select(i => Math.Sqrt(y[(i * hop_length)..(i * hop_length + frame_length)].Average()))
-            .ToArray();
+        return rms;
     }
 
     static int argmin(this double[] array) {
