@@ -471,7 +471,15 @@ namespace OpenUtau.App.ViewModels {
             if (note == null) { return; }
 
             if (cmd is NoteCommand) {
-                if (cmd is ChangeNoteLyricCommand) {
+                if (cmd is PasteNoteParametersCommand) {
+                    var loading = NoteLoading;
+                    try {
+                        NoteLoading = true;
+                        OnSelectNotes();
+                    } finally {
+                        NoteLoading = loading;
+                    }
+                } else if (cmd is ChangeNoteLyricCommand) {
                     Lyric = note.lyric;
                     this.RaisePropertyChanged(nameof(Lyric));
                 } else if (cmd is MoveNoteCommand) {

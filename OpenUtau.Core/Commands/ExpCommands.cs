@@ -26,6 +26,7 @@ namespace OpenUtau.Core {
         static readonly HashSet<string> needsPhonemizer = new HashSet<string> {
             Format.Ustx.ALT, Format.Ustx.CLR, Format.Ustx.SHFT, Format.Ustx.VEL
         };
+        internal static bool NeedsPhonemizer(string key) => needsPhonemizer.Contains(key);
 
         public readonly UProject project;
         public readonly UTrack track;
@@ -35,7 +36,7 @@ namespace OpenUtau.Core {
             => new ValidateOptions {
                 SkipTiming = true,
                 Part = Part,
-                SkipPhonemizer = !needsPhonemizer.Contains(Key),
+                SkipPhonemizer = !NeedsPhonemizer(Key),
             };
         public SetNoteExpressionCommand(UProject project, UTrack track, UVoicePart part, UNote note, string abbr, float?[] values) : base(part) {
             this.project = project;
