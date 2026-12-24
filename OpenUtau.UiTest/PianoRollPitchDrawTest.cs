@@ -311,6 +311,43 @@ namespace OpenUtau.UiTest {
             Check(reference.curves[0]);
         });
 
+        [Theory]
+        [InlineData(Key.Z, PhysicalKey.Z)]
+        [InlineData(Key.Y, PhysicalKey.Y)]
+        public void HistoryShortcutsDoNotReplaceAnActiveSmoothingStroke(Key key, PhysicalKey physicalKey)
+                => WithPianoRoll((window, vm, canvas, part) => {
+            var doc = DocManager.Inst;
+            void Edit(int value) {
+                doc.StartUndoGroup();
+                doc.ExecuteCmd(new SetCurveCommand(vm.Project, part, Core.Format.Ustx.PITD, 500, value, 500, value));
+                doc.EndUndoGroup();
+            }
+            Edit(700);
+            if (key == Key.Y) {
+                Edit(350);
+                doc.Undo();
+            }
+            var curve = Assert.Single(part.curves);
+            Assert.Equal(700, curve.Sample(500));
+            vm.TickOffset = vm.ClampTickOffset(0);
+            Core.Util.Preferences.Default.EditTool.BaseTool = 8;
+            canvas.FindAncestorOfType<PianoRoll>()!.Focus();
+            HeadlessUi.Flush();
+            var at = canvas.TranslatePoint(vm.TickToneToPoint(500, 61), window)!.Value;
+            window.MouseDown(at, MouseButton.Left);
+            try {
+                Assert.Equal(100, curve.Sample(500));
+                window.KeyPress(key, RawInputModifiers.Control, physicalKey, null);
+                Assert.Equal(100, curve.Sample(500));
+            } finally {
+                window.MouseUp(at, MouseButton.Left);
+            }
+            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, null);
+            Assert.Equal(700, curve.Sample(500));
+            window.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, null);
+            Assert.Equal(100, curve.Sample(500));
+        });
+
         [Fact]
         public void CancelledDeviationStrokeKeepsUndoAndRedoHistory() => WithPianoRoll((_, vm, _, part) => {
             var doc = DocManager.Inst;

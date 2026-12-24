@@ -666,7 +666,7 @@ namespace OpenUtau.Core {
         // is safe because it undoes the pending commands themselves, in reverse order.
         bool EditingPitchStroke => undoGroup?.Commands.Exists(command =>
             command is MaskedCurveCommand { Key: Format.Ustx.PITO } ||
-            command is SetCurveCommand.PitchStroke) == true;
+            command is SetCurveCommand { Key: Format.Ustx.PITD }) == true;
 
         public void Undo() {
             if (undoQueue.Count == 0 || EditingPitchStroke) {
