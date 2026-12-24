@@ -136,6 +136,9 @@ namespace OpenUtau.App.ViewModels {
         public Func<Task<bool>>? AskIfSaveAndContinue { get; set; }
         internal Func<Core.Format.ProjectVersionTooNewException, Task<bool>>? ConfirmOpenNewer { get; set; }
         internal int OpenRequest { get; private set; }
+        string? openingPath;
+        bool saving;
+        internal bool IsOpeningProject => openingPath != null;
 
         public MainWindowViewModel() {
             PlaybackViewModel = new PlaybackViewModel();
@@ -203,6 +206,7 @@ namespace OpenUtau.App.ViewModels {
             progressSmoothTimer?.Stop();
             progressTextClearTimer?.Stop();
             OpenRequest++;
+            openingPath = null;
             ConfirmOpenNewer = null;
             AskIfSaveAndContinue = null;
             DocManager.Inst.RemoveSubscriber(this);
@@ -315,6 +319,7 @@ namespace OpenUtau.App.ViewModels {
         }
 
         public async Task<bool> NewProject() {
+            if (saving) return false;
             var defaultTemplate = Path.Combine(PathManager.Inst.TemplatesPath, "default.ustx");
             if (File.Exists(defaultTemplate)) {
                 try {
@@ -336,9 +341,11 @@ namespace OpenUtau.App.ViewModels {
         public async Task<bool> OpenProject(string[] files, Core.Format.ProjectImportOptions? importOptions = null,
                 bool forceOpenNewer = false) {
             var doc = DocManager.Inst;
-            if (files == null || files.Length == 0 || doc.HasOpenUndoGroup) return false;
+            if (files == null || files.Length == 0 || doc.HasOpenUndoGroup || saving) return false;
             int request = ++OpenRequest;
-            bool Current() => request == OpenRequest && !doc.HasOpenUndoGroup;
+            openingPath = files[0];
+            string originalPath = doc.Project.FilePath;
+            bool Current() => request == OpenRequest && !doc.HasOpenUndoGroup && originalPath == doc.Project.FilePath;
             doc.ExecuteCmd(new LoadingNotification(typeof(MainWindow), true, "project"));
             try {
                 if (files.Any(DocManager.IsAutoSaveFile)) {
@@ -383,6 +390,7 @@ namespace OpenUtau.App.ViewModels {
                 this.RaisePropertyChanged(nameof(Title));
                 return true;
             } finally {
+                if (request == OpenRequest) openingPath = null;
                 doc.ExecuteCmd(new LoadingNotification(typeof(MainWindow), false, "project"));
             }
         }
@@ -603,8 +611,16 @@ namespace OpenUtau.App.ViewModels {
         public void OnNext(UCommand cmd, bool isUndo) {
             // A late read must not replace a document the user has since edited,
             // saved, undone or replaced. Background phonemization is not an edit.
-            if (cmd is not UNotification || cmd is LoadProjectNotification or SaveProjectNotification) {
+            bool saveStarted = false;
+            if (cmd is LoadingNotification { loadObject: "save" } savingProject && savingProject.window == typeof(DocManager)) {
+                saving = savingProject.startLoading;
+                saveStarted = saving;
+            }
+            if (cmd is not UNotification || cmd is LoadProjectNotification || saveStarted ||
+                    (cmd is SaveProjectNotification && string.Equals(openingPath, DocManager.Inst.Project.FilePath,
+                        StringComparison.OrdinalIgnoreCase))) {
                 OpenRequest++;
+                openingPath = null;
             }
             if (cmd is ProgressBarNotification progressBarNotification) {
                 Dispatcher.UIThread.InvokeAsync(() => {

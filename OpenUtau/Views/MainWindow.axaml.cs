@@ -130,6 +130,7 @@ namespace OpenUtau.App.Views {
                         < Math.Max(1, Preferences.Default.AutosaveIntervalSec)) {
                         return;
                     }
+                    if (viewModel.IsOpeningProject && Preferences.Default.AutosaveInPlace) return;
                     lastAutosave = DateTime.UtcNow;
 
                     bool hasPath = !string.IsNullOrWhiteSpace(DocManager.Inst.Project?.FilePath);
@@ -2741,12 +2742,12 @@ namespace OpenUtau.App.Views {
                 Path.GetExtension(f).Equals(".svp", StringComparison.OrdinalIgnoreCase))));
         }
 
-        async Task ImportProjectFilesAsync(string[] files) {
+        async Task<bool> ImportProjectFilesAsync(string[] files) {
             ProjectImportOptions? svpOptions = null;
             if (ContainsSvpFile(files)) {
                 svpOptions = await PromptSvpImportOptionsAsync(files);
                 if (svpOptions == null) {
-                    return;
+                    return false;
                 }
             }
             UProject[] loaded;
@@ -2763,15 +2764,16 @@ namespace OpenUtau.App.Views {
                     ThemeManager.GetString("dialogs.project.versiontoonew.caption"),
                     MessageBox.MessageBoxButtons.OpenAnywayCancel);
                 if (result != MessageBox.MessageBoxResult.Yes) {
-                    return;
+                    return false;
                 }
                 loaded = Formats.ReadProjects(files, svpOptions, forceOpenNewer: true);
             }
             if (loaded.Length == 0) {
-                return;
+                return false;
             }
             bool? importTempoOverride = svpOptions != null ? svpOptions.ImportTempo : null;
             await ImportProjectsAsync(loaded, importTempoOverride);
+            return true;
         }
 
         async Task ImportProjectsAsync(UProject[] loadedProjects, bool? importTempoOverride = null) {
@@ -2811,8 +2813,7 @@ namespace OpenUtau.App.Views {
                 }
             }
             try {
-                await ImportProjectFilesAsync(projectFiles);
-                return true;
+                return await ImportProjectFilesAsync(projectFiles);
             } catch (Exception e) {
                 Log.Error(e, "Failed to import project");
                 _ = await MessageBox.ShowError(this, new MessageCustomizableException("Failed to import files", "<translate:errors.failed.importfiles>", e));
