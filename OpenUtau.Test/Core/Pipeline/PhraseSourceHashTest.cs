@@ -218,5 +218,32 @@ namespace OpenUtau.Core.Pipeline {
             Assert.Equal(2, phrases.Count);
             Assert.Equal(GoldenHashes, actual);
         }
+
+        [Fact]
+        public void FlagsKeepPerPhoneValuesAndRefreshOverridesOnEverySnapshot() {
+            var (project, track, part) = BuildFixture();
+            project.RegisterExpression(new UExpressionDescriptor("gender", "gen", -100, 100, 0, "g"));
+            project.RegisterExpression(new UExpressionDescriptor("option", "opt", true, ["X", "Y"]));
+            track.TrackExpressions.Add(new UExpressionDescriptor("override", "gen", -100, 100, 0, "G",
+                skipOutputIfDefault: true));
+            part.phonemes[0].SetExpression(project, track, "gen", 20);
+            part.phonemes[1].SetExpression(project, track, "opt", 1);
+
+            var original = PhraseSource.FromPart(project, track, part, 1);
+            Assert.Empty(original.FlagExpressions);
+            for (int i = 0; i < part.phonemes.Count; ++i) {
+                Assert.Equal(part.phonemes[i].GetResamplerFlags(project, track), original.Phonemes[i].Flags);
+            }
+            Assert.Equal(new[] { "X", "G" }, original.Phonemes[0].Flags.Select(f => f.Item1));
+            Assert.Equal("Y", Assert.Single(original.Phonemes[1].Flags).Item1);
+
+            track.TrackExpressions.Clear();
+            track.ExpressionDefaultOverrides["gen"] = 13;
+            var changed = PhraseSource.FromPart(project, track, part, 2);
+            Assert.Equal(new[] { "g", "Y" }, changed.Phonemes[1].Flags.Select(f => f.Item1));
+            Assert.Equal(13, changed.Phonemes[1].Flags[0].Item2);
+            Assert.Equal(20, changed.Phonemes[0].Flags[0].Item2);
+            Assert.Equal("Y", Assert.Single(original.Phonemes[1].Flags).Item1);
+        }
     }
 }
