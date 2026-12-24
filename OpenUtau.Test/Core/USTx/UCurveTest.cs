@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using OpenUtau.Core;
 using OpenUtau.Core.Ustx;
 using Xunit;
+using Ustx = OpenUtau.Core.Format.Ustx;
 
 namespace OpenUtau.Test.Core.USTx {
     public class UCurveTest {
@@ -9,6 +12,94 @@ namespace OpenUtau.Test.Core.USTx {
 
         static UCurve MakeCurve(int[] xs, int[] ys) {
             return new UCurve(Descriptor) { xs = xs.ToList(), ys = ys.ToList() };
+        }
+
+        [Fact]
+        public void SimplifyMatchesForwardScanIncludingTies() {
+            // The original score measures the first point against the candidate-to-end line.
+            // Standard point-to-chord distance would drop the middle point here.
+            var peak = MakeCurve([0, 5, 10], [0, 4, 0]);
+            var keep = new List<int>();
+            peak.Simplify(0, 2, 5, keep);
+            Assert.Equal(new[] { 1 }, keep);
+
+            keep.Clear();
+            var tie = MakeCurve([0, 5, 10, 15], [0, 10, 5, 0]);
+            tie.Simplify(0, 3, 5, keep);
+            Assert.Equal(new[] { 1 }, keep);
+
+            keep.Clear();
+            var flat = MakeCurve([0, 5, 10, 10], [4, 4, 4, 4]);
+            flat.Simplify(0, 3, 0, keep);
+            Assert.Empty(keep);
+
+            var random = new Random(111);
+            for (int trial = 0; trial < 60; ++trial) {
+                int x = -500;
+                var curve = MakeCurve(
+                    Enumerable.Range(0, 200).Select(_ => x += random.Next(1, 6) * 5).ToArray(),
+                    Enumerable.Range(0, 200).Select(i => trial % 3 == 0 ? i % 2 * 40 : random.Next(-150, 151)).ToArray());
+                var expected = new List<int>();
+                void Scan(int a, int b) {
+                    double best = 5;
+                    int split = -1;
+                    for (int i = a + 1; i < b; ++i) {
+                        double dx = curve.xs[b] - curve.xs[i];
+                        double dy = curve.ys[b] - curve.ys[i];
+                        double area = dx * (curve.ys[a] - curve.ys[i]) - dy * (curve.xs[a] - curve.xs[i]);
+                        double score = Math.Abs(area) / Math.Sqrt(dx * dx + dy * dy);
+                        if (score > best) {
+                            best = score;
+                            split = i;
+                        }
+                    }
+                    if (split < 0) return;
+                    expected.Add(split);
+                    Scan(a, split);
+                    Scan(split, b);
+                }
+                Scan(2, 196);
+                keep.Clear();
+                curve.Simplify(2, 196, 5, keep);
+                Assert.Equal(expected, keep);
+            }
+        }
+
+        [Fact]
+        public void LongPitchStrokeMergesAndRoundTripsAcrossErasedGap() {
+            var project = Ustx.Create();
+            var part = new UVoicePart { Duration = 260000 };
+            project.parts.Add(part);
+            var curve = new UCurve(project.expressions[Ustx.PITD]);
+            part.curves.Add(curve);
+            var random = new Random(111);
+            for (int i = 0; i < 50000; i++) {
+                curve.xs.Add(i * UCurve.interval);
+                curve.ys.Add(random.Next(-150, 151));
+            }
+            curve.Erase(5000, 5500);
+            var before = curve.Clone();
+            var group = new UCommandGroup(null, deferValidate: true);
+            for (int i = 1; i <= 3; i++) {
+                var cmd = new SetCurveCommand(project, part, Ustx.PITD, i * 5, 350, (i - 1) * 5, 350);
+                group.Commands.Add(cmd);
+                cmd.Execute();
+            }
+            group.Merge();
+            var merged = Assert.Single(group.Commands);
+            var after = curve.Clone();
+            Assert.Equal(350, curve.Sample(10));
+            Assert.Equal(0, curve.Sample(5250));
+            Assert.Contains(4995, curve.xs);
+            Assert.Contains(5505, curve.xs);
+            merged.Unexecute();
+            Assert.Equal(before.xs, curve.xs);
+            Assert.Equal(before.ys, curve.ys);
+            Assert.Equal(before.breaks, curve.breaks);
+            merged.Execute();
+            Assert.Equal(after.xs, curve.xs);
+            Assert.Equal(after.ys, curve.ys);
+            Assert.Equal(after.breaks, curve.breaks);
         }
 
         static void AssertSameValues(UCurve expected, UCurve actual, int from, int to) {
