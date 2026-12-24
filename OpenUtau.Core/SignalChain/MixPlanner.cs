@@ -105,7 +105,7 @@ namespace OpenUtau.Core {
         // ==================== session setup ====================
 
         /// <summary>
-        /// 重播时复用已裁剪的只读伴奏。源数组替换、裁剪或淡化变化才重新复制，
+        /// 没有裁剪和淡化时直接共享只读源数组。重播时复用已裁剪的伴奏，
         /// 位置和时长始终取本次工程值。大数组复制在计划锁外进行，与槽位一起发布。
         /// </summary>
         internal SlotSpec PrepareWave(UWavePart part, UProject project)
@@ -128,6 +128,12 @@ namespace OpenUtau.Core {
                 {
                     samples = previous.pcm;
                 }
+            }
+            // 与 SliceAt 一样只读共享捕获的源。任何实际裁剪或淡化仍使用独立副本。
+            if (samples == null && key.SkipFrames == 0 && key.TrimFrames == 0 &&
+                key.FadeInFrames == 0 && key.FadeOutFrames == 0)
+            {
+                samples = key.Source.Freeze();
             }
             if (samples == null)
             {
