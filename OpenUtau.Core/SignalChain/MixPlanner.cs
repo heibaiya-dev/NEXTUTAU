@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 using OpenUtau.Core.Render;
 using OpenUtau.Core.SignalChain;
 using OpenUtau.Core.Ustx;
@@ -37,13 +39,89 @@ namespace OpenUtau.Core {
 
         /// <summary>冻结后的样本及其最新位置。只有伴奏缓存需要保存裁剪参数。</summary>
         internal sealed record CachedPcm(Frozen<float> pcm, double posMs, double durMs, int channels,
-            WaveKey? Wave = null);
+            WaveKey? Wave = null) {
+            internal LinkedListNode<(UPart part, ulong hash)>? history;
+            internal long Bytes => (long)pcm.Buffer.Length * sizeof(float);
+        }
 
         private readonly Dictionary<UPart, Dictionary<ulong, CachedPcm>> cache =
             new Dictionary<UPart, Dictionary<ulong, CachedPcm>>();
         // 一个片段只缓存当前显示布局，底层引用与渲染缓存共享，内容替换时同步失效。
         private readonly Dictionary<UPart, (RenderProjection snapshot, SlotMixSource source)> displaySources = [];
         private long pcmVersion;
+
+        // Only retired voice PCM counts towards this budget. At 44.1 kHz mono
+        // the defaults keep about 48 / 190 seconds of recent edits for undo.
+        // A count cap also bounds the overhead of silent/empty renders.
+        private const int MaxHistoryEntries = 2048;
+        private readonly long historyLimit;
+        private long historyBytes;
+        private readonly LinkedList<(UPart part, ulong hash)> history = new();
+        // A build can finish before the first render, or for a temporary project.
+        // Remember the full document layout without keeping such parts alive.
+        private readonly ConditionalWeakTable<UVoicePart, HashSet<ulong>> currentPhrases = new();
+        private HashSet<ulong> nextPhrases = [];
+
+        public MixPlanner() : this((OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() ? 8L : 32L) << 20) { }
+
+        internal MixPlanner(long historyLimit) {
+            ArgumentOutOfRangeException.ThrowIfNegative(historyLimit);
+            this.historyLimit = historyLimit;
+        }
+
+        private void Promote(CachedPcm entry) {
+            if (entry.history == null) return;
+            history.Remove(entry.history);
+            entry.history = null;
+            historyBytes -= entry.Bytes;
+        }
+
+        private void Retire(UPart part, ulong hash, CachedPcm entry) {
+            if (entry.history != null) return;
+            // One unusually long phrase must not expel every smaller undo entry.
+            entry.history = entry.Bytes > historyLimit
+                ? history.AddFirst((part, hash)) : history.AddLast((part, hash));
+            historyBytes += entry.Bytes;
+        }
+
+        private void TrimHistory() {
+            while (historyBytes > historyLimit || history.Count > MaxHistoryEntries) {
+                var (part, hash) = history.First!.Value;
+                var entries = cache[part];
+                Promote(entries[hash]);
+                entries.Remove(hash);
+                if (entries.Count == 0) cache.Remove(part);
+                displaySources.Remove(part);
+                pcmVersion++;
+                // Published session slots own the frozen PCM independently.
+                // Never replace a playing slot with Pending on history eviction.
+            }
+        }
+
+        // Called on document changes, never in the audio callback. A playback
+        // request may cover only a range, so it cannot describe the full part.
+        internal void SetCurrentPhrases(UVoicePart part, IEnumerable<ulong> hashes) {
+            lock (lockObj) {
+                completeParts.Remove(part);
+                nextPhrases.Clear();
+                nextPhrases.UnionWith(hashes);
+                currentPhrases.TryGetValue(part, out var previous);
+                if (cache.TryGetValue(part, out var entries)) {
+                    // Only visit the two layouts, not the accumulated edit history.
+                    IEnumerable<ulong> oldHashes = previous != null ? previous : entries.Keys;
+                    foreach (var hash in oldHashes) {
+                        if (!nextPhrases.Contains(hash) && entries.TryGetValue(hash, out var old)) Retire(part, hash, old);
+                    }
+                    foreach (var hash in nextPhrases) {
+                        if (entries.TryGetValue(hash, out var entry)) Promote(entry);
+                    }
+                }
+                currentPhrases.AddOrUpdate(part, nextPhrases);
+                nextPhrases = previous ?? [];
+                // Reclaim the entire undo target before trimming the old version.
+                TrimHistory();
+            }
+        }
 
         // ==================== session ====================
 
@@ -208,8 +286,14 @@ namespace OpenUtau.Core {
         /// </summary>
         public void RegisterPcm(UPart part, ulong phraseHash,
                 double posMs, double durMs, int channels, float[] pcm) {
+            PublishRenderedPcm(part, phraseHash, posMs, durMs, channels, pcm, CancellationToken.None);
+        }
+
+        internal void PublishRenderedPcm(UPart part, ulong phraseHash,
+                double posMs, double durMs, int channels, float[] pcm, CancellationToken cancellation) {
             Frozen<float> frozen = pcm.Freeze();
             lock (lockObj) {
+                cancellation.ThrowIfCancellationRequested();
                 Store(part, phraseHash, new CachedPcm(frozen, posMs, durMs, channels));
                 UpdateSlots(part, phraseHash, frozen, SlotState.Ready);
             }
@@ -223,7 +307,13 @@ namespace OpenUtau.Core {
                 partCache = [];
                 cache.Add(part, partCache);
             }
+            if (partCache.TryGetValue(hash, out var previous)) Promote(previous);
             partCache[hash] = placement;
+            // A render can finish after its phrase has been edited or deleted.
+            if (part is UVoicePart voice && currentPhrases.TryGetValue(voice, out var current) && !current.Contains(hash)) {
+                Retire(part, hash, placement);
+                TrimHistory();
+            }
             displaySources.Remove(part);
             pcmVersion++;
         }
@@ -241,8 +331,9 @@ namespace OpenUtau.Core {
         /// </summary>
         public void MarkFailed(UPart part, ulong phraseHash) {
             lock (lockObj) {
-                if (cache.TryGetValue(part, out var partCache)) {
-                    partCache.Remove(phraseHash);
+                if (cache.TryGetValue(part, out var partCache) && partCache.Remove(phraseHash, out var entry)) {
+                    Promote(entry);
+                    if (partCache.Count == 0) cache.Remove(part);
                     displaySources.Remove(part);
                     pcmVersion++;
                 }
@@ -257,7 +348,9 @@ namespace OpenUtau.Core {
         /// </summary>
         public void EvictPart(UPart part) {
             lock (lockObj) {
-                cache.Remove(part);
+                if (cache.Remove(part, out var partCache)) {
+                    foreach (var entry in partCache.Values) Promote(entry);
+                }
                 displaySources.Remove(part);
                 pcmVersion++;
                 completeParts.Remove(part);
@@ -269,6 +362,8 @@ namespace OpenUtau.Core {
         public void Clear() {
             lock (lockObj) {
                 cache.Clear();
+                history.Clear();
+                historyBytes = 0;
                 displaySources.Clear();
                 pcmVersion++;
                 completeParts.Clear();
@@ -283,8 +378,17 @@ namespace OpenUtau.Core {
         /// Called by the render pass at the moment every phrase of a part has samples.
         /// </summary>
         public void MarkPartComplete(UPart part, IEnumerable<ulong> phraseHashes) {
+            TryCompleteRender(part, phraseHashes, CancellationToken.None);
+        }
+
+        internal bool TryCompleteRender(UPart part, IEnumerable<ulong> phraseHashes, CancellationToken cancellation) {
             lock (lockObj) {
-                completeParts[part] = new HashSet<ulong>(phraseHashes);
+                cancellation.ThrowIfCancellationRequested();
+                var done = new HashSet<ulong>(phraseHashes);
+                if (part is UVoicePart voice && currentPhrases.TryGetValue(voice, out var current)
+                        && !done.IsSubsetOf(current)) return false;
+                completeParts[part] = done;
+                return true;
             }
         }
 

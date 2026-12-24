@@ -385,8 +385,8 @@ namespace OpenUtau.Core.Render {
                 if (planner.TryGetPhrasePcm(request.part, phrase.hash, out _)) {
                     progress.Complete(phrase.phones.Length, string.Empty);
                     DocManager.Inst.ExecuteCmd(new PhraseRenderStateNotification(request.part, phrase, true));
-                    if (Interlocked.Increment(ref request.completedPhrases) == request.phrases.Length) {
-                        planner.MarkPartComplete(request.part, request.phrases.Select(p => p.hash));
+                    if (Interlocked.Increment(ref request.completedPhrases) == request.phrases.Length &&
+                            planner.TryCompleteRender(request.part, request.phrases.Select(p => p.hash), cancellation.Token)) {
                         request.part.SetRenderMixComplete(true);
                         DocManager.Inst.ExecuteCmd(new PartRenderedNotification(request.part));
                     }
@@ -404,7 +404,7 @@ namespace OpenUtau.Core.Render {
                 try {
                 result = RenderPhraseAudio(phrase, project.timeAxis, progress, request.trackNo, cancellation, renderEvents)
                     .GetAwaiter().GetResult();
-                planner.RegisterPcm(request.part, phrase.hash, tuple.offsetMs, tuple.estimatedLengthMs, 1, result.samples);
+                planner.PublishRenderedPcm(request.part, phrase.hash, tuple.offsetMs, tuple.estimatedLengthMs, 1, result.samples, cancellation.Token);
                 if (result.samples != null) {
                     PhraseWaveformCache.Put(
                         request.trackNo,
@@ -426,8 +426,8 @@ namespace OpenUtau.Core.Render {
                 if (!realCurvesPublished) {
                     PublishRealCurveUpdates(request.part, phrase);
                 }
-                if (Interlocked.Increment(ref request.completedPhrases) == request.phrases.Length) {
-                    planner.MarkPartComplete(request.part, request.phrases.Select(p => p.hash));
+                if (Interlocked.Increment(ref request.completedPhrases) == request.phrases.Length &&
+                        planner.TryCompleteRender(request.part, request.phrases.Select(p => p.hash), cancellation.Token)) {
                     request.part.SetRenderMixComplete(true);
                     DocManager.Inst.ExecuteCmd(new PartRenderedNotification(request.part));
                 }

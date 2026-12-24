@@ -433,6 +433,7 @@ namespace OpenUtau.Core.Ustx {
                 lock (this) {
                     phraseAppliedGeneration = generation;
                     renderPhrases.Clear();
+                    PlaybackManager.Inst.MixPlanner.SetCurrentPhrases(this, []);
                 }
                 phraseGate.MarkCompleted(generation);
                 return;
@@ -450,6 +451,7 @@ namespace OpenUtau.Core.Ustx {
                 Log.Error(e, "Failed to build phrase source {part}", Id);
                 lock (this) {
                     renderPhrases.Clear();
+                    PlaybackManager.Inst.MixPlanner.SetCurrentPhrases(this, []);
                 }
                 phraseGate.MarkCompleted(generation);
             }
@@ -472,6 +474,7 @@ namespace OpenUtau.Core.Ustx {
                     phraseAppliedGeneration = source.Generation;
                     renderPhrases.Clear();
                     renderPhrases.AddRange(phrases);
+                    PlaybackManager.Inst.MixPlanner.SetCurrentPhrases(this, phrases.Select(p => p.hash));
                 }
             }
             if (!applied) {
@@ -481,7 +484,6 @@ namespace OpenUtau.Core.Ustx {
             // leave the authoritative mix path until a render pass marks the new
             // hashes complete (mirrors pre-MixPlanner "mix incomplete → phrase cache").
             SetRenderMixComplete(false);
-            PlaybackManager.Inst.MixPlanner.InvalidatePartCompleteness(this);
             phraseGate.MarkCompleted(source.Generation);
             if (DocManager.Inst.MainScheduler != null) {
                 RenderView.Inst.InvalidateAll();
