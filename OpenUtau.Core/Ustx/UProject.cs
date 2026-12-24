@@ -154,7 +154,7 @@ namespace OpenUtau.Core.Ustx {
             }
             foreach (var part in parts) {
                 var track = tracks[part.trackNo];
-                if (part is UWavePart wave) {
+                if (destination != FilePath && part is UWavePart wave && part.GetType() == typeof(UWavePart)) {
                     wave.SetRelativePath(destination);
                 } else {
                     part.BeforeSave(this, track);

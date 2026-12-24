@@ -122,7 +122,7 @@ namespace OpenUtau.App.Views {
                 TimeSpan.FromSeconds(1),
                 DispatcherPriority.Normal,
                 (_, _) => {
-                    if (!Preferences.Default.AutosaveEnabled) {
+                    if (!Preferences.Default.AutosaveEnabled || DocManager.Inst.HasOpenUndoGroup) {
                         return;
                     }
                     if ((DateTime.UtcNow - lastAutosave).TotalSeconds
@@ -138,16 +138,18 @@ namespace OpenUtau.App.Views {
                             ThemeManager.GetString("progress.saved"), DateTime.Now);
                         DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, message, autoClearSeconds: 3));
                     } else {
-                        var result = DocManager.Inst.AutoSave();
-                        if (result == true) {
+                        void Completed(bool success) {
+                            if (!success) {
+                                DocManager.Inst.ExecuteCmd(new ToastNotification(
+                                    "MainWindow", "Failed to autosave", "errors.failed.autosave"));
+                                return;
+                            }
                             string message = string.Format(
                                 ThemeManager.GetString("progress.autosaved"), DateTime.Now);
                             DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, message, autoClearSeconds: 3));
                             viewModel.RaisePropertyChanged(nameof(viewModel.Title));
-                        } else if (result == false) {
-                            DocManager.Inst.ExecuteCmd(new ToastNotification(
-                                "MainWindow", "Failed to autosave", "errors.failed.autosave"));
                         }
+                        if (DocManager.Inst.AutoSave(Completed) == false) Completed(false);
                     }
                 });
             notificationManager = new WindowNotificationManager(this) {
@@ -208,6 +210,7 @@ namespace OpenUtau.App.Views {
             Log.Information("Created main window.");
             this.Cursor = null;
             Closed += (_, _) => {
+                DocManager.Inst.PreservePendingSidecarOnly(DocManager.Inst.Project);
                 if (!Preferences.Default.DeleteAutoSaveOnClose) {
                     return;
                 }

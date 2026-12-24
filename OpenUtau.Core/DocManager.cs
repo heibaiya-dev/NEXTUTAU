@@ -294,6 +294,7 @@ namespace OpenUtau.Core {
 
         /// <summary>Deletes the sidecar autosave for <paramref name="filePath"/>. Returns false if that path is itself the autosave.</summary>
         public bool DeleteAutoSave(string filePath) {
+            autosaveCommit = AutosaveCommit.Discard;
             try {
                 string backup = GetAutosavePath();
                 if (filePath.Equals(backup, StringComparison.OrdinalIgnoreCase)) {
@@ -313,12 +314,29 @@ namespace OpenUtau.Core {
 
         volatile int autosaveInFlight;
 
-        /// <returns>true if a file was written/scheduled; false on failure; null if disabled or nothing to save.</returns>
-        public bool? AutoSave() {
+        // A single backup can be pending. Final rename and bookkeeping run on
+        // the UI thread, in order with manual saves and project switches.
+        enum AutosaveCommit { Current, SidecarOnly, Discard }
+        AutosaveCommit autosaveCommit;
+
+        // Keep a separate recovery copy when appropriate, but never allow a
+        // delayed autosave to overwrite an explicit save or reopen recovery.
+        public void PreservePendingSidecarOnly(UProject project) {
+            if (ReferenceEquals(project, Project) && autosaveCommit == AutosaveCommit.Current) {
+                autosaveCommit = AutosaveCommit.SidecarOnly;
+            }
+        }
+
+        public bool? AutoSave() => AutoSave(null);
+
+        /// <summary>The UI callback reports completion unless another save or load superseded it.</summary>
+        /// <returns>True if scheduled, false if scheduling failed, null if skipped.</returns>
+        public bool? AutoSave(Action<bool>? onComplete, Action<Action>? postOnUIThread = null) {
+            postOnUIThread ??= PostOnUIThread;
             if (Project == null) {
                 return null;
             }
-            if (!Preferences.Default.AutosaveEnabled) {
+            if (!Preferences.Default.AutosaveEnabled || HasOpenUndoGroup) {
                 return null;
             }
             if (undoQueue.LastOrDefault() == autosavedPoint) {
@@ -332,39 +350,63 @@ namespace OpenUtau.Core {
                 string backup = GetAutosavePath();
                 var project = Project;
                 var undoPoint = undoQueue.LastOrDefault();
+                var revision = Revision;
                 Log.Information("Autosave {Backup}.", backup);
-                // Serialize under Project lock off the UI thread; disk write stays off UI too.
-                Task.Run(() => {
+                string originalPath = project.FilePath;
+                string tempPath = Path.Join(Path.GetDirectoryName(backup), $"{Guid.NewGuid():N}.tmp");
+                autosaveCommit = AutosaveCommit.Current;
+
+                void Commit(bool written) {
+                    bool success = false;
                     try {
-                        string yaml = Format.Ustx.SerializeProject(project, backup);
-                        string tempPath = backup + ".tmp";
-                        File.WriteAllText(tempPath, yaml, System.Text.Encoding.UTF8);
-                        File.Move(tempPath, backup, true);
-                        if (backup != project.FilePath) {
-                            Preferences.Default.RecoveryPath = backup;
-                            Preferences.Save();
-                        }
-                        void FinishOk() {
-                            autosavedPoint = undoPoint;
-                            if (backup == Project?.FilePath) {
-                                savedPoint = autosavedPoint;
-                                Project.Saved = true;
+                        if (!ReferenceEquals(project, Project) || autosaveCommit == AutosaveCommit.Discard) return;
+                        bool inPlace = backup == originalPath;
+                        bool sidecarOnly = autosaveCommit == AutosaveCommit.SidecarOnly;
+                        bool sameRevision = Revision == revision && !HasOpenUndoGroup;
+                        // The worker may have serialized a later edit. Never associate
+                        // its output with a different undo point, even after undo.
+                        if (inPlace && (sidecarOnly || !sameRevision)) return;
+                        if (sidecarOnly && originalPath != project.FilePath) return;
+                        if (written) {
+                            File.Move(tempPath, backup, true);
+                            success = true;
+                            if (sameRevision) autosavedPoint = undoPoint;
+                            if (sidecarOnly) return;
+                            if (inPlace) {
+                                savedPoint = undoPoint;
+                                project.Saved = true;
+                            } else {
+                                Preferences.Default.RecoveryPath = backup;
+                                Preferences.Save();
                             }
-                            Interlocked.Exchange(ref autosaveInFlight, 0);
                             Log.Information("Autosaved {Backup}.", backup);
-                        }
-                        if (PostOnUIThread != null) {
-                            PostOnUIThread(FinishOk);
-                        } else {
-                            FinishOk();
                         }
                     } catch (Exception e) {
                         Log.Error(e, "Autosave failed.");
-                        if (PostOnUIThread != null) {
-                            PostOnUIThread(() => Interlocked.Exchange(ref autosaveInFlight, 0));
-                        } else {
-                            Interlocked.Exchange(ref autosaveInFlight, 0);
+                    } finally {
+                        try {
+                            if (!success) File.Delete(tempPath);
+                        } catch (Exception e) {
+                            Log.Warning(e, "Failed to clean up {TempPath}.", tempPath);
                         }
+                        Interlocked.Exchange(ref autosaveInFlight, 0);
+                    }
+                    if (autosaveCommit == AutosaveCommit.Current) onComplete?.Invoke(success);
+                }
+
+                Task.Run(() => {
+                    bool written = false;
+                    try {
+                        string yaml = Format.Ustx.SerializeProject(project, backup);
+                        File.WriteAllText(tempPath, yaml, System.Text.Encoding.UTF8);
+                        written = true;
+                    } catch (Exception e) {
+                        Log.Error(e, "Autosave failed.");
+                    }
+                    if (postOnUIThread != null) {
+                        postOnUIThread(() => Commit(written));
+                    } else {
+                        Commit(written);
                     }
                 });
                 return true;
@@ -415,6 +457,7 @@ namespace OpenUtau.Core {
                     undoGroup = null;
                     savedPoint = null;
                     autosavedPoint = null;
+                    autosaveCommit = AutosaveCommit.Discard;
                     Project = notification.project;
                     playPosTick = 0;
                     rangeStartTick = 0;

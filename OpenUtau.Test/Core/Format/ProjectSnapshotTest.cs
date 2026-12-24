@@ -90,6 +90,25 @@ namespace OpenUtau.Core.Format {
             Assert.Single(retry.voiceParts);
         }
 
+        sealed class CustomWavePart : UWavePart {
+            internal int Visits;
+            public override void BeforeSave(UProject project, UTrack track) {
+                Visits++;
+                base.BeforeSave(project, track);
+            }
+        }
+
+        [Fact]
+        public void WaveSubclassesStillReceiveBeforeSave() {
+            var project = Ustx.Create();
+            project.FilePath = Path.Combine(Path.GetTempPath(), "song.ustx");
+            var wave = new CustomWavePart { FilePath = Path.Combine(Path.GetTempPath(), "input.wav") };
+            project.parts.Add(wave);
+            Ustx.SerializeProject(project);
+            Ustx.SerializeProject(project, Path.Combine(Path.GetTempPath(), "backup", "copy.ustx"));
+            Assert.Equal(2, wave.Visits);
+        }
+
         sealed class TempFolder : IDisposable {
             readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("nextutau-snapshot-");
             public string Path => directory.FullName;
