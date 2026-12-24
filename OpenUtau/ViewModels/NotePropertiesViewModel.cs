@@ -623,8 +623,15 @@ namespace OpenUtau.App.ViewModels {
                     } else {
                         value = 0;
                     }
-                    foreach (UNote note in selectedNotes) {
-                        DocManager.Inst.ExecuteCmd(new ChangeNoteTuningCommand(Part, note, value));
+                    // Validate the part once per slider change, including mixed selections.
+                    var changed = selectedNotes.Where(note => note.tuning != value).ToArray();
+                    if (changed.Length > 0) {
+                        DocManager.Inst.ExecuteCmd(new ChangeNoteTuningCommand(
+                            Part, changed, Enumerable.Repeat(value, changed.Length).ToArray()));
+                    } else if (obj is null or string) {
+                        // A reset or invalid text can still need a display refresh.
+                        Tuning = value;
+                        this.RaisePropertyChanged(nameof(Tuning));
                     }
                 } else if (tag == "PortamentoLength" || tag == "PortamentoLength_TextBox") {
                     PortamentoLength = ParseValue(obj, tag, 2, 320, NotePresets.Default.DefaultPortamento.PortamentoLength);
