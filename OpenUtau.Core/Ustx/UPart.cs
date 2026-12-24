@@ -701,7 +701,11 @@ namespace OpenUtau.Core.Ustx {
         }
 
         public override void BeforeSave(UProject project, UTrack track) {
-            relativePath = Path.GetRelativePath(Path.GetDirectoryName(project.FilePath), FilePath);
+            SetRelativePath(project.FilePath);
+        }
+
+        internal void SetRelativePath(string destination) {
+            relativePath = Path.GetRelativePath(Path.GetDirectoryName(destination), FilePath);
         }
 
         public override void AfterLoad(UProject project, UTrack track) {

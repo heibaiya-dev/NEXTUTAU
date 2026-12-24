@@ -118,10 +118,8 @@ namespace OpenUtau.Core.Format {
             try {
                 project.ustxVersion = kUstxVersion;
                 project.FilePath = filePath;
-                project.BeforeSave();
-                File.WriteAllText(filePath, Yaml.DefaultSerializer.Serialize(project), Encoding.UTF8);
+                File.WriteAllText(filePath, SerializeProject(project), Encoding.UTF8);
                 project.Saved = true;
-                project.AfterSave();
                 Preferences.Default.RecoveryPath = string.Empty;
                 Preferences.Save();
                 DocManager.Inst.Recovered = false;
@@ -131,14 +129,26 @@ namespace OpenUtau.Core.Format {
             }
         }
 
+        // BeforeSave publishes transient voiceParts/waveParts, and AfterSave clears them.
+        // Lock the whole operation, not just the YAML emitter. Disk I/O and notifications
+        // run after releasing the document lock.
+        internal static string SerializeProject(UProject project, string? destination = null) {
+            lock (project) {
+                try {
+                    project.ustxVersion = kUstxVersion;
+                    project.BeforeSave(destination ?? project.FilePath);
+                    return Yaml.DefaultSerializer.Serialize(project);
+                } finally {
+                    project.AfterSave();
+                }
+            }
+        }
+
         public static void AutoSave(string filePath, UProject project) {
             try {
-                project.ustxVersion = kUstxVersion;
-                project.BeforeSave();
                 string tempPath = filePath + ".tmp";
-                File.WriteAllText(tempPath, Yaml.DefaultSerializer.Serialize(project), Encoding.UTF8);
+                File.WriteAllText(tempPath, SerializeProject(project, filePath), Encoding.UTF8);
                 File.Move(tempPath, filePath, true);
-                project.AfterSave();
                 // In-place autosave writes the real project path; do not treat it as a recovery sidecar.
                 if (filePath != project.FilePath) {
                     Preferences.Default.RecoveryPath = filePath;

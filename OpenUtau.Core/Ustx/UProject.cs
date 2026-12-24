@@ -144,12 +144,21 @@ namespace OpenUtau.Core.Ustx {
             return note;
         }
 
-        public void BeforeSave() {
+        public void BeforeSave() => BeforeSave(FilePath);
+
+        // A backup can go to another directory, or race with Save As. Compute its
+        // relative audio paths against its own destination without changing FilePath.
+        internal void BeforeSave(string destination) {
             foreach (var track in tracks) {
                 track.BeforeSave();
             }
             foreach (var part in parts) {
-                part.BeforeSave(this, tracks[part.trackNo]);
+                var track = tracks[part.trackNo];
+                if (part is UWavePart wave) {
+                    wave.SetRelativePath(destination);
+                } else {
+                    part.BeforeSave(this, track);
+                }
             }
             voiceParts = parts
                 .Where(part => part is UVoicePart)

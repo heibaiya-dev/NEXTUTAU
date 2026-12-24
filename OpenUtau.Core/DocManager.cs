@@ -336,13 +336,7 @@ namespace OpenUtau.Core {
                 // Serialize under Project lock off the UI thread; disk write stays off UI too.
                 Task.Run(() => {
                     try {
-                        string yaml;
-                        lock (project) {
-                            project.ustxVersion = Format.Ustx.kUstxVersion;
-                            project.BeforeSave();
-                            yaml = Yaml.DefaultSerializer.Serialize(project);
-                            project.AfterSave();
-                        }
+                        string yaml = Format.Ustx.SerializeProject(project, backup);
                         string tempPath = backup + ".tmp";
                         File.WriteAllText(tempPath, yaml, System.Text.Encoding.UTF8);
                         File.Move(tempPath, backup, true);

@@ -150,13 +150,7 @@ namespace OpenUtau.Core.DawIntegration {
             if (string.IsNullOrEmpty(project.FilePath)) {
                 throw UnsavedProject();
             }
-            project.ustxVersion = Format.Ustx.kUstxVersion;
-            project.BeforeSave();
-            try {
-                return Yaml.DefaultSerializer.Serialize(project);
-            } finally {
-                project.AfterSave();
-            }
+            return Format.Ustx.SerializeProject(project);
         }
     }
 
