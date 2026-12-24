@@ -1708,7 +1708,6 @@ namespace OpenUtau.App.Controls {
             }
             var noteHitInfo = ViewModel.NotesViewModel.HitTest.HitTestNote(point.Position);
             if (noteHitInfo.hitBody) {
-                var selectedNotes = ViewModel.NotesViewModel.Selection.ToList();
                 if (noteHitInfo.hitResizeArea) {
                     editState = new NoteResizeEditState(
                         control, ViewModel, this, noteHitInfo.note,
@@ -1716,7 +1715,7 @@ namespace OpenUtau.App.Controls {
                     Cursor = ViewConstants.cursorSizeWE;
                 } else if (args.KeyModifiers == cmdKey) {
                     ViewModel.NotesViewModel.ToggleSelectNote(noteHitInfo.note);
-                } else if (args.KeyModifiers == KeyModifiers.Shift && selectedNotes.Count > 0) {
+                } else if (args.KeyModifiers == KeyModifiers.Shift && !ViewModel.NotesViewModel.Selection.IsEmpty) {
                     ViewModel.NotesViewModel.SelectNotesUntil(noteHitInfo.note);
                 } else if (ViewModel.KnifeTool && args.KeyModifiers != cmdKey) {
                     ViewModel.NotesViewModel.DeselectNotes();

@@ -1170,39 +1170,43 @@ namespace OpenUtau.App.ViewModels {
             if (Part == null) {
                 return;
             }
-            if (Part.notes.Intersect(Selection).ToList().Count == 0) {
+            if (Selection.IsEmpty) {
                 SelectNote(note);
                 return;
             }
-            var thisIndex = Part.notes.IndexOf(note);
-            if (thisIndex < 0) {
+
+            // Use the part's current order, including its tie-break for simultaneous notes.
+            // A selection can also contain notes that have left the part.
+            var single = Selection.Count == 1 ? Selection.FirstOrDefault() : null;
+            HashSet<UNote>? selected = null;
+            if (single == null) {
+                selected = new HashSet<UNote>(Selection.Count, ReferenceEqualityComparer.Instance);
+                selected.UnionWith(Selection);
+            }
+            bool IsSelected(UNote item) => selected?.Contains(item) ?? ReferenceEquals(single, item);
+
+            int first = Part.notes.Count, last = -1, index = 0, selectedInPart = 0;
+            bool foundTarget = false;
+            foreach (var item in Part.notes) {
+                bool isTarget = ReferenceEquals(item, note);
+                bool isSelected = IsSelected(item);
+                if (isTarget || isSelected) {
+                    first = Math.Min(first, index);
+                    last = index;
+                    foundTarget |= isTarget;
+                    if (isSelected) selectedInPart++;
+                }
+                index++;
+            }
+            if (selectedInPart == 0) {
+                SelectNote(note);
                 return;
             }
-            var firstSelectedNote = Part.notes.FirstOrDefault(x => Selection.Contains(x));
-            if (firstSelectedNote == null) {
-                return;
-            }
-            var rangeStart = Part.notes.IndexOf(firstSelectedNote);
-            var lastSelectedNote = Part.notes.LastOrDefault(x => Selection.Contains(x));
-            if (lastSelectedNote == null) {
-                return;
-            }
-            var rangeEndInclusive = Part.notes.IndexOf(lastSelectedNote);
-            int rangeToAddStart;
-            int rangeToAddEndInclusive;
-            if (thisIndex < rangeStart) {
-                rangeToAddStart = thisIndex;
-                rangeToAddEndInclusive = rangeEndInclusive;
-            } else if (thisIndex > rangeEndInclusive) {
-                rangeToAddStart = rangeStart;
-                rangeToAddEndInclusive = thisIndex;
-            } else {
-                rangeToAddStart = rangeStart;
-                rangeToAddEndInclusive = rangeEndInclusive;
-            }
-            var notesToAdd = Part.notes.ToList().GetRange(rangeToAddStart, rangeToAddEndInclusive - rangeToAddStart + 1);
-            var changed = Selection.Add(notesToAdd);
-            if (changed) {
+            int length = last - first + 1;
+            if (!foundTarget || selectedInPart == length) return;
+            // Fill gaps as well as extending either end. Leave temporary box selection alone.
+            var missing = Part.notes.Skip(first).Take(length).Where(item => !IsSelected(item));
+            if (Selection.Add(missing)) {
                 MessageBus.Current.SendMessage(new NotesSelectionEvent(Selection));
             }
         }

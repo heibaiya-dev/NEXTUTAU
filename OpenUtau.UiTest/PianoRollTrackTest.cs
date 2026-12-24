@@ -353,6 +353,60 @@ namespace OpenUtau.UiTest {
         }, AdjacentParts);
 
         [Fact]
+        public void ShiftClickExtendsEitherEndAndFillsGaps() => WithPianoRoll((window, vm, canvas, parts) => {
+            var part = parts[0];
+            var notes = part.notes.ToArray();
+            vm.TickWidth = 0.35;
+            vm.TickOffset = 0;
+            HeadlessUi.Flush();
+            void ShiftClick(int index) {
+                var at = NoteCenter(window, vm, canvas, part, notes[index]);
+                window.MouseDown(at, MouseButton.Left, RawInputModifiers.Shift);
+                window.MouseUp(at, MouseButton.Left, RawInputModifiers.Shift);
+                HeadlessUi.Flush();
+            }
+
+            vm.SelectNote(notes[1]);
+            vm.SelectNote(notes[3], false);
+            ShiftClick(2);
+            Assert.Equal(notes[1..4], vm.Selection.ToArray());
+            ShiftClick(0);
+            Assert.Equal(notes[..4], vm.Selection.ToArray());
+            Assert.Same(notes[0], vm.Selection.Head);
+            ShiftClick(4);
+            Assert.Equal(notes, vm.Selection.ToArray());
+            Assert.Same(notes[4], vm.Selection.Head);
+            ShiftClick(1);
+            Assert.Same(notes[4], vm.Selection.Head);
+        }, new[] { (0, new[] { 0, 240, 60, 300, 240, 62, 600, 240, 64, 900, 240, 62, 1200, 240, 60 }) });
+
+        [Fact]
+        public void ShiftSelectionUsesCurrentPartAndIgnoresBoxPreview() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var project = DocManager.Inst.Project;
+            var part = new UVoicePart { Duration = 1920 };
+            // Simultaneous notes have distinct identities and a definite order within the part.
+            foreach (int tick in new[] { 0, 300, 300, 900 }) {
+                part.notes.Add(project.CreateNote(60, tick, 240));
+            }
+            using var vm = new NotesViewModel { Part = part };
+            var other = project.CreateNote(60, 0, 240);
+            var notes = part.notes.ToArray();
+            vm.SelectNote(other);
+            vm.SelectNotesUntil(notes[0]);
+            Assert.Same(notes[0], Assert.Single(vm.Selection));
+            vm.SelectNotesUntil(other);
+            Assert.Same(notes[0], Assert.Single(vm.Selection));
+
+            vm.Selection.SetTemporarySelection(new[] { notes[3] });
+            vm.SelectNotesUntil(notes[1]);
+            Assert.Equal(notes[..2], vm.Selection.ToArray());
+            Assert.Same(notes[3], Assert.Single(vm.Selection.TempSelectedNotes));
+            vm.SelectNotesUntil(notes[2]);
+            Assert.Equal(notes[..3], vm.Selection.ToArray());
+        });
+
+        [Fact]
         public void ModifierClicksStayOnTheOpenPart() => WithPianoRoll((window, notesVm, canvas, parts) => {
             var (first, second) = (parts[0], parts[1]);
             notesVm.TickWidth = 0.2;
