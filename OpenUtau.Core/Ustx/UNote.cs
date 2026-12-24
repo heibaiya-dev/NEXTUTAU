@@ -91,6 +91,7 @@ namespace OpenUtau.Core.Ustx {
         }
 
         public void BeforeSave(UProject project, UTrack track, UVoicePart part) {
+            if (phonemeExpressions.Count < 2) return;
             phonemeExpressions = phonemeExpressions
                 .OrderBy(exp => exp.index)
                 .ThenBy(exp => exp.abbr)
@@ -260,6 +261,17 @@ namespace OpenUtau.Core.Ustx {
                     });
                 }
             }
+        }
+
+        internal UNote CopyForSave() {
+            var copy = (UNote)MemberwiseClone();
+            copy.pitch = pitch?.Clone();
+            copy.vibrato = vibrato?.Clone();
+            // A missing or changed descriptor must not drop or clamp an authored value.
+            copy.phonemeExpressions = phonemeExpressions.ConvertAll(e =>
+                new UExpression(e.abbr) { index = e.index, value = e.value });
+            copy.phonemeOverrides = phonemeOverrides.ConvertAll(o => o.Clone());
+            return copy;
         }
 
         public UNote Clone() {

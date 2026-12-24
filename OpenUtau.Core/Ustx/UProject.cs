@@ -144,6 +144,27 @@ namespace OpenUtau.Core.Ustx {
             return note;
         }
 
+        // Only YAML-visible data is copied. Resolve singer/phonemizer metadata and
+        // relative paths now, so the writer never has to consult the live editor.
+        internal UProject CaptureForSave(string destination) {
+            lock (this) {
+                var copy = (UProject)MemberwiseClone();
+                copy.FilePath = destination;
+                copy.ustxVersion = Format.Ustx.kUstxVersion;
+                copy.expressions = expressions.ToDictionary(p => p.Key, p => p.Value.CopyForSave());
+                copy.expSelectors = expSelectors?.ToArray();
+                copy.expressionGraphs = expressionGraphs?.ConvertAll(g => g.Clone());
+                copy.defaultExpressionGraphs = defaultExpressionGraphs == null ? null : new(defaultExpressionGraphs);
+                copy.timeSignatures = timeSignatures.ConvertAll(t =>
+                    new UTimeSignature(t.barPosition, t.beatPerBar, t.beatUnit));
+                copy.tempos = tempos.ConvertAll(t => new UTempo(t.position, t.bpm));
+                copy.tracks = tracks.ConvertAll(track => track.CopyForSave());
+                copy.parts = parts.ConvertAll(part => part.CopyForSave());
+                copy.BeforeSave();
+                return copy;
+            }
+        }
+
         public void BeforeSave() => BeforeSave(FilePath);
 
         // A backup can go to another directory, or race with Save As. Compute its
