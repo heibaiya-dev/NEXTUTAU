@@ -396,14 +396,12 @@ namespace OpenUtau.Core {
             ThreadGuard.AssertUi();
             if (cmd is UNotification) {
                 if (cmd is SaveProjectNotification saveProjectNotif) {
-                    if (undoQueue.Count > 0) {
-                        savedPoint = undoQueue.Last();
+                    string path = string.IsNullOrEmpty(saveProjectNotif.Path) ? Project.FilePath : saveProjectNotif.Path;
+                    saveProjectNotif.Succeeded = Format.Ustx.TrySave(path, Project);
+                    if (!saveProjectNotif.Succeeded) {
+                        return; // No save notification for recent files or DAW listeners.
                     }
-                    if (string.IsNullOrEmpty(saveProjectNotif.Path)) {
-                        Format.Ustx.Save(Project.FilePath, Project);
-                    } else {
-                        Format.Ustx.Save(saveProjectNotif.Path, Project);
-                    }
+                    savedPoint = undoQueue.LastOrDefault();
                 } else if (cmd is LoadProjectNotification notification) {
                     if (Preferences.Default.DeleteAutoSaveOnClose) {
                         string previousPath = Project?.FilePath ?? string.Empty;

@@ -112,6 +112,7 @@ namespace OpenUtau.Core {
 
     public class SaveProjectNotification : UNotification {
         public string Path;
+        public bool Succeeded { get; internal set; }
         public SaveProjectNotification(string path) {
             Path = path;
         }

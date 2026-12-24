@@ -114,7 +114,25 @@ namespace OpenUtau.Core.Format {
             return project;
         }
 
-        public static void Save(string filePath, UProject project) {
+        public static void Save(string filePath, UProject project) => TrySave(filePath, project);
+
+        internal static bool TrySave(string filePath, UProject project) {
+            try {
+                lock (project) {
+                    WriteProject(filePath, project);
+                }
+            } catch (Exception ex) {
+                var e = new MessageCustomizableException($"Failed to save ustx: {filePath}", $"<translate:errors.failed.save>: {filePath}", ex);
+                DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(e));
+                return false;
+            }
+            return true;
+        }
+
+        static void WriteProject(string filePath, UProject project) {
+            // Save As needs the new directory for relative audio paths, but a failed
+            // attempt must leave subsequent saves pointing at the original file.
+            var originalPath = project.FilePath;
             try {
                 project.ustxVersion = kUstxVersion;
                 project.FilePath = filePath;
@@ -125,9 +143,10 @@ namespace OpenUtau.Core.Format {
                 Preferences.Default.RecoveryPath = string.Empty;
                 Preferences.Save();
                 DocManager.Inst.Recovered = false;
-            } catch (Exception ex) {
-                var e = new MessageCustomizableException($"Failed to save ustx: {filePath}", $"<translate:errors.failed.save>: {filePath}", ex);
-                DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(e));
+            } catch {
+                project.FilePath = originalPath;
+                project.AfterSave();
+                throw;
             }
         }
 
