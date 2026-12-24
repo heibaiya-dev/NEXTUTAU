@@ -205,7 +205,7 @@ namespace OpenUtau.App.ViewModels {
             var candidates = NoteRangeIndex.For(viewModel.Part).Candidates(leftTick, rightTick);
             foreach (var note in candidates) {
                 if (note.LeftBound >= rightTick || note.RightBound <= leftTick || note.OverlapError ||
-                        note.pitch.data.Count < 2 || locked && !viewModel.Selection.Contains(note)) continue;
+                        note.pitch.data.Count < 2 || locked && !viewModel.Selection.ContainsForHitTest(note)) continue;
                 for (int i = 0; i < note.pitch.data.Count; i++) {
                     var pitch = note.pitch.data[i];
                     int tick = timeAxis.MsPosToTickPos(note.PositionMs + pitch.X) - viewModel.Part.position;
@@ -222,7 +222,7 @@ namespace OpenUtau.App.ViewModels {
                 if (note.LeftBound >= rightTick || note.RightBound <= leftTick || note.OverlapError) {
                     continue;
                 }
-                if (locked && !viewModel.Selection.Contains(note)) {
+                if (locked && !viewModel.Selection.ContainsForHitTest(note)) {
                     continue;
                 }
                 double lastX = 0, lastY = 0;
@@ -382,7 +382,7 @@ namespace OpenUtau.App.ViewModels {
             VibratoHitInfo result = default;
             result.point = mousePos;
             foreach (var note in viewModel.Part.notes) {
-                if (Preferences.Default.LockUnselectedNotesVibrato && viewModel.Selection.Count > 0 && !viewModel.Selection.Contains(note)) {
+                if (Preferences.Default.LockUnselectedNotesVibrato && viewModel.Selection.Count > 0 && !viewModel.Selection.ContainsForHitTest(note)) {
                     continue;
                 }
                 result.note = note;

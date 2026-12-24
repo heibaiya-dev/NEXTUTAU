@@ -13,6 +13,26 @@ namespace OpenUtau.App.ViewModels {
         /// Actual selected notes. Stored as sorted set to always have correct first/last
         /// </summary>
         private readonly SortedSet<UNote> _notes = new SortedSet<UNote>();
+        // Membership is by reference, even while a drag changes the sort keys.
+        // Only committed notes lock pitch and vibrato handles. A pending box selection
+        // belongs to the preview until CommitTemporarySelection adds its notes.
+        private HashSet<UNote>? hitTestNotes;
+
+        internal bool ContainsForHitTest(UNote note) {
+            if (_notes.Count <= 1) return ReferenceEquals(_notes.Min, note);
+            if (hitTestNotes == null) {
+                hitTestNotes = new HashSet<UNote>(_notes.Count, ReferenceEqualityComparer.Instance);
+                hitTestNotes.UnionWith(_notes);
+            }
+            return hitTestNotes.Contains(note);
+        }
+
+        private bool RemoveNote(UNote note) {
+            if (!_notes.Remove(note)) return false;
+            hitTestNotes = null;
+            return true;
+        }
+
         /// <summary>
         /// true if the range is being resized from left side of selection rather than right
         /// </summary>
@@ -39,15 +59,16 @@ namespace OpenUtau.App.ViewModels {
         /// <param name="note"></param>
         /// <returns></returns>
         public bool Add(UNote note) {
-            var wasAdded = _notes.Add(note);
-            return wasAdded;
+            if (!_notes.Add(note)) return false;
+            hitTestNotes = null;
+            return true;
         }
         public bool Add(IEnumerable<UNote> notes) {
             bool wasChange = false;
             lock (_notes) {
                 var initialFirst = _notes.FirstOrDefault();
                 foreach (var note in notes) {
-                    if (_notes.Add(note)) {
+                    if (Add(note)) {
                         wasChange = true;
                     }
                 }
@@ -60,7 +81,7 @@ namespace OpenUtau.App.ViewModels {
             return wasChange;
         }
         public bool Remove(UNote note) {
-            var wasRemoved = _notes.Remove(note);
+            var wasRemoved = RemoveNote(note);
             // reset IsReversed if collapsed to single/empty
             if (wasRemoved && Count <= 1) {
                 IsReversed = false;
@@ -71,7 +92,7 @@ namespace OpenUtau.App.ViewModels {
             bool wasChange = false;
             lock (_notes) {
                 foreach (var note in notes) {
-                    wasChange |= _notes.Remove(note);
+                    wasChange |= RemoveNote(note);
                 }
             }
             // reset IsReversed if collapsed to single/empty
@@ -91,7 +112,7 @@ namespace OpenUtau.App.ViewModels {
             lock (_notes) {
                 SelectNone();
                 if (note != null) {
-                    _notes.Add(note);
+                    Add(note);
                 }
             }
             return true;
@@ -103,7 +124,7 @@ namespace OpenUtau.App.ViewModels {
             lock (_notes) {
                 SelectNone();
                 foreach (var note in notes) {
-                    _notes.Add(note);
+                    Add(note);
                 }
             }
             return true;
@@ -121,7 +142,7 @@ namespace OpenUtau.App.ViewModels {
             lock (_notes) {
                 SelectNone();
                 do {
-                    _notes.Add(cursor);
+                    Add(cursor);
                     cursor = cursor.Next;
                 } while (cursor != end && cursor?.Next != null);
             }
@@ -134,11 +155,11 @@ namespace OpenUtau.App.ViewModels {
             lock (_notes) {
                 var cursor = _notes.FirstOrDefault();
                 while ((cursor = cursor?.Prev) != null) {
-                    _notes.Add(cursor);
+                    Add(cursor);
                 }
                 cursor = _notes.LastOrDefault();
                 while ((cursor = cursor?.Next) != null) {
-                    _notes.Add(cursor);
+                    Add(cursor);
                 }
                 return _notes.Count != initialCount;
             }
@@ -147,6 +168,7 @@ namespace OpenUtau.App.ViewModels {
             var ret = IsEmpty ? false : true;
             TempSelectedNotes.Clear();
             _notes.Clear();
+            hitTestNotes = null;
             IsReversed = false;
             return ret;
         }
@@ -158,7 +180,7 @@ namespace OpenUtau.App.ViewModels {
             lock (_notes) {
                 var cursor = _notes.FirstOrDefault();
                 while ((cursor = cursor?.Prev) != null) {
-                    wasChange |= _notes.Add(cursor);
+                    wasChange |= Add(cursor);
                 }
             }
             return wasChange;
@@ -171,7 +193,7 @@ namespace OpenUtau.App.ViewModels {
             lock (_notes) {
                 var cursor = _notes.LastOrDefault();
                 while ((cursor = cursor?.Next) != null) {
-                    wasChange |= _notes.Add(cursor);
+                    wasChange |= Add(cursor);
                 }
             }
             return wasChange;
@@ -190,7 +212,7 @@ namespace OpenUtau.App.ViewModels {
                 IsReversed = note.position <= _notes.First().position;
                 var cursor = IsReversed ? _notes.FirstOrDefault() : _notes.LastOrDefault();
                 while ((cursor = IsReversed ? cursor?.Prev : cursor?.Next) != null) {
-                    wasChange |= _notes.Add(cursor);
+                    wasChange |= Add(cursor);
                     if (cursor == note) {
                         break;
                     }
@@ -264,9 +286,9 @@ namespace OpenUtau.App.ViewModels {
                     bool isShrink = IsReversed ? isForwardMove : !isForwardMove;
 
                     if (isShrink) {
-                        wasChange |= _notes.Remove(head);
+                        wasChange |= RemoveNote(head);
                     } else {
-                        wasChange |= _notes.Add(cursor);
+                        wasChange |= Add(cursor);
                     }
                     head = cursor;
                 }
