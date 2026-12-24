@@ -832,8 +832,26 @@ namespace OpenUtau.Core {
 
         #region ICmdSubscriber
 
+        // A detached part can stay in undo history. Retire its PCM without
+        // silencing a live or paused mix, and reclaim it on undo if still cached.
+        void UpdatePartCache(UPart part, bool attached) {
+            if (part is not UVoicePart voice) return;
+            lock (voice) {
+                MixPlanner.SetCurrentPhrases(voice, attached ? voice.renderPhrases.Select(p => p.hash) : []);
+            }
+        }
+
         public void OnNext(UCommand cmd, bool isUndo) {
-            if (cmd is SeekPlayPosTickNotification) {
+            if (cmd is RemovePartCommand remove) {
+                UpdatePartCache(remove.part, isUndo);
+            } else if (cmd is AddPartCommand add) {
+                UpdatePartCache(add.part, !isUndo);
+            } else if (cmd is ReplacePartCommand replace) {
+                UpdatePartCache(isUndo ? replace.part : replace.newPart, true);
+                UpdatePartCache(isUndo ? replace.newPart : replace.part, false);
+            } else if (cmd is RemoveTrackCommand removeTrack) {
+                foreach (var part in removeTrack.removedParts) UpdatePartCache(part, isUndo);
+            } else if (cmd is SeekPlayPosTickNotification) {
                 var _cmd = cmd as SeekPlayPosTickNotification;
                 int tick = _cmd!.playPosTick;
                 bool forceFresh = Preferences.Default.ExperimentalInvalidatePlaybackOnEdit && playbackMixDirty;
