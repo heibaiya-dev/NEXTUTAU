@@ -161,9 +161,11 @@ namespace OpenUtau.Core.Format {
 
         /// <summary>Parse an independent document on a worker. The caller must complete
         /// loading on the editor thread before publishing the project to DocManager.</summary>
-        public static Func<UProject> PrepareLoad(string filePath) {
+        public static Func<UProject> PrepareLoad(string filePath) => PrepareLoad(filePath, false);
+
+        public static Func<UProject> PrepareLoad(string filePath, bool forceOpenNewer) {
             var project = ReadDocument(filePath);
-            return () => FinishLoad(project, filePath, false);
+            return () => FinishLoad(project, filePath, forceOpenNewer);
         }
 
         static UProject FinishLoad(UProject project, string filePath, bool forceOpenNewer) {

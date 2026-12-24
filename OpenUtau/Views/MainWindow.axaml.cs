@@ -95,7 +95,8 @@ namespace OpenUtau.App.Views {
             // Set before InitializeComponent, so bindings to the window's view model resolve on first evaluation.
             DataContext = viewModel = new MainWindowViewModel {
                 // give the viewmodel a way to prompt/save using the view's existing method
-                AskIfSaveAndContinue = AskIfSaveAndContinue
+                AskIfSaveAndContinue = AskIfSaveAndContinue,
+                ConfirmOpenNewer = ConfirmOpenNewerAsync
             };
             InitializeComponent();
             InitializeIntegratedChrome();
@@ -473,8 +474,7 @@ namespace OpenUtau.App.Views {
             if (!DocManager.Inst.ChangesSaved && !await AskIfSaveAndContinue()) {
                 return;
             }
-            viewModel.NewProject();
-            viewModel.Page = 1;
+            if (await viewModel.NewProject()) viewModel.Page = 1;
         }
 
         void OnMenuOpen(object sender, RoutedEventArgs args) => Open();
@@ -500,8 +500,7 @@ namespace OpenUtau.App.Views {
                 if (ContainsSvpFile(files) && importOptions == null) {
                     return;
                 }
-                await OpenProjectWithVersionPromptAsync(files, importOptions);
-                viewModel.Page = 1;
+                if (await viewModel.OpenProject(files, importOptions)) viewModel.Page = 1;
             } catch (Exception e) {
                 Log.Error(e, $"Failed to open files {string.Join("\n", files)}");
                 _ = await MessageBox.ShowError(this, new MessageCustomizableException($"Failed to open files {string.Join("\n", files)}", $"<translate:errors.failed.openfile>:\n{string.Join("\n", files)}", e));
@@ -1308,10 +1307,10 @@ namespace OpenUtau.App.Views {
             //If multiple project/audio files are dropped, open/import them all.
             if (ProjectExts.Contains(FirstExt) || AudioExts.Contains(FirstExt)) {
                 var projectFiles = supportedFiles.Where(file => ProjectExts.Contains(Path.GetExtension(file).ToLower())).ToArray();
+                // Do not import accompanying audio into the previous document
+                // if opening its project failed, was cancelled or was superseded.
+                if (projectFiles.Length > 0 && !await HandleDroppedProjectFilesAsync(projectFiles)) return;
                 viewModel.Page = 1;
-                if (projectFiles.Length > 0) {
-                    await HandleDroppedProjectFilesAsync(projectFiles);
-                }
                 var audioFiles = supportedFiles.Where(file => AudioExts.Contains(Path.GetExtension(file).ToLower())).ToArray();
                 foreach (var audioFile in audioFiles) {
                     try {
@@ -2429,7 +2428,7 @@ namespace OpenUtau.App.Views {
                     Formats.RecoveryProject(new[] { viewModel.RecoveryPath });
                     DocManager.Inst.Recovered = true;
                 } else {
-                    await OpenProjectWithVersionPromptAsync(new[] { viewModel.RecoveryPath });
+                    if (!await viewModel.OpenProject(new[] { viewModel.RecoveryPath })) return;
                 }
                 viewModel.Page = 1;
             } catch (Exception e) {
@@ -2796,32 +2795,28 @@ namespace OpenUtau.App.Views {
             ValidateTracksVoiceColor();
         }
 
-        async Task HandleDroppedProjectFilesAsync(string[] projectFiles) {
+        internal async Task<bool> HandleDroppedProjectFilesAsync(string[] projectFiles) {
             bool? openProject = await AskOpenOrImportDroppedProjectAsync();
-            if (openProject == null) {
-                return;
-            }
+            if (openProject == null) return false;
             if (openProject.Value) {
-                if (!DocManager.Inst.ChangesSaved && !await AskIfSaveAndContinue()) {
-                    return;
-                }
+                if (!DocManager.Inst.ChangesSaved && !await AskIfSaveAndContinue()) return false;
                 try {
                     var importOptions = await PromptSvpImportOptionsAsync(projectFiles);
-                    if (ContainsSvpFile(projectFiles) && importOptions == null) {
-                        return;
-                    }
-                    await OpenProjectWithVersionPromptAsync(projectFiles, importOptions);
+                    if (ContainsSvpFile(projectFiles) && importOptions == null) return false;
+                    return await viewModel.OpenProject(projectFiles, importOptions);
                 } catch (Exception e) {
                     Log.Error(e, "Failed to open dropped project");
                     _ = await MessageBox.ShowError(this, new MessageCustomizableException("Failed to open file", "<translate:errors.failed.openfile>", e));
+                    return false;
                 }
-                return;
             }
             try {
                 await ImportProjectFilesAsync(projectFiles);
+                return true;
             } catch (Exception e) {
                 Log.Error(e, "Failed to import project");
                 _ = await MessageBox.ShowError(this, new MessageCustomizableException("Failed to import files", "<translate:errors.failed.importfiles>", e));
+                return false;
             }
         }
 
@@ -2842,22 +2837,7 @@ namespace OpenUtau.App.Views {
             }
         }
 
-        /// <summary>
-        /// Opens a project; if ustx_version is newer than this build, asks to open anyway.
-        /// </summary>
-        async Task OpenProjectWithVersionPromptAsync(
-                string[] files,
-                ProjectImportOptions? importOptions = null) {
-            try {
-                viewModel.OpenProject(files, importOptions);
-            } catch (Exception e) when (TryGetProjectVersionTooNew(e, out var tooNew)) {
-                await PromptOpenNewerProjectAsync(tooNew!, importOptions);
-            }
-        }
-
-        async Task PromptOpenNewerProjectAsync(
-                ProjectVersionTooNewException tooNew,
-                ProjectImportOptions? importOptions = null) {
+        async Task<bool> ConfirmOpenNewerAsync(ProjectVersionTooNewException tooNew) {
             string message = string.Format(
                 ThemeManager.GetString("dialogs.project.versiontoonew.message"),
                 tooNew.ProjectVersion,
@@ -2868,12 +2848,14 @@ namespace OpenUtau.App.Views {
                 message,
                 ThemeManager.GetString("dialogs.project.versiontoonew.caption"),
                 MessageBox.MessageBoxButtons.OpenAnywayCancel);
-            if (result != MessageBox.MessageBoxResult.Yes) {
-                return;
-            }
+            return result == MessageBox.MessageBoxResult.Yes;
+        }
+
+        async Task PromptOpenNewerProjectAsync(ProjectVersionTooNewException tooNew) {
+            int request = viewModel.OpenRequest;
+            if (!await ConfirmOpenNewerAsync(tooNew) || request != viewModel.OpenRequest) return;
             try {
-                viewModel.OpenProject(new[] { tooNew.FilePath }, importOptions, forceOpenNewer: true);
-                viewModel.Page = 1;
+                if (await viewModel.OpenProject(new[] { tooNew.FilePath }, forceOpenNewer: true)) viewModel.Page = 1;
             } catch (Exception e) {
                 Log.Error(e, "Failed to force-open newer project {Path}", tooNew.FilePath);
                 _ = await MessageBox.ShowError(this, new MessageCustomizableException(

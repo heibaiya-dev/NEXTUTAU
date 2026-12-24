@@ -134,6 +134,8 @@ namespace OpenUtau.App.ViewModels {
 
         // view will set this to the real AskIfSaveAndContinue implementation
         public Func<Task<bool>>? AskIfSaveAndContinue { get; set; }
+        internal Func<Core.Format.ProjectVersionTooNewException, Task<bool>>? ConfirmOpenNewer { get; set; }
+        internal int OpenRequest { get; private set; }
 
         public MainWindowViewModel() {
             PlaybackViewModel = new PlaybackViewModel();
@@ -155,14 +157,14 @@ namespace OpenUtau.App.ViewModels {
                 if (!DocManager.Inst.ChangesSaved && AskIfSaveAndContinue != null) {
                     if (!await AskIfSaveAndContinue()) return;
                 }
-                OpenRecent(file);
+                await OpenRecent(file);
             });
 
             OpenTemplateCommand = ReactiveCommand.CreateFromTask<string>(async file => {
                 if (!DocManager.Inst.ChangesSaved && AskIfSaveAndContinue != null) {
                     if (!await AskIfSaveAndContinue()) return;
                 }
-                OpenTemplate(file);
+                await OpenTemplate(file);
             });
 
             PartDeleteCommand = ReactiveCommand.Create<UPart>(part => {
@@ -200,6 +202,8 @@ namespace OpenUtau.App.ViewModels {
         public void Dispose() {
             progressSmoothTimer?.Stop();
             progressTextClearTimer?.Stop();
+            OpenRequest++;
+            ConfirmOpenNewer = null;
             AskIfSaveAndContinue = null;
             DocManager.Inst.RemoveSubscriber(this);
             DocManager.Inst.RemoveSubscriber(PlaybackViewModel);
@@ -310,15 +314,15 @@ namespace OpenUtau.App.ViewModels {
             }
         }
 
-        public void NewProject() {
+        public async Task<bool> NewProject() {
             var defaultTemplate = Path.Combine(PathManager.Inst.TemplatesPath, "default.ustx");
             if (File.Exists(defaultTemplate)) {
                 try {
-                    OpenProject(new[] { defaultTemplate });
+                    if (!await OpenProject(new[] { defaultTemplate })) return false;
                     DocManager.Inst.Project.Saved = false;
                     DocManager.Inst.Project.FilePath = string.Empty;
                     this.RaisePropertyChanged(nameof(Title));
-                    return;
+                    return true;
                 } catch (Exception e) {
                     var customEx = new MessageCustomizableException("Failed to load default template", "<translate:errors.failed.load>: default template", e);
                     DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(customEx));
@@ -326,15 +330,16 @@ namespace OpenUtau.App.ViewModels {
             }
             DocManager.Inst.ExecuteCmd(new LoadProjectNotification(Core.Format.Ustx.Create()));
             DocManager.Inst.Recovered = false;
+            return true;
         }
 
-
-
-        public async void OpenProject(string[] files, Core.Format.ProjectImportOptions? importOptions = null, bool forceOpenNewer = false) {
-            if (files == null) {
-                return;
-            }
-            DocManager.Inst.ExecuteCmd(new LoadingNotification(typeof(MainWindow), true, "project"));
+        public async Task<bool> OpenProject(string[] files, Core.Format.ProjectImportOptions? importOptions = null,
+                bool forceOpenNewer = false) {
+            var doc = DocManager.Inst;
+            if (files == null || files.Length == 0 || doc.HasOpenUndoGroup) return false;
+            int request = ++OpenRequest;
+            bool Current() => request == OpenRequest && !doc.HasOpenUndoGroup;
+            doc.ExecuteCmd(new LoadingNotification(typeof(MainWindow), true, "project"));
             try {
                 if (files.Any(DocManager.IsAutoSaveFile)) {
                     var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
@@ -344,31 +349,56 @@ namespace OpenUtau.App.ViewModels {
                             ThemeManager.GetString("dialogs.autosave.warning.message"),
                             ThemeManager.GetString("dialogs.autosave.warning.caption"),
                             MessageBox.MessageBoxButtons.Ok);
+                        if (!Current()) return false;
                     }
                 }
 
-                Core.Format.Formats.LoadProject(files, importOptions, forceOpenNewer);
-                DocManager.Inst.ExecuteCmd(new VoiceColorRemappingNotification(-1, true));
+                UProject? project;
+                while (true) {
+                    try {
+                        // Only parse an independent native document off-thread. Singer
+                        // lookup, upgrades, validation and publication stay on the UI.
+                        Func<UProject>? finish = null;
+                        string path = files[0];
+                        if (files.Length == 1 && path.EndsWith(".ustx", StringComparison.OrdinalIgnoreCase)) {
+                            finish = await Task.Run(() =>
+                                Core.Format.Formats.DetectProjectFormat(path) == Core.Format.ProjectFormats.Ustx
+                                    ? Core.Format.Ustx.PrepareLoad(path, forceOpenNewer) : null);
+                            if (!Current()) return false;
+                        }
+                        project = finish != null ? finish() : Core.Format.Formats.ReadProject(files, importOptions, forceOpenNewer);
+                        break;
+                    } catch (Core.Format.ProjectVersionTooNewException e) when (!forceOpenNewer && ConfirmOpenNewer != null) {
+                        if (!Current() || !await ConfirmOpenNewer(e) || !Current()) return false;
+                        forceOpenNewer = true;
+                    } catch (Exception) when (!Current()) {
+                        return false;
+                    }
+                }
+
+                if (project == null || !Current()) return false;
+                doc.ExecuteCmd(new LoadProjectNotification(project));
+                doc.Recovered = false;
+                doc.ExecuteCmd(new VoiceColorRemappingNotification(-1, true));
                 this.RaisePropertyChanged(nameof(Title));
+                return true;
             } finally {
-                DocManager.Inst.ExecuteCmd(new LoadingNotification(typeof(MainWindow), false, "project"));
+                doc.ExecuteCmd(new LoadingNotification(typeof(MainWindow), false, "project"));
             }
-            DocManager.Inst.Recovered = false;
         }
 
-        public void OpenRecent(string file) {
+        public async Task OpenRecent(string file) {
             try {
-                OpenProject(new string[] { file });
-                Page = 1;
+                if (await OpenProject(new[] { file })) Page = 1;
             } catch (Exception e) {
                 var customEx = new MessageCustomizableException("Failed to open recent", "<translate:errors.failed.openfile>: recent project", e);
                 DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(customEx));
             }
         }
 
-        public void OpenTemplate(string file) {
+        public async Task OpenTemplate(string file) {
             try {
-                OpenProject(new string[] { file });
+                if (!await OpenProject(new[] { file })) return;
                 Page = 1;
                 DocManager.Inst.Project.Saved = false;
                 DocManager.Inst.Project.FilePath = string.Empty;
@@ -571,6 +601,11 @@ namespace OpenUtau.App.ViewModels {
         #region ICmdSubscriber
 
         public void OnNext(UCommand cmd, bool isUndo) {
+            // A late read must not replace a document the user has since edited,
+            // saved, undone or replaced. Background phonemization is not an edit.
+            if (cmd is not UNotification || cmd is LoadProjectNotification or SaveProjectNotification) {
+                OpenRequest++;
+            }
             if (cmd is ProgressBarNotification progressBarNotification) {
                 Dispatcher.UIThread.InvokeAsync(() => {
                     ApplyProgressNotification(progressBarNotification);
