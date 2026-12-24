@@ -153,6 +153,73 @@ namespace OpenUtau.UiTest {
             Assert.Empty(Assert.Single(part.curves).xs);
         });
 
+        [Fact]
+        public void UndoAndRedoCannotChangeAnActiveOverrideStroke() => WithPianoRoll((_, _, _, part) => {
+            var doc = DocManager.Inst;
+            void Draw(int tick) => doc.ExecuteCmd(new SetMaskedCurveCommand(
+                part, Core.Format.Ustx.PITO, tick, 6000, tick + 50, 6200, withinPart: true));
+            int[] Runs() => Assert.Single(part.maskedCurves).runs.Select(r => r.x).ToArray();
+
+            doc.StartUndoGroup(deferValidate: true);
+            Draw(0);
+            doc.EndUndoGroup();
+            doc.StartUndoGroup(deferValidate: true);
+            doc.Undo(); // No pending sample yet.
+            Assert.Empty(part.maskedCurves);
+            doc.Redo();
+            Assert.Equal(new[] { 0 }, Runs());
+            Draw(200);
+            doc.Undo(); // The previous run must stay until the stroke ends.
+            Assert.Equal(new[] { 0, 200 }, Runs());
+            doc.EndUndoGroup();
+            doc.Undo();
+            Assert.Equal(new[] { 0 }, Runs());
+
+            doc.StartUndoGroup(deferValidate: true);
+            Draw(100);
+            doc.Redo();
+            Assert.Equal(new[] { 0, 100 }, Runs());
+            doc.RollBackUndoGroup();
+            doc.EndUndoGroup();
+            Assert.Equal(new[] { 0 }, Runs());
+            doc.Redo();
+            Assert.Equal(new[] { 0, 200 }, Runs());
+        });
+
+        [Fact]
+        public void LongOverrideStrokePreservesOtherRunsAndRedoes() => WithPianoRoll((window, notesVm, canvas, part) => {
+            notesVm.TickOffset = notesVm.ClampTickOffset(0);
+            var track = notesVm.Project.tracks[part.trackNo];
+            track.RendererSettings.renderer = Core.Render.Renderers.CLASSIC;
+            var graph = Core.ExpressionGraph.ExpressionGraphEdits.CreateDefault("g", "G", track.RendererSettings.renderer);
+            notesVm.Project.expressionGraphs = [graph];
+            track.ExpressionGraph = graph.id;
+            part.Duration = 260000;
+            var original = new UMaskedCurve(Core.Format.Ustx.PITO);
+            original.runs.Add(new UMaskedRun { x = 0, ys = Enumerable.Repeat(6000f, 50000).ToArray() });
+            original.runs.Add(new UMaskedRun { x = 255000, ys = [6133f] });
+            part.maskedCurves.Add(original);
+            HeadlessUi.Flush();
+            var start = notesVm.TickToneToPoint(100, 61);
+            var end = notesVm.TickToneToPoint(700, 62);
+            Stroke(window, canvas, start, end, line => {
+                Assert.True(line.IsEffectivelyVisible);
+                Assert.Equal(end, line.Points.Last());
+                Assert.Equal(6250f, original.runs[0].ys[140]);
+            });
+            var curve = Assert.Single(part.maskedCurves);
+            Assert.Equal(2, curve.runs.Count);
+            Assert.Equal(6150f, curve.runs[0].ys[20]);
+            Assert.Equal(6250f, curve.runs[0].ys[140]);
+            Assert.Equal(6000f, curve.runs[0].ys[141]);
+            Assert.Equal(6133f, curve.runs[1].ys[0]);
+            var drawn = curve.runs[0].ys.ToArray();
+            DocManager.Inst.Undo();
+            Assert.Equal(Enumerable.Repeat(6000f, 50000), Assert.Single(part.maskedCurves).runs[0].ys);
+            DocManager.Inst.Redo();
+            Assert.Equal(drawn, Assert.Single(part.maskedCurves).runs[0].ys);
+        });
+
         [Theory]
         [InlineData(Core.Format.Ustx.PITD)]
         [InlineData(Core.Format.Ustx.PITO)]

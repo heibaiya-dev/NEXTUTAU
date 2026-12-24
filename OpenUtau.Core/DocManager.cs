@@ -645,8 +645,14 @@ namespace OpenUtau.Core {
             undoGroup.Commands.Clear();
         }
 
+        // Local pitch-override edits depend on their predecessors. A shortcut while
+        // drawing must not change the runs under the pending stroke. Rollback is safe:
+        // it undoes the pending commands themselves, in reverse order.
+        bool EditingPitchOverride => undoGroup?.Commands.Exists(
+            command => command is MaskedCurveCommand { Key: Format.Ustx.PITO }) == true;
+
         public void Undo() {
-            if (undoQueue.Count == 0) {
+            if (undoQueue.Count == 0 || EditingPitchOverride) {
                 return;
             }
             var group = undoQueue.RemoveFromBack();
@@ -666,7 +672,7 @@ namespace OpenUtau.Core {
         }
 
         public void Redo() {
-            if (redoQueue.Count == 0) {
+            if (redoQueue.Count == 0 || EditingPitchOverride) {
                 return;
             }
             var group = redoQueue.RemoveFromBack();
