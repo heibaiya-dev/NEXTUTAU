@@ -137,16 +137,22 @@ namespace OpenUtau.Core.Format {
                 project.ustxVersion = kUstxVersion;
                 project.FilePath = filePath;
                 File.WriteAllText(filePath, SerializeProject(project), Encoding.UTF8);
-                project.Saved = true;
-                DocManager.Inst.PreservePendingSidecarOnly(project);
-                Preferences.Default.RecoveryPath = string.Empty;
-                Preferences.Save();
-                DocManager.Inst.Recovered = false;
+                CompleteSave(filePath, project);
             } catch {
                 project.FilePath = originalPath;
                 project.AfterSave();
                 throw;
             }
+        }
+
+        internal static void CompleteSave(string filePath, UProject project) {
+            project.FilePath = filePath;
+            project.ustxVersion = kUstxVersion;
+            project.Saved = true;
+            DocManager.Inst.ProjectWritten(project);
+            Preferences.Default.RecoveryPath = string.Empty;
+            Preferences.Save();
+            DocManager.Inst.Recovered = false;
         }
 
         // BeforeSave publishes transient voiceParts/waveParts, and AfterSave clears them.

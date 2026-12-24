@@ -24,7 +24,7 @@ namespace OpenUtau.Core {
         public bool SkipPhoneme;
     }
 
-    public class DocManager : SingletonBase<DocManager> {
+    public partial class DocManager : SingletonBase<DocManager> {
         DocManager() {
             Project = new UProject();
         }
@@ -255,7 +255,7 @@ namespace OpenUtau.Core {
 
         public bool ChangesSaved {
             get {
-                return (Project.Saved || (Project.tracks.Count <= 1 && Project.parts.Count == 0)) &&
+                return !manualSaveInProgress && (Project.Saved || (Project.tracks.Count <= 1 && Project.parts.Count == 0)) &&
                     (undoQueue.Count > 0 && savedPoint == undoQueue.Last() || undoQueue.Count == 0 && savedPoint == null) &&
                     !Recovered;
             }
@@ -337,7 +337,7 @@ namespace OpenUtau.Core {
             if (Project == null) {
                 return null;
             }
-            if (!Preferences.Default.AutosaveEnabled || HasOpenUndoGroup) {
+            if (!Preferences.Default.AutosaveEnabled || HasOpenUndoGroup || PendingSave != null) {
                 return null;
             }
             if (autosavedPointValid && undoQueue.LastOrDefault() == autosavedPoint) {
@@ -443,6 +443,7 @@ namespace OpenUtau.Core {
                     }
                     savedPoint = undoQueue.LastOrDefault();
                 } else if (cmd is LoadProjectNotification notification) {
+                    saveGeneration++;
                     if (Preferences.Default.DeleteAutoSaveOnClose) {
                         string previousPath = Project?.FilePath ?? string.Empty;
                         if (!string.IsNullOrWhiteSpace(previousPath)) {
@@ -795,6 +796,8 @@ namespace OpenUtau.Core {
                 return;
             }
             var commandList = commands.ToList();
+            // These writes cannot be distinguished by the undo point.
+            if (commandList.Count > 0) saveGeneration++;
             BumpRevision();
             InvalidateGroup(commandList);
             RealTimePitchGenerationService.SuppressCallbacks = true;
