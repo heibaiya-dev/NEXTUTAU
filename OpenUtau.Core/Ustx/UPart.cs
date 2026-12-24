@@ -564,6 +564,10 @@ namespace OpenUtau.Core.Ustx {
             set { }
         }
         [YamlIgnore] bool Missing { get; set; }
+        /// <summary>
+        /// Decoded source shared by slices and unedited playback/export slots. Never write
+        /// to it after loading. Use GetTrimmedSamples for an independently writable copy.
+        /// </summary>
         [YamlIgnore] public float[] Samples { get; private set; }
         [YamlIgnore] public Task<DiscreteSignal[]> Peaks { get; set; }
 
