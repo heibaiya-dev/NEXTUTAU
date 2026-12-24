@@ -2573,25 +2573,25 @@ namespace OpenUtau.App.Views {
             }
             var curve = vm.NotesViewModel.Part.curves.FirstOrDefault(c => c.abbr == Core.Format.Ustx.PITD);
             if (curve == null) return;
+            const int step = UCurve.interval;
+            int center = (int)Math.Round(vm.NotesViewModel.PointToTick(point) / (double)step) * step;
+            int baseTick = center - brushRadius * step;
+            // Even a no-op command would simplify the existing curve when the stroke ends.
+            if (baseTick > vm.NotesViewModel.Part.Duration || center + brushRadius * step < 0) return;
             double total = 0;
-            List<(int tick, int pitch)> newPoints = new List<(int tick, int pitch)>();
-            int baseTick = ((int)Math.Round(vm.NotesViewModel.PointToTick(point) / 5.0) - brushRadius) * 5;
-            for (int i = -kernelRadius; i <= kernelRadius; i++) total += GetPitch(baseTick + i * 5, curve);
+            var newPoints = new List<(int tick, int pitch)>(brushRadius * 2 + 1);
+            for (int i = -kernelRadius; i <= kernelRadius; i++) total += GetPitch(baseTick + i * step, curve);
             newPoints.Add((baseTick, (int)Math.Round(total * kernelWeight - GetPitch(baseTick))));
-            total -= GetPitch(baseTick - kernelRadius * 5, curve);
+            total -= GetPitch(baseTick - kernelRadius * step, curve);
             for (int i = -brushRadius + 1; i <= brushRadius; i++) {
-                baseTick += 5;
-                total += GetPitch(baseTick + kernelRadius * 5, curve);
+                baseTick += step;
+                total += GetPitch(baseTick + kernelRadius * step, curve);
                 newPoints.Add((baseTick, (int)Math.Round(total * kernelWeight - GetPitch(baseTick))));
-                total -= GetPitch(baseTick - kernelRadius * 5, curve);
+                total -= GetPitch(baseTick - kernelRadius * step, curve);
             }
-            foreach (var (tick, pitch) in newPoints)
-                DocManager.Inst.ExecuteCmd(new SetCurveCommand(
-                    vm.NotesViewModel.Project,
-                    vm.NotesViewModel.Part,
-                    Core.Format.Ustx.PITD,
-                    tick, pitch,
-                    tick, pitch, withinPart: true));
+            DocManager.Inst.ExecuteCmd(new SetCurveCommand(
+                vm.NotesViewModel.Project, vm.NotesViewModel.Part,
+                Core.Format.Ustx.PITD, newPoints, withinPart: true));
         }
     }
 

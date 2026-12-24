@@ -317,12 +317,13 @@ namespace OpenUtau.Core {
         readonly int y;
         readonly int lastX;
         readonly int lastY;
+        readonly (int x, int y)[]? points;
         int[] oldXs;
         int[] oldYs;
         int[] oldBreaks;
         // The line lies outside the part, where values would have no effect.
         readonly bool outside;
-        public override int? EditStartTick => Math.Max(0, Math.Min(x, lastX));
+        public override int? EditStartTick { get; }
         public override bool Silent => true;
         public override ValidateOptions ValidateOptions
             => new ValidateOptions {
@@ -331,13 +332,20 @@ namespace OpenUtau.Core {
                 SkipPhonemizer = true,
                 SkipPhoneme = true,
             };
-        /// <param name="withinPart">
-        /// Cut the line to the part's ticks, as for drawing in the piano roll, which shows the track around the part.
-        /// </param>
-        public SetCurveCommand(UProject project, UVoicePart part, string abbr, int x, int y, int lastX, int lastY, bool withinPart = false) : base(part) {
+        private SetCurveCommand(UProject project, UVoicePart part, string abbr) : base(part) {
             this.project = project;
             this.abbr = abbr;
             Key = abbr;
+            var curve = part.curves.FirstOrDefault(c => c.abbr == abbr);
+            oldXs = curve?.xs.ToArray();
+            oldYs = curve?.ys.ToArray();
+            oldBreaks = curve?.breaks?.ToArray();
+        }
+        /// <param name="withinPart">
+        /// Cut the line to the part's ticks, as for drawing in the piano roll, which shows the track around the part.
+        /// </param>
+        public SetCurveCommand(UProject project, UVoicePart part, string abbr, int x, int y, int lastX, int lastY, bool withinPart = false)
+            : this(project, part, abbr) {
             double y0 = y;
             double y1 = lastY;
             outside = withinPart && !part.ClipToPart(ref x, ref y0, ref lastX, ref y1);
@@ -345,10 +353,14 @@ namespace OpenUtau.Core {
             this.y = (int)Math.Round(y0);
             this.lastX = lastX;
             this.lastY = (int)Math.Round(y1);
-            var curve = part.curves.FirstOrDefault(c => c.abbr == abbr);
-            oldXs = curve?.xs.ToArray();
-            oldYs = curve?.ys.ToArray();
-            oldBreaks = curve?.breaks?.ToArray();
+            EditStartTick = Math.Max(0, Math.Min(x, lastX));
+        }
+        /// <summary>Write independent points in order, with one undo snapshot and one validation per brush update.</summary>
+        public SetCurveCommand(UProject project, UVoicePart part, string abbr,
+                IEnumerable<(int x, int y)> points, bool withinPart = false) : this(project, part, abbr) {
+            this.points = points.Where(p => !withinPart || part.ContainsTick(p.x)).ToArray();
+            outside = this.points.Length == 0;
+            EditStartTick = outside ? null : Math.Max(0, this.points.Min(p => p.x));
         }
         public override string ToString() => "Edit Curve";
         public override void Execute() {
@@ -361,10 +373,16 @@ namespace OpenUtau.Core {
                     curve = new UCurve(descriptor);
                     Part.curves.Add(curve);
                 }
-                int y1 = (int)Math.Clamp(y, descriptor.min, descriptor.max);
-                int lastY1 = (int)Math.Clamp(lastY, descriptor.min, descriptor.max);
+                int Clamp(int value) => (int)Math.Clamp(value, descriptor.min, descriptor.max);
                 int empty = Util.ExpressionDefaultResolver.GetEffectiveDefaultInt(project, project.tracks[Part.trackNo], abbr);
-                curve.Set(x, y1, lastX, lastY1, empty);
+                if (points == null) {
+                    curve.Set(x, Clamp(y), lastX, Clamp(lastY), empty);
+                } else {
+                    foreach (var (tick, value) in points) {
+                        int clamped = Clamp(value);
+                        curve.Set(tick, clamped, tick, clamped, empty);
+                    }
+                }
             }
         }
         public override void Unexecute() {

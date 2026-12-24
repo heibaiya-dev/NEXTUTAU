@@ -153,6 +153,68 @@ namespace OpenUtau.UiTest {
             Assert.Empty(Assert.Single(part.curves).xs);
         });
 
+        sealed class PitchEditCounter : ICmdSubscriber {
+            public int Count { get; private set; }
+            public void OnNext(UCommand cmd, bool isUndo) {
+                if (cmd is SetCurveCommand { Key: Core.Format.Ustx.PITD }) Count++;
+            }
+        }
+
+        [Fact]
+        public void SmoothingInTheGapDoesNotSimplifyTheOpenPart() => WithPianoRoll((window, notesVm, canvas, part) => {
+            Core.Util.Preferences.Default.EditTool.BaseTool = 8;
+            var curve = new UCurve(notesVm.Project.expressions[Core.Format.Ustx.PITD]) {
+                xs = [0, 5, 10], ys = [10, 20, 30]
+            };
+            part.curves.Add(curve);
+            var at = canvas.TranslatePoint(notesVm.TickToneToPoint(2600, 61), window)!.Value;
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseUp(at, MouseButton.Left);
+            HeadlessUi.Flush();
+            Assert.Equal(new[] { 0, 5, 10 }, curve.xs);
+        });
+
+        [Fact]
+        public void SmoothingUpdatesOncePerPointerSampleAndUndoesAsOneStroke() => WithPianoRoll((window, notesVm, canvas, part) => {
+            notesVm.TickOffset = notesVm.ClampTickOffset(0);
+            Core.Util.Preferences.Default.EditTool.BaseTool = 8; // PitchSmoothenTool
+            var curve = new UCurve(notesVm.Project.expressions[Core.Format.Ustx.PITD]);
+            curve.Set(500, 700, 500, 700);
+            curve.breaks.Add(800);
+            part.curves.Add(curve);
+            var before = curve.Clone();
+            HeadlessUi.Flush();
+            Point At(int tick) => canvas.TranslatePoint(notesVm.TickToneToPoint(tick, 61), window)!.Value;
+            var doc = DocManager.Inst;
+            var edits = new PitchEditCounter();
+            doc.AddSubscriber(edits);
+            try {
+                window.MouseDown(At(500), MouseButton.Left);
+                Assert.Equal(100, curve.Sample(500));
+                Assert.Equal(1, edits.Count);
+                window.MouseMove(At(525), RawInputModifiers.LeftMouseButton);
+                Assert.Equal(57, curve.Sample(485));
+                Assert.Equal(2, edits.Count);
+                window.MouseMove(At(500), RawInputModifiers.LeftMouseButton);
+                Assert.InRange(curve.Sample(500), 1, 99);
+                Assert.Equal(3, edits.Count);
+            } finally {
+                window.MouseUp(At(500), MouseButton.Left);
+                doc.RemoveSubscriber(edits);
+                HeadlessUi.Flush();
+            }
+            var after = curve.Clone();
+            Assert.Equal(before.breaks, after.breaks);
+            doc.Undo();
+            Assert.Equal(before.xs, curve.xs);
+            Assert.Equal(before.ys, curve.ys);
+            Assert.Equal(before.breaks, curve.breaks);
+            doc.Redo();
+            Assert.Equal(after.xs, curve.xs);
+            Assert.Equal(after.ys, curve.ys);
+            Assert.Equal(after.breaks, curve.breaks);
+        });
+
         [Fact]
         public void UndoAndRedoCannotChangeAnActiveOverrideStroke() => WithPianoRoll((_, _, _, part) => {
             var doc = DocManager.Inst;
