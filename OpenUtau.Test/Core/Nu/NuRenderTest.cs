@@ -28,6 +28,8 @@ namespace OpenUtau.Core.Nu {
             });
             aggregate.EnsureLoaded();
             track.Singer = aggregate;
+            track.TrackExpressions.Add(new UExpressionDescriptor("gender", "gen", -100, 100, 0, "g"));
+            part.phonemes[1].SetExpression(project, track, "gen", 17);
             track.RendererSettings.renderer = Renderers.WORLDLINE_R;
             track.RendererSettings.Renderer = Renderers.GetOrCreate(Renderers.WORLDLINE_R);
             string[] lyrics = ["风", "light", "zh:ai", "+o"];
@@ -38,6 +40,13 @@ namespace OpenUtau.Core.Nu {
                 Assert.False(phone.Error);
             }
             var phrases = RenderPhrase.FromPart(project, track, part);
+            var phones = phrases.SelectMany(phrase => phrase.phones).ToArray();
+            for (int i = 0; i < phones.Length; i++) {
+                var phoneme = part.phonemes[i];
+                var member = track.ForNuMember(phoneme.MemberSinger!);
+                Assert.Equal(phoneme.GetResamplerFlags(project, member), phones[i].flags);
+            }
+            Assert.Equal(17, Assert.Single(phones[1].flags).Item2);
             Assert.Equal(new[] { "a", "b", "a" }, phrases.Select(p => p.singer.Id));
             Assert.Equal(new[] { Renderers.WORLDLINE_R, Renderers.DIFFSINGER, Renderers.WORLDLINE_R },
                 phrases.Select(p => p.renderer.ToString()));

@@ -266,7 +266,8 @@ namespace OpenUtau.Core.Pipeline {
 
         internal PhonemeSource(UPhoneme phoneme, int noteIndex, TimeAxis axis,
                 int partPosition, UTrack track, UProject project,
-                string trackResampler, bool xsyAvailable, IReadOnlyList<UExpressionDescriptor>? graphExpressions) {
+                string trackResampler, bool xsyAvailable, IReadOnlyList<UExpressionDescriptor> flagExpressions,
+                IReadOnlyList<UExpressionDescriptor>? graphExpressions) {
             Position = phoneme.position;
             Duration = phoneme.Duration;
             End = phoneme.End;
@@ -312,7 +313,8 @@ namespace OpenUtau.Core.Pipeline {
                 && !string.IsNullOrEmpty(engDescriptor.options[eng])) {
                 Resampler = engDescriptor.options[eng];
             }
-            Flags = phoneme.GetResamplerFlags(project, track);
+            Flags = UPhoneme.BuildResamplerFlags(flagExpressions,
+                abbr => phoneme.GetExpression(project, track, abbr).Item1);
             string voiceColor = phoneme.GetVoiceColor(project, track);
             // 声库缺失或切换中，旧音素可能仍在编辑器内，不能假定已有子音库列表。
             Suffix = track.Singer?.Subbanks?.FirstOrDefault(subbank => subbank.Color == voiceColor)?.Suffix ?? string.Empty;
@@ -585,13 +587,19 @@ namespace OpenUtau.Core.Pipeline {
                 Phonemes = sinePhonemes.ToArray();
                 PhraseGroups = phraseGroups.ToArray();
             } else {
+                // Only the ordered definitions are shared, for this snapshot.
+                // NU member tracks inherit TrackExpressions, but values still
+                // resolve against each phoneme's actual voice track.
+                IReadOnlyList<UExpressionDescriptor> flags = ExpressionGraph != null
+                    ? FlagExpressions : UPhoneme.GetExpressionDescriptors(project, track);
                 Phonemes = new PhonemeSource[phonemes.Count];
                 for (int i = 0; i < phonemes.Count; i++) {
                     var p = phonemes[i];
                     var voiceTrack = memberTracks != null ? memberTracks[p.MemberSinger!] : track;
                     Phonemes[i] = new PhonemeSource(p,
                         p.Parent != null ? noteIndexByNote[p.Parent] : -1,
-                        Axis, part.position, voiceTrack, project, voiceTrack.RendererSettings.resampler, XsyAvailable, graphExpressions);
+                        Axis, part.position, voiceTrack, project, voiceTrack.RendererSettings.resampler,
+                        XsyAvailable, flags, graphExpressions);
                 }
                 PhraseGroups = groups;
                 if (memberTracks != null) {
