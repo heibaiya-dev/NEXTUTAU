@@ -283,28 +283,47 @@ namespace OpenUtau.Core.Ustx {
         }
 
         public void Simplify(int first, int last, double tolerance, List<int> toKeep) {
-            double maxHeight = 0;
-            int maxHeightIdx = 0;
-            for (int index = first; index < last; index++) {
-                double height = PerpendicularDistance(
-                    xs[first], ys[first], xs[last], ys[last], xs[index], ys[index]);
-                if (height > maxHeight) {
-                    maxHeight = height;
-                    maxHeightIdx = index;
-                }
+            if (last - first < 2) return;
+            int minY = ys[first], maxY = ys[first];
+            bool sorted = true;
+            for (int i = first + 1; i <= last; ++i) {
+                minY = Math.Min(minY, ys[i]);
+                maxY = Math.Max(maxY, ys[i]);
+                sorted &= xs[i] >= xs[i - 1];
             }
-            if (maxHeight > tolerance && maxHeightIdx != 0) {
-                toKeep.Add(maxHeightIdx);
-                Simplify(first, maxHeightIdx, tolerance, toKeep);
-                Simplify(maxHeightIdx, last, tolerance, toKeep);
+
+            // A noisy stroke can split one point off the end thousands of times.
+            // Keep the original left-first traversal without growing the call stack.
+            var pending = new Stack<(int start, int end)>();
+            pending.Push((first, last));
+            while (pending.TryPop(out var segment)) {
+                var (a, b) = segment;
+                double dx = (double)xs[b] - xs[a];
+                double dy = (double)ys[b] - ys[a];
+                double maxOffset = Math.Max((double)ys[b] - minY, (double)maxY - ys[b]);
+                double bound = dx * maxOffset;
+                double best = 0;
+                int split = -1;
+                for (int i = b - 1; i > a; --i) {
+                    // Preserve the historical distance from a to the line through i and b.
+                    // With u > 0 the score is at most |dy| + dx * maxOffset / u.
+                    // Earlier points have larger u. Leave one unit of slack for rounding.
+                    double u = (double)xs[b] - xs[i];
+                    if (sorted && u > 0 && (best - Math.Abs(dy) - 1) * u > bound) break;
+                    double v = (double)ys[b] - ys[i];
+                    double height = Math.Abs(dx * v - dy * u) / Math.Sqrt(u * u + v * v);
+                    if (height > 0 && height >= best) { // Reverse scan: the earliest equal maximum wins.
+                        best = height;
+                        split = i;
+                    }
+                }
+                if (split < 0 || !(best > tolerance)) continue;
+                toKeep.Add(split);
+                if (b - split > 1) pending.Push((split, b));
+                if (split - a > 1) pending.Push((a, split));
             }
         }
 
-        private double PerpendicularDistance(int x, int y, int x1, int y1, int x2, int y2) {
-            double area = 0.5 * Math.Abs(x1 * (y2 - y) + x2 * (y - y1) + x * (y1 - y2));
-            double bottom = Math.Sqrt(Math.Pow(x1 - x2, 2) + Math.Pow(y1 - y2, 2));
-            return area / bottom * 2;
-        }
         public static List<UCurve> MergeCurves(params List<UCurve>[] merging) {
             var merged = new Dictionary<UExpressionDescriptor, UCurve>();
             foreach (var curves in merging) {
