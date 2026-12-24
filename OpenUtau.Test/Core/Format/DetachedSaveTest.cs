@@ -24,6 +24,8 @@ namespace OpenUtau.Core.Format {
             project.RegisterExpression(descriptor);
             var part = new UVoicePart { duration = 1200 };
             var note = project.CreateNote(63, 0, 480);
+            note.vibrato.@out = 100;
+            note.vibrato.@in = .1f;
             note.phonemeOverrides.Add(new UPhonemeOverride { blendPhoneme = "a", blendWeight = 30 });
             note.phonemeExpressions.Add(new UExpression("unknown") { value = 500, index = 1 });
             note.phonemeExpressions.Add(new UExpression("opt") { value = 1, index = 0 });

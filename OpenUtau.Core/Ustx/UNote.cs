@@ -266,7 +266,7 @@ namespace OpenUtau.Core.Ustx {
         internal UNote CopyForSave() {
             var copy = (UNote)MemberwiseClone();
             copy.pitch = pitch?.Clone();
-            copy.vibrato = vibrato?.Clone();
+            copy.vibrato = vibrato?.CopyForSave();
             // A missing or changed descriptor must not drop or clamp an authored value.
             copy.phonemeExpressions = phonemeExpressions.ConvertAll(e =>
                 new UExpression(e.abbr) { index = e.index, value = e.value });
@@ -351,6 +351,9 @@ namespace OpenUtau.Core.Ustx {
         public float volLink { get => _volLink; set => _volLink = Math.Max(-100, Math.Min(100, value)); }
 
         [YamlIgnore] public float NormalizedStart => 1f - length / 100f;
+
+        // Reapplying the interdependent fade setters can round the other endpoint.
+        internal UVibrato CopyForSave() => (UVibrato)MemberwiseClone();
 
         public UVibrato Clone() {
             var result = new UVibrato {
