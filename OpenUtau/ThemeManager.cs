@@ -277,6 +277,23 @@ namespace OpenUtau.App {
             }
             try {
                 IResourceDictionary resDict = Application.Current.Resources;
+
+                // Assigning even the same value notifies every control in every window.
+                // Compare individual resources so preference and palette edits still apply.
+                void SetResource(string key, object value) {
+                    if (!resDict.TryGetValue(key, out var previous) || !Equals(previous, value)) {
+                        resDict[key] = value;
+                    }
+                }
+
+                void SetSolidBrush(string key, Color brushColor, double opacity = 1) {
+                    if (resDict.TryGetValue(key, out var previous) && previous is SolidColorBrush brush
+                        && brush.Color == brushColor && brush.Opacity == opacity && brush.Transform == null) {
+                        return;
+                    }
+                    resDict[key] = new SolidColorBrush(brushColor) { Opacity = opacity };
+                }
+
                 var themeVariant = ThemeVariant.Default;
                 double noteOpacity = Math.Clamp(Preferences.Default.NoteOpacity, 0.05, 1);
                 double phonemeOpacity = Math.Clamp(noteOpacity + 0.15, 0.05, 1);
@@ -284,27 +301,26 @@ namespace OpenUtau.App {
                 if (Preferences.Default.UseTrackColor) {
                     TrackColor tcolor = GetTrackColor(color);
 
-                    resDict["SelectedTrackAccentBrush"] = tcolor.AccentColor;
-                    var accentSemi = new SolidColorBrush(tcolor.AccentColor.Color) { Opacity = 0.5 };
-                    resDict["SelectedTrackAccentBrushSemi"] = accentSemi;
-                    resDict["SelectedTrackAccentLightBrush"] = tcolor.AccentColorLight;
-                    resDict["SelectedTrackAccentLightBrushSemi"] = tcolor.AccentColorLightSemi;
-                    resDict["SelectedTrackAccentDarkBrush"] = tcolor.AccentColorDark;
-                    resDict["SelectedTrackCenterKeyBrush"] = tcolor.AccentColorCenterKey;
+                    SetResource("SelectedTrackAccentBrush", tcolor.AccentColor);
+                    SetSolidBrush("SelectedTrackAccentBrushSemi", tcolor.AccentColor.Color, 0.5);
+                    SetResource("SelectedTrackAccentLightBrush", tcolor.AccentColorLight);
+                    SetResource("SelectedTrackAccentLightBrushSemi", tcolor.AccentColorLightSemi);
+                    SetResource("SelectedTrackAccentDarkBrush", tcolor.AccentColorDark);
+                    SetResource("SelectedTrackCenterKeyBrush", tcolor.AccentColorCenterKey);
 
                     if (IsDarkMode) {
-                        resDict["CenterKeyNameColor"] = tcolor.AccentColorDark.Color;
-                        resDict["CenterKeyColorLeft"] = BlendColors(tcolor.AccentColorLight.Color, Color.Parse("#C0C0C0"));
-                        resDict["CenterKeyColorRight"] = BlendColors(tcolor.AccentColorCenterKey.Color, Color.Parse("#F0F0F0"));
-                        if (s_defaultBlackKeyColorLeft is Color bkl) { resDict["BlackKeyColorLeft"] = bkl; }
-                        if (s_defaultBlackKeyColorRight is Color bkr) { resDict["BlackKeyColorRight"] = bkr; }
+                        SetResource("CenterKeyNameColor", tcolor.AccentColorDark.Color);
+                        SetResource("CenterKeyColorLeft", BlendColors(tcolor.AccentColorLight.Color, Color.Parse("#C0C0C0")));
+                        SetResource("CenterKeyColorRight", BlendColors(tcolor.AccentColorCenterKey.Color, Color.Parse("#F0F0F0")));
+                        if (s_defaultBlackKeyColorLeft is Color bkl) { SetResource("BlackKeyColorLeft", bkl); }
+                        if (s_defaultBlackKeyColorRight is Color bkr) { SetResource("BlackKeyColorRight", bkr); }
                         if (s_defaultFinalPitchPen != null) { FinalPitchPen = s_defaultFinalPitchPen; }
                     } else {
-                        resDict["CenterKeyNameColor"] = tcolor.AccentColorDark.Color;
-                        resDict["CenterKeyColorLeft"] = tcolor.AccentColorLight.Color;
-                        resDict["CenterKeyColorRight"] = tcolor.AccentColorCenterKey.Color;
-                        resDict["BlackKeyColorLeft"] = tcolor.AccentColorDark.Color;
-                        resDict["BlackKeyColorRight"] = tcolor.AccentColorLight.Color;
+                        SetResource("CenterKeyNameColor", tcolor.AccentColorDark.Color);
+                        SetResource("CenterKeyColorLeft", tcolor.AccentColorLight.Color);
+                        SetResource("CenterKeyColorRight", tcolor.AccentColorCenterKey.Color);
+                        SetResource("BlackKeyColorLeft", tcolor.AccentColorDark.Color);
+                        SetResource("BlackKeyColorRight", tcolor.AccentColorLight.Color);
                         FinalPitchPen = new Pen(tcolor.AccentColorDark, 1.35) { LineJoin = PenLineJoin.Round };
                     }
 
@@ -320,11 +336,11 @@ namespace OpenUtau.App {
                     };
                 } else {
                     // Theme note / accent colors (AccentColor1Note, NoteBorder*, AccentColor2)
-                    if (s_defaultCenterKeyColorLeft is Color ckl) { resDict["CenterKeyColorLeft"] = ckl; }
-                    if (s_defaultCenterKeyColorRight is Color ckr) { resDict["CenterKeyColorRight"] = ckr; }
-                    if (s_defaultCenterKeyNameColor is Color ckn) { resDict["CenterKeyNameColor"] = ckn; }
-                    if (s_defaultBlackKeyColorLeft is Color bkl) { resDict["BlackKeyColorLeft"] = bkl; }
-                    if (s_defaultBlackKeyColorRight is Color bkr) { resDict["BlackKeyColorRight"] = bkr; }
+                    if (s_defaultCenterKeyColorLeft is Color ckl) { SetResource("CenterKeyColorLeft", ckl); }
+                    if (s_defaultCenterKeyColorRight is Color ckr) { SetResource("CenterKeyColorRight", ckr); }
+                    if (s_defaultCenterKeyNameColor is Color ckn) { SetResource("CenterKeyNameColor", ckn); }
+                    if (s_defaultBlackKeyColorLeft is Color bkl) { SetResource("BlackKeyColorLeft", bkl); }
+                    if (s_defaultBlackKeyColorRight is Color bkr) { SetResource("BlackKeyColorRight", bkr); }
                     if (s_defaultFinalPitchPen != null) { FinalPitchPen = s_defaultFinalPitchPen; }
 
                     Color noteColor = TryGetResourceColor(resDict, themeVariant, "AccentColor1Note")
@@ -343,12 +359,12 @@ namespace OpenUtau.App {
                     Color accentDark = TryGetResourceColor(resDict, themeVariant, "SystemAccentColorDark1")
                         ?? TrackColorPaletteDarken(accent, 0.28);
 
-                    resDict["SelectedTrackAccentBrush"] = new SolidColorBrush(accent);
-                    resDict["SelectedTrackAccentBrushSemi"] = new SolidColorBrush(accent) { Opacity = 0.5 };
-                    resDict["SelectedTrackAccentLightBrush"] = new SolidColorBrush(accentLight);
-                    resDict["SelectedTrackAccentLightBrushSemi"] = new SolidColorBrush(accentLight) { Opacity = 0.5 };
-                    resDict["SelectedTrackAccentDarkBrush"] = new SolidColorBrush(accentDark);
-                    resDict["SelectedTrackCenterKeyBrush"] = new SolidColorBrush(accentLight);
+                    SetSolidBrush("SelectedTrackAccentBrush", accent);
+                    SetSolidBrush("SelectedTrackAccentBrushSemi", accent, 0.5);
+                    SetSolidBrush("SelectedTrackAccentLightBrush", accentLight);
+                    SetSolidBrush("SelectedTrackAccentLightBrushSemi", accentLight, 0.5);
+                    SetSolidBrush("SelectedTrackAccentDarkBrush", accentDark);
+                    SetSolidBrush("SelectedTrackCenterKeyBrush", accentLight);
 
                     NoteBrush = new SolidColorBrush(noteColor) { Opacity = noteOpacity };
                     NoteBrushPressed = new SolidColorBrush(notePressed);
