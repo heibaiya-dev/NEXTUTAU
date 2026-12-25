@@ -64,9 +64,9 @@ if (-not $PSBoundParameters.ContainsKey('Version')) {
 }
 
 # Reject shell/MSBuild argument delimiters before invoking MSBuild; the props file is the final validator.
-$versionError = '版本格式应为 YY.N[.N...][-[BuildName-]TypeVn]；构建名可留空，类型为 Alpha、Beta、Canary、Snapshot，正式版无后缀。'
+$versionError = '版本格式应为 YY.N[.N...][-[BuildName-]TypeVn[-Fast]]；构建名可留空，类型为 Alpha、Beta、Canary、Snapshot，正式版无后缀。'
 $typePattern = $types -join '|'
-if ($Version -cnotmatch "^${yearPattern}\.${numberPattern}(?:(?:-${buildNamePattern})?-(?:${typePattern})V${iterationPattern})?\z") { throw $versionError }
+if ($Version -cnotmatch "^${yearPattern}\.${numberPattern}(?:(?:-${buildNamePattern})?-(?:${typePattern})V${iterationPattern}(?:-Fast)?)?\z") { throw $versionError }
 $parsed = & dotnet msbuild $project -nologo "-p:NextUtauReleaseVersion=$Version" -getProperty:NextUtauReleaseVersion,NextUtauPackageVersion,NextUtauPrerelease,NextUtauVersionValid,ApplicationIcon
 if ($LASTEXITCODE -ne 0) { throw 'Unable to resolve the version.' }
 $release = ($parsed | ConvertFrom-Json).Properties
