@@ -155,6 +155,52 @@ namespace OpenUtau.UiTest {
         }
 
         [Fact]
+        public void TrackColorOnlyInvalidatesChangedResources() => WithPianoRoll((window, notes, canvas, parts) => {
+            var project = DocManager.Inst.Project;
+            var track = project.tracks[0];
+            var preferences = Core.Util.Preferences.Default;
+            var originalColor = track.TrackColor;
+            var useTrackColor = preferences.UseTrackColor;
+            var resources = Application.Current!.Resources;
+            int changes = 0;
+            window.ResourcesChanged += (_, _) => changes++;
+            void Apply(string color) {
+                var change = new ChangeTrackColorCommand(project, track, color);
+                change.Execute();
+                notes.OnNext(change, false);
+            }
+            try {
+                preferences.UseTrackColor = true;
+                Apply("Blue");
+                changes = 0;
+                Apply("Blue");
+                Assert.Equal(0, changes);
+                Apply("Orange");
+                Assert.True(changes > 0);
+                Assert.Same(notes.TrackAccentColor, resources["SelectedTrackAccentBrush"]);
+                var semi = Assert.IsType<SolidColorBrush>(resources["SelectedTrackAccentBrushSemi"]);
+                Assert.Equal(notes.TrackAccentColor.Color, semi.Color);
+                Assert.Equal(0.5, semi.Opacity);
+
+                // Restore an externally replaced resource even if the track name stays the same.
+                resources["SelectedTrackAccentBrushSemi"] = new SolidColorBrush(semi.Color);
+                Apply("Orange");
+                Assert.Equal(0.5, Assert.IsType<SolidColorBrush>(resources["SelectedTrackAccentBrushSemi"]).Opacity);
+                preferences.UseTrackColor = false;
+                Apply("Orange");
+                changes = 0;
+                Apply("Orange");
+                Assert.Equal(0, changes);
+                preferences.UseTrackColor = true;
+                Apply("Orange");
+                Assert.Same(notes.TrackAccentColor, resources["SelectedTrackAccentBrush"]);
+            } finally {
+                preferences.UseTrackColor = useTrackColor;
+                Apply(originalColor);
+            }
+        });
+
+        [Fact]
         public void ScrollsOverTheTrackAndShowsTheOtherParts() => WithPianoRoll((window, notesVm, canvas, parts) => {
             var (open, other) = (parts[0], parts[1]);
             Assert.Same(open, notesVm.Part);
