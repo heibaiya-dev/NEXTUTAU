@@ -26,6 +26,9 @@ jobs:
     name: Desktop tests (${{ matrix.rid }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
     strategy:
       fail-fast: false
       matrix:
@@ -40,16 +43,32 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
-      - name: Run unit tests with the bundled Worldline library
-        shell: pwsh
+      - name: Prepare native library paths and test environment
         run: |
-          if ($IsWindows) { $env:PATH = "$PWD/runtimes/win-x64/native;$env:PATH" }
-          if ($IsLinux) { $env:LD_LIBRARY_PATH = "$PWD/runtimes/linux-x64/native:$env:LD_LIBRARY_PATH" }
-          if ($IsMacOS) { $env:DYLD_LIBRARY_PATH = "$PWD/runtimes/osx/native:$env:DYLD_LIBRARY_PATH" }
-          dotnet run --project OpenUtau.Test/OpenUtau.Test.csproj -c Release
-      # Run the headless app in its own process to isolate global application state.
+          if ($IsWindows) {
+            "$PWD/runtimes/win-x64/native" >> $env:GITHUB_PATH
+            # The playback trail honors Windows' client-area animation setting.
+            Add-Type -Name Motion -Namespace TestDesktop -MemberDefinition @'
+          [System.Runtime.InteropServices.DllImport("user32.dll")]
+          public static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint flags);
+          '@
+            [TestDesktop.Motion]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 0)
+          } elseif ($IsLinux) {
+            "LD_LIBRARY_PATH=$PWD/runtimes/linux-x64/native" >> $env:GITHUB_ENV
+          } else {
+            "DYLD_LIBRARY_PATH=$PWD/runtimes/osx/native" >> $env:GITHUB_ENV
+            # The package safety tests reject symlink ancestors, including macOS /var.
+            "TMPDIR=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          }
+      - name: Install CJK fonts for headless rendering
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk
+      - name: Run unit tests
+        run: dotnet run --project OpenUtau.Test/OpenUtau.Test.csproj -c Release
+      # All UI tests share a single Avalonia session and process-wide preferences.
       - name: Run headless UI tests
-        run: dotnet run --project OpenUtau.UiTest/OpenUtau.UiTest.csproj -c Release
+        run: dotnet run --project OpenUtau.UiTest/OpenUtau.UiTest.csproj -c Release -p:DebugType=portable -- -parallelMode none -culture zh-CN
         timeout-minutes: 15
       - name: Upload UI screenshots
         if: always()

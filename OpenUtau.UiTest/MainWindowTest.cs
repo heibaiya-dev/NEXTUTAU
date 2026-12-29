@@ -31,6 +31,8 @@ namespace OpenUtau.UiTest {
             }
             coreInitialized = true;
             UpdaterDialog.CheckForUpdateEnabled = false;
+            // Probe optional GPU drivers during startup, not in the middle of a window interaction.
+            Assert.Contains("CPU", Onnx.getRunnerOptions());
             ToolsManager.Inst.Initialize();
             SingerManager.Inst.Initialize();
             DocManager.Inst.Initialize(Thread.CurrentThread, TaskScheduler.FromCurrentSynchronizationContext());
