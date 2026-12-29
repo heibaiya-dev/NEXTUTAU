@@ -32,7 +32,7 @@ jobs:
         include:
           - { runner: windows-2025, rid: win-x64 }
           - { runner: ubuntu-24.04, rid: linux-x64 }
-          - { runner: macos-15, rid: osx-arm64 }
+          - { runner: macos-latest, rid: osx-arm64 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
