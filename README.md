@@ -44,6 +44,12 @@ dotnet run --project OpenUtau/OpenUtau.csproj -c Release
 
 如需打包 Windows x64 安装程序，请准备 Velopack CLI（`vpk`），在 PowerShell 运行 `./scripts/build-windows-release.ps1`，按提示填写版本。生成的安装包、便携包和 `SHA256SUMS.txt` 默认放在 `dist` 下啊吧啊吧UwU。
 
+### GitHub Actions
+
+[Desktop CI/CD](https://github.com/heibaiya-dev/NEXTUTAU/actions/workflows/pr-test.yml) 会在合入 `master` 前测试 PR 的模拟合并结果。推送到 `master`、推送版本标签或手动运行时也会执行相同检查：Windows、Linux、macOS 单元测试与无界面 UI 测试，以及 Windows x64 实际打包。安装程序、便携 ZIP、更新包、更新索引和 SHA-256 清单可在对应运行的 Artifacts 下载，保留 7 天。
+
+发布前先更新 `NextUtau.Version.props`，再推送以 `V` 或 `v` 加数字开头的新标签。只有全部检查通过后才会创建 Release 草稿，不自动公开，也不覆盖已有 Release。手动发布时请保留同一批次的 `releases.*.json` 和原名 `*-full.nupkg`，否则应用内更新无法使用。
+
 ## 来源与许可
 
 - NEXTUTAU 是独立的衍生项目，不是 OpenUtau 或 OpenUtau-Lunai 的官方发行版。感谢两个上游项目及其贡献者我去。

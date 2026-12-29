@@ -135,6 +135,8 @@ namespace OpenUtau.Core.DawIntegration {
         }
 
         static void AddPhrase(UProject project, UTrack track, UVoicePart part, int pos, int dur) {
+            // Grouping requires a live renderer. Leave the wire-level engine name empty for Harmony.
+            track.RendererSettings.Renderer = Renderers.GetOrCreate(Renderers.DIFFSINGER);
             var note = UNote.Create();
             note.position = pos;
             note.duration = dur;
