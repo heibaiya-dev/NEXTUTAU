@@ -86,7 +86,8 @@ namespace OpenUtau.UiTest {
             var document = DocManager.Inst;
             document.ExecuteCmd(new LoadProjectNotification(Core.Format.Ustx.Create()));
             HeadlessUi.Errors.Clear();
-            // The test singer has no audio to render.
+            // The test singer has no audio. Forced pre-render notifications bypass the preference.
+            using var hold = PlaybackManager.Inst.HoldPreRender();
             var preRender = Core.Util.Preferences.Default.PreRender;
             Core.Util.Preferences.Default.PreRender = false;
             var project = document.Project;

@@ -1,47 +1,130 @@
+name: Desktop CI/CD
+
 on:
   pull_request:
-    branches: [ master ]
+    branches: [master]
+  merge_group:
+  push:
+    branches: [master]
+    tags: ['V[0-9]*', 'v[0-9]*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  AVALONIA_TELEMETRY_OPTOUT: '1'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
 
 jobs:
-  pr-test:
-    runs-on: ${{ matrix.os.runs-on }}
-
+  test:
+    name: Desktop tests (${{ matrix.rid }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
     strategy:
       fail-fast: false
       matrix:
-        os: 
-          - runs-on: windows-latest
-            arch: win-x64
-          - runs-on: macos-latest
-            arch: osx-arm64
-          - runs-on: ubuntu-latest
-            arch: linux-x64
-
+        include:
+          - { runner: windows-2025, rid: win-x64 }
+          - { runner: ubuntu-24.04, rid: linux-x64 }
+          - { runner: macos-latest, rid: osx-arm64 }
     steps:
-    - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Prepare native library paths and test environment
+        run: |
+          if ($IsWindows) {
+            "$PWD/runtimes/win-x64/native" >> $env:GITHUB_PATH
+            # The playback trail honors Windows' client-area animation setting.
+            Add-Type -Name Motion -Namespace TestDesktop -MemberDefinition @'
+          [System.Runtime.InteropServices.DllImport("user32.dll")]
+          public static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint flags);
+          '@
+            [TestDesktop.Motion]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 0)
+          } elseif ($IsLinux) {
+            "LD_LIBRARY_PATH=$PWD/runtimes/linux-x64/native" >> $env:GITHUB_ENV
+          } else {
+            "DYLD_LIBRARY_PATH=$PWD/runtimes/osx/native" >> $env:GITHUB_ENV
+            # The package safety tests reject symlink ancestors, including macOS /var.
+            "TMPDIR=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          }
+      - name: Install CJK fonts for headless rendering
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk
+      - name: Run unit tests
+        run: dotnet run --project OpenUtau.Test/OpenUtau.Test.csproj -c Release
+      # All UI tests share a single Avalonia session and process-wide preferences.
+      - name: Run headless UI tests
+        run: dotnet run --project OpenUtau.UiTest/OpenUtau.UiTest.csproj -c Release -p:DebugType=portable -- -parallelMode none -culture zh-CN
+        timeout-minutes: 15
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-screenshots-${{ matrix.rid }}
+          path: OpenUtau.UiTest/bin/**/ui-screenshots/
+          if-no-files-found: ignore
+          retention-days: 7
 
-    - uses: actions/setup-dotnet@v4
-      with:
-        dotnet-version: |
-          10.0.x
+  package:
+    name: Windows x64 installer
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install Velopack CLI
+        run: dotnet tool install vpk --tool-path .tools/vpk --version 1.2.161
+      - name: Build installer, portable ZIP and update feed
+        shell: pwsh
+        run: |
+          $version = dotnet msbuild OpenUtau/OpenUtau.csproj -nologo -getProperty:NextUtauReleaseVersion
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/build-windows-release.ps1 -Version $version -OutputDirectory ./dist/ci-win-x64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: NEXTUTAU-win-x64
+          path: dist/ci-win-x64/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
-    - name: restore
-      run: dotnet restore OpenUtau -r ${{ matrix.os.arch }}
-
-    - name: test
-      run: dotnet run --project OpenUtau.Test/OpenUtau.Test.csproj
-      timeout-minutes: 30
-
-    # Headless UI tests of the whole app. A separate process: launching the app changes
-    # process-wide state that the tests above rely on.
-    - name: ui test
-      run: dotnet run --project OpenUtau.UiTest/OpenUtau.UiTest.csproj
-      timeout-minutes: 15
-
-    - name: upload ui screenshots
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: ui-screenshots-${{ matrix.os.arch }}
-        path: OpenUtau.UiTest/bin/**/ui-screenshots/
-        if-no-files-found: ignore
+  draft:
+    name: Draft Windows release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [test, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: NEXTUTAU-win-x64
+          path: release
+      - name: Create draft for an existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          flags=()
+          if [[ -f release/releases.win-x64-beta.json ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
+            --title "NEXTUTAU $GITHUB_REF_NAME" "${flags[@]}" release/*
