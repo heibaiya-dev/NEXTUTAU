@@ -33,6 +33,8 @@
     <_NextUtauVariantRaw Condition="'$(NextUtauPrerelease)' == 'true'">$([System.Text.RegularExpressions.Regex]::Match('$(NextUtauReleaseVersion)', '^.*$(_NextUtauPreviewPattern)\z').Groups['variant'].Value)</_NextUtauVariantRaw>
     <_NextUtauVariant>$(_NextUtauVariantRaw.Replace('-', '').ToLowerInvariant())</_NextUtauVariant>
     <NextUtauPackageVersion Condition="'$(_NextUtauVariant)' != ''">$(NextUtauPackageVersion).$(_NextUtauVariant)</NextUtauPackageVersion>
+    <!-- The 5.5 reissue understands the sponsor feature; the original LTSC build must skip it. -->
+    <NextUtauPackageVersion Condition="'$(NextUtauReleaseVersion)' == '26.1-Aurora-CanaryV5.5-LTSC'">$(NextUtauPackageVersion).1</NextUtauPackageVersion>
     <NextUtauDisplayName>NEXTUTAU</NextUtauDisplayName>
     <NextUtauDisplayName Condition="'$(NextUtauBuildName)' == 'Aurora'">NEXTUTAU Aurora 冬季构建</NextUtauDisplayName>
     <Version>$(NextUtauPackageVersion)</Version>

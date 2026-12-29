@@ -135,6 +135,7 @@ namespace OpenUtau.App.Updates {
         static void CheckAction(HotfixPatch p) {
             switch (p.Action) {
                 case "backup-autosave" when p.Kind == "fix" && p.Package == null:
+                case "sponsor-thanks" when p.Kind == "feature" && p.Package == null:
                 case "compact-title" or "recent-search" when p.Kind != "fix" && p.Package == null:
                     break;
                 case "mobile-https-links" when p.Kind == "fix" && p.Package == null:
