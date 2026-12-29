@@ -1,0 +1,37 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="OpenUtau.App.Views.SponsorThanksDialog" Title="感谢吾生紫砂金主"
+        Width="508" Height="700" WindowStartupLocation="CenterOwner" WindowDecorations="None"
+        CanResize="False" CanMinimize="False" CanMaximize="False" ShowInTaskbar="False"
+        Background="{DynamicResource WorkspaceCardBrush}">
+  <Window.Styles>
+    <Style Selector="Button.sponsorAction">
+      <Setter Property="Background" Value="#AE3C47"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Style Selector="^:pointerover"><Setter Property="Background" Value="#972F40"/></Style>
+      <Style Selector="^:pressed"><Setter Property="Background" Value="#76283A"/></Style>
+      <Style Selector="^:focus-visible"><Setter Property="BorderBrush" Value="{DynamicResource FluentAccentBrush}"/></Style>
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="*,Auto" Margin="20">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+      <StackPanel>
+        <Viewbox Name="PortraitFrame" MaxHeight="468" Stretch="Uniform" PointerPressed="MoveWindow">
+          <Border Width="468" Height="468" CornerRadius="14" ClipToBounds="True">
+            <Image Name="Portrait" Source="/Assets/sponsor-thanks.jpg" Stretch="Uniform"
+                   RenderOptions.BitmapInterpolationMode="HighQuality" AutomationProperties.Name="吾生紫砂"/>
+          </Border>
+        </Viewbox>
+        <TextBlock Name="Headline" Text="感谢吾生紫砂金主" Margin="0,18,0,8" TextAlignment="Center"
+                   FontSize="26" FontWeight="Bold" TextWrapping="Wrap"/>
+        <TextBlock Name="Message" Text="没有你不会有软件的今天" TextAlignment="Center"
+                   FontSize="16" LineHeight="25" TextWrapping="Wrap"/>
+        <TextBlock Name="Support" Text="感谢金主爸爸为软件开发提供资金支持" TextAlignment="Center"
+                   FontSize="16" LineHeight="25" TextWrapping="Wrap"/>
+      </StackPanel>
+    </ScrollViewer>
+    <Button Grid.Row="1" Name="ThanksButton" Classes="sponsorAction" Margin="0,16,0,0" HorizontalAlignment="Stretch"
+            CornerRadius="10" MinHeight="48" IsDefault="True" IsCancel="True" Click="Dismiss">
+      <TextBlock Text="卧槽牛逼" FontSize="17" FontWeight="SemiBold" Foreground="White"/>
+    </Button>
+  </Grid>
+</Window>

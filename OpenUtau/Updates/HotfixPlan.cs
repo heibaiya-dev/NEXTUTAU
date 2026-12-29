@@ -70,20 +70,23 @@ namespace OpenUtau.App.Updates {
                 p.Rollout?.Matches(device, p.Id, ignoreLocation: preview && ignoreLocation) != false &&
                 (p.Kind == "fix" || (p.Kind == "feature" && features) || (p.Kind == "beta" && beta))).ToList();
             var active = new Dictionary<string, HotfixPatch>();
-            var packages = new List<HotfixPatch>();
+            var packages = new List<(HotfixPatch Patch, SemanticVersion Version)>();
             // Resolve the dependency graph regardless of publication order. Cycles, declined features
             // and packages awaiting a restart never count as installed prerequisites.
             while (pending.RemoveAll(p => {
                 if (NeedsVersion(p) || p.Requires?.All(active.ContainsKey) == false) return false;
                 if (p.Action == null && !preview) return true;
-                if (p.Package != null) packages.Add(p);
-                else active.Add(p.Id, p);
+                if (p.Action is "package" or "android-package") {
+                    if (HotfixManifest.PackageTarget(p) is { } next && next > current) packages.Add((p, next));
+                } else active.Add(p.Id, p);
                 return true;
             }) > 0) { }
             var blocked = pending.Where(p => p.Kind == "beta").Select(p => new BetaGate(p, NeedsVersion(p),
                 (p.Requires ?? []).Where(id => !active.ContainsKey(id)).ToArray())).ToArray();
-            var package = packages.OrderByDescending(p => p.Kind == "fix")
-                .ThenByDescending(p => SemanticVersion.Parse(p.Package!.Version)).FirstOrDefault();
+            // An older fix must not mask a newer opted-in release. Prefer a fix, then an exact
+            // base (which may provide a delta), only when the destination versions are equal.
+            var package = packages.OrderByDescending(p => p.Version).ThenByDescending(p => p.Patch.Kind == "fix")
+                .ThenByDescending(p => p.Patch.From != "any").Select(p => p.Patch).FirstOrDefault();
             return new(active.Values.ToArray(), package, blocked);
         }
     }

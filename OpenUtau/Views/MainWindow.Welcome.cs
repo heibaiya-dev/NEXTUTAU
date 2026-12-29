@@ -33,6 +33,7 @@ namespace OpenUtau.App.Views {
                     Log.Error(error, "Could not show startup performance setup");
                 } finally {
                     showingStartupNotices = false;
+                    TryShowSponsorThanks();
                 }
             }, DispatcherPriority.Background);
         }

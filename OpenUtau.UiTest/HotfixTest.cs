@@ -369,6 +369,95 @@ namespace OpenUtau.UiTest {
             await Assert.ThrowsAsync<InvalidOperationException>(() => Refresh(first));
         }
 
+        static readonly HotfixPatch Thanks = new("Hotfix-00004", "感谢吾生紫砂金主", "feature", "any", "any",
+            "sponsor-thanks", MinVersion: "26.1.0-canary.5.aurora.5.ltsc.1", Rollout: new(Percent: 100));
+
+        [Fact]
+        public async Task SilentThanksSkipsOriginalLtscAndDisabledFeatures() {
+            Publish(Catalog(Thanks));
+            var original = new HotfixStore(source, folder.FullName, "26.1.0-canary.5.aurora.5.ltsc", Rid);
+            var snapshot = await original.RefreshAsync(null, All, Device, now, progress, Token);
+            Assert.Empty(snapshot.Files);
+            Assert.False(snapshot.Incomplete);
+            var updated = new HotfixStore(source, folder.FullName, Thanks.MinVersion!, Rid);
+            var disabled = await updated.RefreshAsync(snapshot, All with { Features = false }, Device, now, progress, Token);
+            Assert.Empty(disabled.Files);
+            Assert.DoesNotContain(mock.Requests, uri => uri.AbsolutePath.EndsWith(".nuhtfx"));
+            Assert.Throws<InvalidDataException>(() => HotfixManifest.BuildBundle(Thanks with { Kind = "fix" }));
+            Assert.Throws<InvalidDataException>(() => HotfixManifest.BuildBundle(Thanks with { Kind = "beta" }));
+            var received = await updated.RefreshAsync(disabled, All, Device, now, progress, Token);
+            var plan = updated.Apply(received, All, Device, now);
+            Assert.True(plan.Has("sponsor-thanks"));
+            Assert.Null(plan.Package);
+            Assert.Empty(updated.Apply(received, All with { Features = false }, Device, now).Active);
+        }
+
+        [Fact]
+        public void SilentThanksWaitsForExistingDialogAndSurvivesRescanAndRestart() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var before = Preferences.Default;
+            bool previousCheck = UpdaterDialog.CheckForUpdateEnabled;
+            Preferences.Default = new Preferences.SerializablePreferences {
+                CheckForUpdatesOnStartup = false, ThemeHubCatalogUrl = "http://127.0.0.1:1/disabled",
+                HotfixesEnabled = true, HotfixFeatures = true,
+                WelcomeGuideCompleted = true, CanaryV5NoticeShown = true, ReduceAnimations = true,
+            };
+            HotfixService Service() => new(new HotfixStore(source, folder.FullName, Thanks.MinVersion!, Rid), () => Device);
+            void Wait(Func<bool> condition) => Assert.True(SpinWait.SpinUntil(() => {
+                HeadlessUi.Flush();
+                return condition();
+            }, TimeSpan.FromSeconds(8)));
+            Publish(Catalog(Thanks));
+            var service = Service();
+            var host = new MainWindow(service);
+            HeadlessUi.Errors.Clear();
+            try {
+                UpdaterDialog.CheckForUpdateEnabled = true;
+                host.Show();
+                var blocker = new Window();
+                blocker.Show(host);
+                Wait(() => service.Plan.Has("sponsor-thanks") && !service.Busy);
+                Assert.False(Preferences.Default.SponsorThanksShown);
+                Assert.Empty(host.OwnedWindows.OfType<SponsorThanksDialog>());
+                blocker.Close();
+                Wait(() => Preferences.Default.SponsorThanksShown);
+                var dialog = Assert.Single(host.OwnedWindows.OfType<SponsorThanksDialog>());
+                var image = dialog.FindControl<Image>("Portrait")!;
+                Assert.Equal(640, image.Source!.Size.Width);
+                Assert.Equal(640, image.Source.Size.Height);
+                Assert.Equal("感谢吾生紫砂金主", dialog.FindControl<TextBlock>("Headline")!.Text);
+                Assert.Equal("没有你不会有软件的今天", dialog.FindControl<TextBlock>("Message")!.Text);
+                Assert.Equal("感谢金主爸爸为软件开发提供资金支持", dialog.FindControl<TextBlock>("Support")!.Text);
+                var button = dialog.FindControl<Button>("ThanksButton")!;
+                Assert.Equal("卧槽牛逼", Assert.IsType<TextBlock>(button.Content).Text);
+                Assert.True(button.IsDefault && button.IsCancel);
+                HeadlessUi.SaveScreenshot(dialog, "Sponsor-Thanks");
+                dialog.FitToScreen(620, 490);
+                HeadlessUi.Flush();
+                Assert.True(button.IsEffectivelyVisible && button.Bounds.Bottom <= dialog.ClientSize.Height);
+                HeadlessUi.SaveScreenshot(dialog, "Sponsor-Thanks-Compact");
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Wait(() => !dialog.IsVisible);
+                var rescan = service.SyncAsync(true);
+                Wait(() => rescan.IsCompletedSuccessfully);
+                Assert.Empty(host.OwnedWindows.OfType<SponsorThanksDialog>());
+                host.Close();
+                Preferences.Load();
+                Assert.True(Preferences.Default.SponsorThanksShown);
+                var restart = Service();
+                host = new MainWindow(restart);
+                host.Show();
+                Wait(() => restart.Plan.Has("sponsor-thanks") && !restart.Busy);
+                Assert.Empty(host.OwnedWindows.OfType<SponsorThanksDialog>());
+                Assert.Empty(HeadlessUi.Errors.Snapshot());
+            } finally {
+                host.Close();
+                UpdaterDialog.CheckForUpdateEnabled = previousCheck;
+                Preferences.Default = before;
+                Preferences.Save();
+            }
+        });
+
         [Fact]
         public void FirstRunScansAfterGuideAndShowsProgressWithoutNetworkOrRealDeviceData() => HeadlessUi.Run(() => {
             MainWindowTest.InitCore();

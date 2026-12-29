@@ -5,13 +5,16 @@ using OpenUtau.App.Updates;
 internal static class Program {
     private sealed record Channel(long Revision, int LifetimeDays, string[] Patches, HotfixAudience? Devices = null);
 
-    private const string Usage = """
+    private const string Usage = $"""
         NEXTUTAU offline hotfix publisher
           HotfixPublisher target <code>                    Print a device hash for devices.allow or devices.deny.
-          HotfixPublisher asset <path>                     Print fileName, size and sha256 as JSON without executing the file.
+          HotfixPublisher asset <path>                     Print fileName, size and sha256 for a .nupkg or .apk without executing it.
+          HotfixPublisher preview <repo>                   Validate a draft in memory without a release key or writes.
           HotfixPublisher build <repo> <private-key.pem>   Sign the patches listed in channel.json with an external P-256 key.
           HotfixPublisher verify <repo>                    Verify manifest.json and every referenced .nuhtfx file.
         Increase revision before each build. Sources: <repo>/<id>/code/patch.json.
+        android-package, mobile-layout and package with from=any require minVersion >= {HotfixManifest.UpgradeMinVersion}.
+        Package assets: https://github.com/{HotfixManifest.Repository}/releases/download/<id>/<fileName>.
         """;
 
     private static int Main(string[] args) {
@@ -30,6 +33,9 @@ internal static class Program {
                         Console.WriteLine(JsonSerializer.Serialize(asset, HotfixManifest.Json));
                     }
                     break;
+                case ["preview", var draft]:
+                    Build(CheckedPath(Path.GetFullPath(draft), directory: true), null);
+                    break;
                 case ["build", var repo, var key]:
                     Build(CheckedPath(Path.GetFullPath(repo), directory: true), key);
                     break;
@@ -47,7 +53,7 @@ internal static class Program {
         }
     }
 
-    private static void Build(string repo, string keyPath) {
+    private static void Build(string repo, string? keyPath) {
         // Keep concurrent publishers from building against the same revision floor.
         using var input = File.Open(CheckedPath(Path.Combine(repo, "channel.json")),
             FileMode.Open, FileAccess.Read, FileShare.None);
@@ -74,20 +80,32 @@ internal static class Program {
         var now = DateTimeOffset.UtcNow;
         var catalog = new HotfixCatalog(1, channel.Revision, now, now.AddDays(channel.LifetimeDays),
             entries.ToArray(), channel.Devices);
-        byte[] envelope = Sign(catalog, keyPath);
-        var verified = HotfixManifest.Verify(envelope, HotfixManifest.PublicKey);
-        foreach (var entry in verified.Patches) HotfixManifest.ReadBundle(entry, bundles[entry.Id].Bytes);
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        if (keyPath != null) {
+            key.ImportFromPem(File.ReadAllText(keyPath));
+            if (key.ExportParameters(false).Curve.Oid.Value != ECCurve.NamedCurves.nistP256.Oid.Value ||
+                    !key.ExportSubjectPublicKeyInfo().SequenceEqual(Convert.FromBase64String(HotfixManifest.PublicKey))) {
+                throw new InvalidDataException("Expected the P-256 private key matching HotfixManifest.PublicKey.");
+            }
+        }
+        byte[] envelope = Sign(catalog, key);
+        var verified = HotfixManifest.Verify(envelope, keyPath == null
+            ? Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()) : HotfixManifest.PublicKey);
+        foreach (var entry in verified.Patches) {
+            var patch = HotfixManifest.ReadBundle(entry, bundles[entry.Id].Bytes);
+            if (keyPath == null) {
+                Console.WriteLine($"{patch.Id}: {patch.Kind}/{patch.Action}, {patch.Rid}, from={patch.From}, min={patch.MinVersion ?? "-"}, {patch.Rollout?.Percent ?? 100}%");
+            }
+        }
+        if (keyPath == null) {
+            Console.WriteLine($"Preview revision {verified.Revision}: {verified.Patches.Length} patches. No release key or files written.");
+            return;
+        }
         Publish(bundles.Values.Append((manifest, envelope)));
         Console.WriteLine($"Built revision {verified.Revision} ({verified.Patches.Length} patches).");
     }
 
-    private static byte[] Sign(HotfixCatalog catalog, string keyPath) {
-        using var key = ECDsa.Create();
-        key.ImportFromPem(File.ReadAllText(keyPath));
-        if (key.ExportParameters(false).Curve.Oid.Value != ECCurve.NamedCurves.nistP256.Oid.Value ||
-                !key.ExportSubjectPublicKeyInfo().SequenceEqual(Convert.FromBase64String(HotfixManifest.PublicKey))) {
-            throw new InvalidDataException("Expected the P-256 private key matching HotfixManifest.PublicKey.");
-        }
+    private static byte[] Sign(HotfixCatalog catalog, ECDsa key) {
         byte[] payload = JsonSerializer.SerializeToUtf8Bytes(catalog, HotfixManifest.Json);
         byte[] signature = key.SignData(payload, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         using var buffer = new MemoryStream();

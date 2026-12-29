@@ -24,12 +24,16 @@ namespace OpenUtau.App.Updates {
         internal static async Task<UpdateOffer?> CreateOfferAsync(HotfixPatch patch, string? windowsRid,
                 IVelopackLocator? locator, HttpClient http, CancellationToken token) {
             token.ThrowIfCancellationRequested();
+            var running = AppReleaseVersion.PackageVersion;
             if (windowsRid == null || locator == null || patch.Rid != windowsRid ||
-                    patch.From != AppReleaseVersion.PackageVersion || patch.Package is not { } package ||
-                    !SemanticVersion.TryParse(package.Version, out var version) ||
+                    (patch.From != "any" && patch.From != running) || patch.Package is not { } package ||
+                    HotfixManifest.PackageTarget(patch) is not { } version ||
                     GetAsset(patch, false) is not { } full || (package.Delta != null && GetAsset(patch, true) == null)) return null;
-            var current = SemanticVersion.Parse(patch.From);
-            if (version <= current) return null;
+            // An any-base bundle describes a minimum, not the actual installation. The manager
+            // must independently match this running build before an offer can be accepted.
+            var current = SemanticVersion.Parse(running);
+            if (version <= current || (patch.MinVersion != null &&
+                    (!SemanticVersion.TryParse(patch.MinVersion, out var minimum) || current < minimum))) return null;
 
             VelopackAsset Entry(HotfixAsset asset, VelopackAssetType type) => new() {
                 PackageId = PackageId, Version = version, Type = type, FileName = asset.FileName,

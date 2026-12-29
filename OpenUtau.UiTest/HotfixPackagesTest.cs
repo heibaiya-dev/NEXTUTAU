@@ -109,7 +109,8 @@ namespace OpenUtau.UiTest {
                     new Unavailable(folder.FullName, true), Locator(appId: "Other"), Locator("1.0.0"), Locator(Next) }) {
                 Assert.Null(await HotfixPackages.CreateOfferAsync(patch, Rid, invalid, http, Token));
             }
-            foreach (var invalid in new[] { patch with { From = "any" }, patch with { Rid = "win-arm64" },
+            foreach (var invalid in new[] { patch with { From = "any", MinVersion = null },
+                    Patch(delta: true) with { From = "any" }, patch with { Rid = "win-arm64" },
                     patch with { Action = null }, patch with { Package = null }, Patch(version: "invalid"),
                     Patch(version: "0.0.1"), Patch(version: Current), Patch(version: Current + "+metadata") }) {
                 Assert.Null(await HotfixPackages.CreateOfferAsync(invalid, Rid, locator, http, Token));
