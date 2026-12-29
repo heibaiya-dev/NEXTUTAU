@@ -21,7 +21,7 @@ using SharpCompress;
 
 namespace OpenUtau.App.Views {
     public partial class MessageBox : Window {
-        public enum MessageBoxButtons { Ok, OkCancel, YesNo, YesNoCancel, OkCopy, DropProjectOpenImportCancel, OpenAnywayCancel }
+        public enum MessageBoxButtons { Ok, OkCancel, YesNo, YesNoCancel, OkCopy, DropProjectOpenImportCancel, OpenAnywayCancel, LocateRemoveCancel }
         public enum MessageBoxResult { Ok, Cancel, Yes, No, OpenPackageManager, OpenUrl }
 
         public MessageBox() {
@@ -54,9 +54,8 @@ namespace OpenUtau.App.Views {
         public static Task<MessageBoxResult> ShowError(Window parent, Exception? e, string message = "", bool fromNotif = false) {
             string text = message;
             string title = ThemeManager.GetString("errors.caption");
-            if (fromNotif) {
-                IReadOnlyList<Window> dialogs = ((IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!).Windows;
-                foreach (var dialog in dialogs) {
+            if (fromNotif && Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) {
+                foreach (var dialog in desktop.Windows) {
                     if (dialog.IsActive) {
                         parent = dialog;
                         break;
@@ -152,13 +151,25 @@ namespace OpenUtau.App.Views {
             };
             msgbox.Text.IsVisible = false;
             msgbox.SimpleTextPanel.IsVisible = false;
-            var linkBrush = GetAccentBrush(parent);
-            msgbox.SetTextWithLink(text, msgbox.TextPanel, linkBrush);
+            if (buttons == MessageBoxButtons.LocateRemoveCancel) {
+                SetPlainText(text, msgbox.TextPanel);
+            } else {
+                msgbox.SetTextWithLink(text, msgbox.TextPanel, GetAccentBrush(parent));
+            }
             if (stackTrace != null) {
-                var stackTracePanel = new StackPanel();
-                var expander = new Expander() { Header = ThemeManager.GetString("errors.details"), Content = stackTracePanel };
-                msgbox.TextPanel.Children.Add(expander);
-                msgbox.SetTextWithLink(stackTrace, stackTracePanel, null);
+                // A parallel render may report many copies of the same stack. Bound layout
+                // work, not the diagnostic text copied by the button below.
+                const int previewLimit = 16384;
+                msgbox.TextPanel.Children.Add(new Expander {
+                    Header = ThemeManager.GetString("errors.details"),
+                    Content = new SelectableTextBlock {
+                        Text = stackTrace.Length <= previewLimit ? stackTrace : stackTrace[..previewLimit] + "\n…",
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                });
+                if (parent?.Screens.ScreenFromWindow(parent) is { } screen) {
+                    msgbox.MaxHeight = Math.Max(msgbox.MinHeight, screen.WorkingArea.Height / screen.Scaling - 48);
+                }
             }
 
             var res = MessageBoxResult.Ok;
@@ -187,6 +198,12 @@ namespace OpenUtau.App.Views {
                 AddButton(ThemeManager.GetString("dialogs.dropproject.open"), MessageBoxResult.Yes);
                 AddButton(ThemeManager.GetString("dialogs.dropproject.import"), MessageBoxResult.No);
                 AddButton(ThemeManager.GetString("dialogs.messagebox.cancel"), MessageBoxResult.Cancel, true);
+            }
+            if (buttons == MessageBoxButtons.LocateRemoveCancel) {
+                AddButton(ThemeManager.GetString("dialogs.recent.locate"), MessageBoxResult.Yes);
+                AddButton(ThemeManager.GetString("dialogs.recent.remove"), MessageBoxResult.No);
+                AddButton(ThemeManager.GetString("button.cancel"), MessageBoxResult.Cancel, true);
+                ((Button)msgbox.Buttons.Children[^1]).IsCancel = true;
             }
             if (buttons == MessageBoxButtons.OpenAnywayCancel) {
                 AddButton(ThemeManager.GetString("dialogs.project.versiontoonew.openanyway"), MessageBoxResult.Yes);

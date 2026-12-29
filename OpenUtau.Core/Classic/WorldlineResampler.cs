@@ -1,5 +1,6 @@
 ﻿using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using OpenUtau.Core;
 using OpenUtau.Core.Format;
 using OpenUtau.Core.Render;
@@ -18,9 +19,13 @@ namespace OpenUtau.Classic {
             NoWrapperScript = true;
         }
 
-        public float[] DoResampler(ResamplerItem item, ILogger logger) {
+        public float[] DoResampler(ResamplerItem item, ILogger logger) =>
+            DoResampler(item, logger, CancellationToken.None);
+
+        internal float[] DoResampler(ResamplerItem item, ILogger logger, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
             try {
-                return Worldline.Resample(item);
+                return Worldline.Resample(item, token);
             } catch (SynthRequestError e) {
                 if (e is CutOffExceedDurationError cee) {
                     throw new MessageCustomizableException(
@@ -38,9 +43,13 @@ namespace OpenUtau.Classic {
             }
         }
 
-        public string DoResamplerReturnsFile(ResamplerItem item, ILogger logger) {
-            var samples = DoResampler(item, logger);
+        public string DoResamplerReturnsFile(ResamplerItem item, ILogger logger) =>
+            DoResamplerReturnsFile(item, logger, CancellationToken.None);
+
+        internal string DoResamplerReturnsFile(ResamplerItem item, ILogger logger, CancellationToken token) {
+            var samples = DoResampler(item, logger, token);
             lock (Renderers.GetCacheLock(item.outputFile)) {
+                token.ThrowIfCancellationRequested();
                 Wave.WriteMono16Wav(item.outputFile, samples);
             }
             return item.outputFile;

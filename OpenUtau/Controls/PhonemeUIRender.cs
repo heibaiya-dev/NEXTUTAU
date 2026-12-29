@@ -101,11 +101,9 @@ namespace OpenUtau.App.Controls {
             return SplitTagAndPhoneme(phonemeText.Trim(), langCode).phonemeOnly;
         }
 
-        //Calculates the position of a phoneme alias on a piano roll view, 
-        //considering factors like tick width, phoneme text, and text layout. 
-        //It returns the x-coordinate and text y-coordinate of the alias
-        public static (double textX, double textY, Size size, TextLayout textLayout) 
-            AliasPosition(NotesViewModel viewModel, UPhoneme phoneme, string? langCode, ref double lastTextEndX, ref bool raiseText){
+        // The classic alias chip and its hit area must use the same bounds, including padding.
+        public static (Rect bounds, TextLayout textLayout) AliasPosition(NotesViewModel viewModel,
+                UPhoneme phoneme, string? langCode, ref double lastTextEndX, ref bool raiseText) {
 
             string phonemeText = !string.IsNullOrEmpty(phoneme.phonemeMapped) ? phoneme.phonemeMapped : phoneme.phoneme;
             var track = TrackForPart(viewModel.Part);
@@ -126,14 +124,8 @@ namespace OpenUtau.App.Controls {
             }
             double textY = raiseText ? ViewConstants.PhonemeAliasRaisedTextY : ViewConstants.PhonemeAliasNormalTextY;
             var size = new Size(textLayout.Width + 4, textLayout.Height - 2);
-            //var rect = new Rect(new Point(x - 2, textY + 1.5), size);
-            /*if (rect.Contains(mousePos)) {
-                result.phoneme = phoneme;
-                result.hit = true;
-                return result;
-            }*/
             lastTextEndX = x + size.Width;
-            return (x, textY, size, textLayout);
+            return (new Rect(new Point(x, textY + 1.5), size), textLayout);
         }
     }
 }

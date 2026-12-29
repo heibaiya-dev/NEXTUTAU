@@ -12,6 +12,11 @@
   <UserControl.Styles>
     <StyleInclude Source="/Styles/PianoRollStyles.axaml"/>
     <StyleInclude Source="/Styles/PianoRollEditorStyles.axaml"/>
+    <!-- Invisible page buttons shouldn't jump the timeline on a missed drag. -->
+    <Style Selector="ScrollBar#HScrollBar /template/ RepeatButton#PART_PageUpButton,
+                     ScrollBar#HScrollBar /template/ RepeatButton#PART_PageDownButton">
+      <Setter Property="IsHitTestVisible" Value="False"/>
+    </Style>
   </UserControl.Styles>
   <Grid Background="{DynamicResource WorkspaceCanvasBrush}"
         Classes.rollMotion="{Binding !AppearancePreferences.ReduceAnimations}"
@@ -83,15 +88,19 @@
         <RowDefinition Height="48"/>
         <RowDefinition Height="24"/>
         <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="60"/>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="16"/>
       </Grid.ColumnDefinitions>
-      <ScrollBar Name="HScrollBar" Classes="overlay rollAxis" Grid.Row="2" Grid.Column="1" ZIndex="350"
-                 VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
-                 Height="10" Margin="{Binding NotesViewModel.PianoRollHScrollBottomMargin}"
+      <!-- Keep the entire scroll hit area outside the notes and embedded phoneme lane. -->
+      <Border Grid.Row="3" Grid.ColumnSpan="3" IsHitTestVisible="False"
+              Background="{DynamicResource RollInsetBrush}"
+              BorderBrush="{DynamicResource RollHairlineBrush}" BorderThickness="0,1,0,0"/>
+      <ScrollBar Name="HScrollBar" Classes="overlay rollAxis" Grid.Row="3" Grid.Column="1"
+                 VerticalAlignment="Center" HorizontalAlignment="Stretch" Height="10" Margin="0,2"
                  Orientation="Horizontal" AllowAutoHide="False"
                  Padding="0" ClipToBounds="True"
                  Minimum="{Binding NotesViewModel.HScrollBarMin, Mode=OneWay}"
@@ -156,9 +165,9 @@
                          IsPianoRoll="True"/>
       <Canvas x:Name="PortraitLayerNotes" Grid.Row="2" Grid.Column="1" ZIndex="1"
               HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-              IsHitTestVisible="False" ClipToBounds="True">
+              IsHitTestVisible="False" ClipToBounds="True" IsVisible="False">
         <Image x:Name="PortraitImageNotes" Source="{Binding NotesViewModel.Portrait}"
-               OpacityMask="{Binding NotesViewModel.PortraitMask}" Stretch="None"
+               OpacityMask="{Binding NotesViewModel.PortraitMask}" Stretch="Uniform"
                RenderOptions.BitmapInterpolationMode="HighQuality"/>
       </Canvas>
       <c:TickBackground Grid.Row="1" Grid.RowSpan="2" Grid.Column="1" IsHitTestVisible="False" ZIndex="0"
@@ -239,6 +248,8 @@
           </ContextMenu>
         </c:NotesCanvas.ContextMenu>
       </c:NotesCanvas>
+      <c:PitchTrailCanvas x:Name="PitchTrail" Grid.Row="2" Grid.Column="1" ZIndex="2"
+                          DataContext="{Binding NotesViewModel}"/>
       <c:PitchFollowPathCanvas Grid.Row="2" Grid.Column="1" ZIndex="4"
                                ShowPath="{Binding NotesViewModel.ShowPitchFollowPath}"
                                TickWidth="{Binding NotesViewModel.TickWidth}"
@@ -636,11 +647,10 @@
           </Border>
         </Grid>
       </Border>
-      <Grid Grid.Row="2" Grid.Column="1" RowDefinitions="1*,1*" ZIndex="300"
+      <Grid Grid.Row="2" Grid.Column="1" ZIndex="300"
             IsHitTestVisible="{Binding IsVisible, ElementName=LyricBox}">
-        <Border Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Top">
-          <c:LyricBox Name="LyricBox" Width="360" LostFocus="LyricBoxLostFocus"/>
-        </Border>
+        <c:LyricBox Name="LyricBox" MaxWidth="360" VerticalAlignment="Center"
+                    LostFocus="LyricBoxLostFocus"/>
       </Grid>
       <c:PhonemeCanvas Grid.Row="2" Grid.Column="1" ZIndex="3"
                        HorizontalAlignment="Stretch" VerticalAlignment="Bottom" Margin="0"
@@ -685,13 +695,6 @@
                 Data="M1 11 L5 2 H13 L17 11 M1 14 H17"/>
         </Border>
         <Grid x:Name="PhonemeNotesArea" Grid.Column="1" Background="{DynamicResource WorkspaceCardBrush}" ClipToBounds="True">
-          <Canvas x:Name="PortraitLayerPhoneme" ZIndex="1"
-                  HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                  IsHitTestVisible="False" ClipToBounds="True">
-            <Image x:Name="PortraitImagePhoneme" Source="{Binding NotesViewModel.Portrait}"
-                   OpacityMask="{Binding NotesViewModel.PortraitMask}" Stretch="None"
-                   RenderOptions.BitmapInterpolationMode="HighQuality"/>
-          </Canvas>
           <c:TickBackground IsHitTestVisible="False" ZIndex="0"
                             Foreground="{DynamicResource TickLineBrush}"
                             Background="{DynamicResource TickLineBrushLow}"
@@ -798,6 +801,9 @@
                   <ListBoxItem Classes="toolbar horizontalStretchTool" ToolTip.Tip="{DynamicResource pianoroll.tool.curve.horizontalstretch}"/>
                   <ListBoxItem Classes="toolbar verticalShiftTool" ToolTip.Tip="{DynamicResource pianoroll.tool.curve.verticalshift}"/>
                   <ListBoxItem Classes="toolbar horizontalShiftTool" ToolTip.Tip="{DynamicResource pianoroll.tool.curve.horizontalshift}"/>
+                  <ListBoxItem Classes="toolbar pitchPointTool" Name="CurveAnchorTool"
+                               ToolTip.Tip="{DynamicResource pianoroll.tool.curve.anchor}"
+                               AutomationProperties.Name="{DynamicResource pianoroll.tool.curve.anchor}"/>
                 </ListBox.Items>
               </ListBox>
             </StackPanel>
@@ -805,13 +811,6 @@
           </Grid>
         </Border>
         <Grid x:Name="ExpNotesArea" Grid.Row="1" Grid.Column="1" Background="{DynamicResource BackgroundBrush}" ClipToBounds="True">
-          <Canvas x:Name="PortraitLayerExp" ZIndex="1"
-                  HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                  IsHitTestVisible="False" ClipToBounds="True">
-            <Image x:Name="PortraitImageExp" Source="{Binding NotesViewModel.Portrait}"
-                   OpacityMask="{Binding NotesViewModel.PortraitMask}" Stretch="None"
-                   RenderOptions.BitmapInterpolationMode="HighQuality"/>
-          </Canvas>
           <c:TickBackground IsHitTestVisible="False" ZIndex="0"
                             Foreground="{DynamicResource TickLineBrush}"
                             Background="{DynamicResource TickLineBrushLow}"
@@ -833,6 +832,8 @@
                               Part="{Binding NotesViewModel.Part}"
                               Key="{Binding NotesViewModel.PrimaryKey}"
                               ShowRealCurve="{Binding NotesViewModel.ShowRealCurves}"
+                              ShowAnchors="{Binding #CurveAnchorTool.IsSelected}"
+                              PointerCaptureLost="ExpCanvasPointerCaptureLost"
                               PointerPressed="ExpCanvasPointerPressed"
                               PointerMoved="ExpCanvasPointerMoved"
                               PointerReleased="ExpCanvasPointerReleased"/>

@@ -15,6 +15,14 @@ namespace OpenUtau.Core {
         }
 
         [Fact]
+        public void PadMaskUnionsOverlappingRunsWithoutExpandingTheResultAgain() {
+            var mask = new[] { true, true, false, false, false, false, true, false };
+            Assert.Equal(new[] { true, true, true, false, false, true, true, true },
+                DiffSingerAcousticRetake.PadMask(mask, 1));
+            Assert.False(mask[2]);
+        }
+
+        [Fact]
         public void PadMaskZeroLeavesMaskUnchanged() {
             var mask = new[] { false, true, false };
             Assert.Equal(mask, DiffSingerAcousticRetake.PadMask(mask, 0));
@@ -35,6 +43,23 @@ namespace OpenUtau.Core {
             Assert.NotNull(mask);
             // PadMs=64 with frameMs=64 → pad 1 around frame 1
             Assert.Equal(new[] { true, true, true, false }, mask);
+        }
+
+        [Fact]
+        public void RetakeMaskCombinesIndependentScalarAndSpeakerFramesBeforePadding() {
+            var current = new Dictionary<string, float[]> {
+                ["f0"] = new float[8],
+                ["spk_embed"] = new float[8 * 3],
+            };
+            var previous = State(conditions: current, mel: Mel(8, 2, 1f), frameMs: 64f);
+            // The ordinary constructor must isolate caller-owned condition arrays.
+            current["f0"][1] = 1f;
+            current["spk_embed"][5 * 3 + 2] = 1f;
+            var mask = DiffSingerAcousticRetake.BuildRetakeMask(previous, current, 8, 64f);
+            Assert.Equal(new[] { true, true, true, false, true, true, true, false }, mask);
+
+            current["spk_embed"] = new float[7];
+            Assert.Null(DiffSingerAcousticRetake.BuildRetakeMask(previous, current, 8, 64f));
         }
 
         [Fact]
@@ -98,6 +123,18 @@ namespace OpenUtau.Core {
         }
 
         [Fact]
+        public void HardComposeMelCopiesEntireRunsIntoIndependentStorage() {
+            var previous = Mel(5, 2, frame => frame);
+            var predicted = Mel(5, 2, frame => frame + 10);
+            var result = DiffSingerAcousticRetake.HardComposeMel(previous, predicted,
+                new[] { true, true, false, false, true });
+            Assert.Equal(new float[] { 10, 10, 11, 11, 2, 2, 3, 3, 14, 14 }, DenseCopy(result));
+            result[0, 0, 0] = result[0, 2, 0] = -1f;
+            Assert.Equal(10f, predicted[0, 0, 0]);
+            Assert.Equal(2f, previous[0, 2, 0]);
+        }
+
+        [Fact]
         public void HardComposeMelFallsBackToPredictedOnIncompatibleLayout() {
             var previous = new DenseTensor<float>(new float[4], new[] { 1, 2, 2 });
             var predicted = new DenseTensor<float>(new[] { 1f, 2f, 3f, 4f, 5f, 6f }, new[] { 1, 3, 2 });
@@ -123,6 +160,65 @@ namespace OpenUtau.Core {
             Assert.True(cache.TryGetValue(1, out _));
             Assert.False(cache.TryGetValue(2, out _));
             Assert.True(cache.TryGetValue(3, out _));
+        }
+
+        [Fact]
+        public void ByteBudgetIncludesConditionsAndSamplesAndEvictsInAccessOrder() {
+            var small = State(mel: Mel(1, 1, 1f));
+            var large = State(conditions: new() { ["spk_embed"] = new float[6] },
+                mel: Mel(2, 2, 2f), rawSamples: new float[10]);
+            Assert.Equal(20L * sizeof(float) + 3L * sizeof(int), large.PayloadBytes);
+            var cache = new AcousticRetakeStateCache(5, small.PayloadBytes + large.PayloadBytes);
+            cache.Set(1, small, (10, 20));
+            cache.Set(2, small, (20, 30));
+            cache.Set(3, small, (30, 40));
+            Assert.True(cache.TryGetValue(1, out _));
+
+            cache.Set(4, large, (40, 50));
+
+            Assert.Equal(2, cache.Count);
+            Assert.True(cache.TryGetValue(1, out _));
+            Assert.False(cache.TryGetPhraseKey((20, 30), out _));
+            Assert.False(cache.TryGetPhraseKey((30, 40), out _));
+            Assert.Equal(small.PayloadBytes + large.PayloadBytes, cache.RetainedBytes);
+            cache.Set(4, small, (40, 50));
+            Assert.Equal(2 * small.PayloadBytes, cache.RetainedBytes);
+        }
+
+        [Fact]
+        public void EvictionPreservesNewerPhraseKeyAndOversizedReplacementDropsOnlyItsOwnEntry() {
+            var small = State(mel: Mel(1, 1, 1f));
+            var cache = new AcousticRetakeStateCache(4, 2 * small.PayloadBytes);
+            cache.Set(1, small, (10, 20));
+            cache.Set(2, small, (10, 20));
+            cache.Set(3, small, (20, 30));
+            Assert.True(cache.TryGetPhraseKey((10, 20), out var current));
+            Assert.Equal(2ul, current);
+
+            cache.Set(2, State(rawSamples: new float[16]), (10, 20));
+
+            Assert.False(cache.TryGetValue(2, out _));
+            Assert.False(cache.TryGetPhraseKey((10, 20), out _));
+            Assert.True(cache.TryGetValue(3, out _));
+            Assert.Equal(small.PayloadBytes, cache.RetainedBytes);
+        }
+
+        [Fact]
+        public void CaptureTakesManagedMelButKeepsWritableRenderBuffersSeparate() {
+            float[] data = { 1, 2, 3, 4 };
+            float[] pcm = { 5, 6 };
+            var mel = new DenseTensor<float>(data, new[] { 1, 2, 2 });
+            float[] f0 = { 100, 110 };
+            var conditions = new Dictionary<string, float[]> { ["f0"] = f0 };
+            var state = DiffSingerAcousticRetake.CaptureState(conditions, mel, 2, 2, 10f, pcm);
+            Assert.Same(data, state.mel);
+            conditions.Clear();
+            Assert.Same(f0, state.conditions["f0"]);
+            pcm[0] = -1;
+            var restored = DiffSingerAcousticRetake.RestoreMel(state);
+            restored[0, 0, 0] = -2;
+            Assert.Equal(5f, state.rawSamples[0]);
+            Assert.Equal(1f, state.mel[0]);
         }
 
         [Fact]
@@ -224,6 +320,14 @@ namespace OpenUtau.Core {
             Assert.Equal(7f, snaps[0].State!.mel[0]);
             Assert.Null(snaps[1].Key);
             Assert.Null(snaps[1].State);
+
+            Assert.Same(state, snaps[0].State);
+            DiffSingerAcousticRetake.SetState(42, State(mel: Mel(2, 2, 8f)), 100, 200);
+            DiffSingerAcousticRetake.RestorePhraseStates(snaps.Take(1));
+            Assert.True(DiffSingerAcousticRetake.TryGetState(42, out var restored));
+            Assert.Same(state, restored);
+            Assert.Equal(7f, restored.mel[0]);
+            Assert.Equal(1f, restored.rawSamples[0]);
 
             DiffSingerAcousticRetake.RestorePhraseStates(new[] {
                 new DiffSingerAcousticRetake.PhraseStateSnapshot(100, 200, null, null),

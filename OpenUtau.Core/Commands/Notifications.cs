@@ -137,6 +137,7 @@ namespace OpenUtau.Core {
     /// </summary>
     public class PhrasesUpdatedNotification : UNotification {
         public override bool Silent => true;
+        internal bool LivePitchOnly { get; init; }
         public PhrasesUpdatedNotification(UVoicePart part) {
             this.part = part;
         }

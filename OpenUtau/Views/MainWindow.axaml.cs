@@ -55,15 +55,11 @@ namespace OpenUtau.App.Views {
         private WindowNotificationManager notificationManager;
 
         private bool tikTokSavedDetach;
-        private double tikTokSavedWidth;
-        private double tikTokSavedHeight;
-        private int tikTokSavedX;
-        private int tikTokSavedY;
-        private int tikTokSavedWindowState;
+        private bool tikTokWasDocked;
+        private bool tikTokWasFullscreen;
         private bool tikTokSavedModernPlayhead;
         private int tikTokSavedAutoScroll;
         private double tikTokSavedMargin;
-        private bool tikTokStateWasSaved;
 
         private PartEditState? partEditState;
 
@@ -90,13 +86,17 @@ namespace OpenUtau.App.Views {
         private ReactiveCommand<UPart, RxVoid>? PartMergeCommand;
         private ReactiveCommand<UPart, RxVoid>? PartSplitCommand;
 
-        public MainWindow() {
+        public MainWindow() : this(new Updates.HotfixService()) { }
+
+        internal MainWindow(Updates.HotfixService hotfixService) {
+            hotfixes = hotfixService;
             Log.Information("Creating main window.");
             // Set before InitializeComponent, so bindings to the window's view model resolve on first evaluation.
             DataContext = viewModel = new MainWindowViewModel {
                 // give the viewmodel a way to prompt/save using the view's existing method
                 AskIfSaveAndContinue = AskIfSaveAndContinue,
-                ConfirmOpenNewer = ConfirmOpenNewerAsync
+                ConfirmOpenNewer = ConfirmOpenNewerAsync,
+                ResolveMissingRecent = ResolveMissingRecentAsync
             };
             InitializeComponent();
             InitializeIntegratedChrome();
@@ -130,11 +130,12 @@ namespace OpenUtau.App.Views {
                         < Math.Max(1, Preferences.Default.AutosaveIntervalSec)) {
                         return;
                     }
-                    if (viewModel.IsOpeningProject && Preferences.Default.AutosaveInPlace) return;
+                    bool inPlace = Preferences.Default.AutosaveInPlace && !hotfixes.Plan.Has("backup-autosave");
+                    if (viewModel.IsOpeningProject && inPlace) return;
                     lastAutosave = DateTime.UtcNow;
 
                     bool hasPath = !string.IsNullOrWhiteSpace(DocManager.Inst.Project?.FilePath);
-                    if (Preferences.Default.AutosaveInPlace && hasPath) {
+                    if (inPlace && hasPath) {
                         if (!await DocManager.Inst.SaveProjectAsync(automatic: true)) return;
                         string message = string.Format(
                             ThemeManager.GetString("progress.saved"), DateTime.Now);
@@ -189,6 +190,7 @@ namespace OpenUtau.App.Views {
                 });
             Closed += (_, _) => {
                 startupUpdate.Cancel();
+                hotfixes.Dispose();
                 PlaybackManager.Inst.MasterPlaybackStarted -= WakePlaybackTimer;
                 timer.Stop();
                 autosaveTimer.Stop();
@@ -206,6 +208,9 @@ namespace OpenUtau.App.Views {
 
             Opened += (_, _) => Dispatcher.UIThread.Post(() => {
                 if (!IsVisible) return;
+                if (Preferences.Default.WelcomeGuideCompleted || viewModel.Page == 1 || viewModel.HasRecovery) {
+                    StartHotfixChecks(firstRun: false);
+                }
                 _ = UpdaterDialog.CheckOnStartupAsync(ShowUpdate, startupUpdate.Token);
                 _ = SyncThemeHubAsync();
             }, DispatcherPriority.Background);
@@ -509,6 +514,17 @@ namespace OpenUtau.App.Views {
                 Log.Error(e, $"Failed to open files {string.Join("\n", files)}");
                 _ = await MessageBox.ShowError(this, new MessageCustomizableException($"Failed to open files {string.Join("\n", files)}", $"<translate:errors.failed.openfile>:\n{string.Join("\n", files)}", e));
             }
+        }
+
+        async Task<(bool Remove, string? Replacement)> ResolveMissingRecentAsync(string path) {
+            var result = await MessageBox.Show(this,
+                string.Format(ThemeManager.GetString("dialogs.recent.message"), path),
+                ThemeManager.GetString("dialogs.recent.caption"), MessageBox.MessageBoxButtons.LocateRemoveCancel);
+            if (result == MessageBox.MessageBoxResult.Yes) {
+                // The last project directory may itself be on the disconnected drive.
+                return (false, await FilePicker.OpenFile(this, "dialogs.recent.locate", FilePicker.ProjectFiles));
+            }
+            return (result == MessageBox.MessageBoxResult.No, null);
         }
 
         void OnMainMenuOpened(object sender, RoutedEventArgs args) {
@@ -1045,7 +1061,7 @@ namespace OpenUtau.App.Views {
                 updateDialog.Activate();
                 return;
             }
-            var dialog = updateDialog = new UpdaterDialog(offer);
+            var dialog = updateDialog = new UpdaterDialog(offer, hotfixes);
             dialog.ViewModel.CloseApplication = Close;
             dialog.Closed += (_, _) => updateDialog = null;
             dialog.Show(this);
@@ -1076,6 +1092,7 @@ namespace OpenUtau.App.Views {
         }
 
         void OnMenuLayoutReset(object sender, RoutedEventArgs args) {
+            ExitTikTokMode();
             WindowState = WindowState.Normal;
             Position = new PixelPoint(0, 0);
             Width = 1024;
@@ -1100,6 +1117,7 @@ namespace OpenUtau.App.Views {
             if (mainScreen == null) {
                 return;
             }
+            ExitTikTokMode(keepWindow: true);
             double screenWidth = mainScreen.WorkingArea.Size.Width / mainScreen.Scaling;
             double screenHeight = mainScreen.WorkingArea.Size.Height / mainScreen.Scaling;
             double borderThickness = 0;
@@ -1169,7 +1187,8 @@ namespace OpenUtau.App.Views {
                 args.Handled = true;
                 switch (args.Key) {
                     case Key.F4:
-                        (Application.Current?.ApplicationLifetime as IControlledApplicationLifetime)?.Shutdown();
+                        // Desktop Shutdown ignores cancellation, including the asynchronous save prompt.
+                        Close();
                         break;
                     default:
                         args.Handled = false;
@@ -1737,6 +1756,7 @@ namespace OpenUtau.App.Views {
             viewModel.WhenAnyValue(vm => vm.PianoRollFullscreen, vm => vm.ShowPianoRoll)
                 .Subscribe(_ => {
                     TryInitializeTracksPanelHeight();
+                    viewModel.ClampWorkspaceRowHeights(WorkspaceTracksGrid.Bounds.Height);
                     ApplyTracksPanelHeight();
                 });
         }
@@ -1827,6 +1847,7 @@ namespace OpenUtau.App.Views {
             if (pianoRoll == null) {
                 return;
             }
+            if (pianoRoll.ViewModel.IsTikTokMode) ExitTikTokMode(keepWindow: true);
             if (viewModel.PianoRollFullscreen) {
                 SetPianoRollFullscreen(false);
             }
@@ -1841,12 +1862,8 @@ namespace OpenUtau.App.Views {
                 viewModel.ShowPianoRoll = true;
                 Preferences.Default.DetachPianoRoll = false;
             } else {
-                SaveTracksPanelHeightFromGrid();
-                PianoRollContainer.Content = null;
-                viewModel.ShowPianoRoll = false;
                 if (pianoRollWindow == null) {
-                    pianoRollWindow = CreateFloatingWindow(pianoRoll);
-                    pianoRollWindow.Show();
+                    FloatDockedEditor(pianoRoll).Show();
                 }
                 Preferences.Default.DetachPianoRoll = true;
             }
@@ -1856,61 +1873,48 @@ namespace OpenUtau.App.Views {
         }
 
         public void EnterTikTokMode() {
-            if (pianoRoll == null) return;
+            if (pianoRoll == null || pianoRoll.ViewModel.IsTikTokMode) return;
             var prefs = Preferences.Default;
+            // A temporary floating editor need not match the saved docking preference.
             tikTokSavedDetach = prefs.DetachPianoRoll;
-            tikTokSavedWidth = prefs.PianorollWindowSize.Width;
-            tikTokSavedHeight = prefs.PianorollWindowSize.Height;
-            tikTokSavedX = prefs.PianorollWindowSize.PositionX ?? 0;
-            tikTokSavedY = prefs.PianorollWindowSize.PositionY ?? 0;
-            tikTokSavedWindowState = prefs.PianorollWindowSize.State;
+            tikTokWasDocked = pianoRollWindow == null;
+            tikTokWasFullscreen = viewModel.PianoRollFullscreen;
             tikTokSavedModernPlayhead = prefs.UseModernPlayhead;
             tikTokSavedAutoScroll = prefs.PlaybackAutoScroll;
             tikTokSavedMargin = prefs.PlayPosMarkerMargin;
-            tikTokStateWasSaved = true;
 
-            if (!tikTokSavedDetach) {
-                SetPianoRollAttachment();
-            }
-            if (pianoRollWindow != null) {
-                pianoRollWindow.SetTikTokMode(true);
-            }
-
+            if (tikTokWasDocked) FloatDockedEditor(pianoRoll).Show();
+            pianoRollWindow?.SetTikTokMode(true);
+            pianoRoll.ViewModel.IsTikTokMode = true;
+            prefs.DetachPianoRoll = true;
             prefs.UseModernPlayhead = true;
             prefs.PlaybackAutoScroll = 1;
             prefs.PlayPosMarkerMargin = 0.5;
             MessageBus.Current.SendMessage(new NotesViewModel.PlayheadModeChangedEvent(true));
         }
 
-        public void ExitTikTokMode() {
-            if (pianoRoll == null) return;
-            var prefs = Preferences.Default;
-            prefs.UseModernPlayhead = tikTokSavedModernPlayhead;
-            prefs.PlaybackAutoScroll = tikTokSavedAutoScroll;
-            prefs.PlayPosMarkerMargin = tikTokSavedMargin;
-            prefs.PianorollWindowSize.Set(tikTokSavedWidth, tikTokSavedHeight, tikTokSavedX, tikTokSavedY, tikTokSavedWindowState);
-            Preferences.Save();
-
-            if (pianoRollWindow != null) {
-                pianoRollWindow.SetTikTokMode(false);
+        public void ExitTikTokMode(bool keepWindow = false) {
+            if (pianoRoll?.ViewModel.IsTikTokMode != true) return;
+            pianoRoll.ViewModel.IsTikTokMode = false;
+            RestoreTikTokPreferences();
+            if (tikTokWasDocked && !keepWindow) {
+                // Close the temporary host without persisting its portrait geometry.
+                ApplyPianoRollAttachment(false);
+                if (tikTokWasFullscreen) SetPianoRollFullscreen(true);
+            } else {
+                pianoRollWindow?.SetTikTokMode(false);
+                pianoRoll.NotifyDetachedLayoutChanged();
+                Preferences.Save();
             }
             MessageBus.Current.SendMessage(new NotesViewModel.PlayheadModeChangedEvent(tikTokSavedModernPlayhead));
-
-            if (!tikTokSavedDetach) {
-                SetPianoRollAttachment();
-            }
         }
 
-        /// <summary>
-        /// Restores preferences overwritten by TikTok mode and saves. Call when app is closing so TikTok settings are not persisted.
-        /// </summary>
-        private void RestoreTikTokPreferencesOnClose() {
+        private void RestoreTikTokPreferences() {
             var prefs = Preferences.Default;
             prefs.DetachPianoRoll = tikTokSavedDetach;
             prefs.UseModernPlayhead = tikTokSavedModernPlayhead;
             prefs.PlaybackAutoScroll = tikTokSavedAutoScroll;
             prefs.PlayPosMarkerMargin = tikTokSavedMargin;
-            Preferences.Save();
         }
 
         public void MainPagePointerWheelChanged(object sender, PointerWheelEventArgs args) {
@@ -2696,25 +2700,15 @@ namespace OpenUtau.App.Views {
                 if (waitingForSave) return;
                 waitingForSave = true;
                 var project = DocManager.Inst.Project;
-                bool saved = await pending;
-                waitingForSave = false;
-                if (saved && SafeToLeave(project)) Close();
+                try {
+                    bool saved = await pending;
+                    if (saved && SafeToLeave(project)) Close();
+                } finally {
+                    waitingForSave = false;
+                }
                 return;
             }
             if (forceClose || (DocManager.Inst.ChangesSaved && !DocManager.Inst.HasOpenUndoGroup)) {
-                if (pianoRoll?.ViewModel.IsTikTokMode == true && tikTokStateWasSaved) {
-                    RestoreTikTokPreferencesOnClose();
-                    pianoRoll.ViewModel.IsTikTokMode = false;
-                }
-                if (Preferences.Default.ClearCacheOnQuit) {
-                    Log.Information("Clearing cache...");
-                    PathManager.Inst.ClearCache();
-                    Log.Information("Cache cleared.");
-                }
-                PlaybackManager.Inst.StopPlayback();
-                Preferences.Default.MainWindowSize.Set(Width, Height, Position.X, Position.Y, (int)WindowState);
-                Preferences.Default.RecoveryPath = string.Empty;
-                Preferences.Save();
                 return;
             }
             e.Cancel = true;
@@ -2724,11 +2718,36 @@ namespace OpenUtau.App.Views {
             try {
                 if (!await AskIfSaveAndContinue() || !ReferenceEquals(closingProject, DocManager.Inst.Project)
                         || DocManager.Inst.PendingSave != null || DocManager.Inst.HasOpenUndoGroup) return;
-                pianoRollWindow?.Close();
+                // Closed already tears down detached editors if the close succeeds.
                 forceClose = true;
                 Close();
             } finally {
+                // A later Closing handler can still veto this attempt.
+                forceClose = false;
                 waitingForSave = false;
+            }
+        }
+
+        protected override void OnClosing(WindowClosingEventArgs e) {
+            // Let every Closing subscriber veto the attempt before discarding recovery or cache.
+            base.OnClosing(e);
+            if (e.Cancel) return;
+            if (pianoRoll?.ViewModel.IsTikTokMode == true) {
+                RestoreTikTokPreferences();
+                pianoRoll.ViewModel.IsTikTokMode = false;
+            }
+            // App.OnDesktopExit owns permanent playback shutdown.
+            Preferences.Default.MainWindowSize.Set(Width, Height, Position.X, Position.Y, (int)WindowState);
+            Preferences.Default.RecoveryPath = string.Empty;
+            Preferences.Save();
+            if (Preferences.Default.ClearCacheOnQuit) {
+                try {
+                    Log.Information("Clearing cache...");
+                    PathManager.Inst.ClearCache();
+                    Log.Information("Cache cleared.");
+                } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+                    Log.Warning(error, "Could not clear the cache on exit.");
+                }
             }
         }
 

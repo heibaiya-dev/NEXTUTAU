@@ -23,40 +23,34 @@ static void GenderWeights(std::vector<int>& indexes,
   }
 }
 
-void ShiftGender(std::vector<std::vector<double>>& sp, int value) {
-  double ratio = std::pow(2, value * 0.01);
-  int width = sp.empty() ? 0 : sp[0].size();
-  if (ratio == 1 || ratio <= 0 || width < 2) {
-    return;
+void GenderShift::Apply(double* sp, int width, int value) {
+  if (value == 0 || width < 2) return;
+  if (value != value_ || width != static_cast<int>(indexes_.size())) {
+    const double ratio = std::pow(2, value * 0.01);
+    if (ratio <= 0) return;
+    indexes_.resize(width);
+    weights_.resize(width);
+    input_.resize(width);
+    GenderWeights(indexes_, weights_, width, ratio);
+    value_ = value;
   }
-  std::vector<int> indexes(width);
-  std::vector<double> weights(width);
-  GenderWeights(indexes, weights, width, ratio);
+  std::copy_n(sp, width, input_.begin());
+  for (int i = 0; i < width; ++i) {
+    const int i1 = indexes_[i];
+    const double t = weights_[i];
+    sp[i] = input_[i1] * (1 - t) + input_[i1 + 1] * t;
+  }
+}
+
+void ShiftGender(std::vector<std::vector<double>>& sp, int value) {
+  GenderShift shift;
   for (auto& frame : sp) {
-    std::vector<double> buffer = frame;
-    for (int i = 0; i < width; ++i) {
-      int i1 = indexes[i];
-      double t = weights[i];
-      frame[i] = buffer[i1] * (1 - t) + buffer[i1 + 1] * t;
-    }
+    shift.Apply(frame.data(), static_cast<int>(frame.size()), value);
   }
 }
 
 void ShiftGender(double* sp, int width, int value) {
-  double ratio = std::pow(2, value * 0.01);
-  if (ratio == 1 || ratio <= 0 || width < 2) {
-    return;
-  }
-  std::vector<int> indexes(width);
-  std::vector<double> weights(width);
-  GenderWeights(indexes, weights, width, ratio);
-  std::vector<double> temp(width);
-  std::copy(sp, sp + width, temp.begin());
-  for (int i = 0; i < width; ++i) {
-    int i1 = indexes[i];
-    double t = weights[i];
-    sp[i] = temp[i1] * (1 - t) + temp[i1 + 1] * t;
-  }
+  GenderShift().Apply(sp, width, value);
 }
 
 static void Logspace(std::vector<double>& vec, int i0, int i1, double power,

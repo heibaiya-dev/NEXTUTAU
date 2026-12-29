@@ -1,9 +1,10 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -22,6 +23,11 @@ namespace OpenUtau.App {
         // yet and stuff might break.
         [STAThread]
         public static void Main(string[] args) {
+            // 限定用途的 UAC 子进程不启动界面、插件、更新器或工程加载。
+            if (OperatingSystem.IsWindows() && args is [NextUtau.PerformanceUI.WindowsBoost.Switch, ..]) {
+                Environment.ExitCode = NextUtau.PerformanceUI.WindowsBoost.RunHelper(args);
+                return;
+            }
             // A dedicated viewer must work while the editor is dying, even when startup itself
             // failed. It never enters the editor or registers another set of crash handlers.
             if (args is [CrashViewer.ViewerSwitch, var token]) {
@@ -37,15 +43,14 @@ namespace OpenUtau.App {
                 .Run();
 
             CrashViewer.WaitForViewer(args);
-            using var current = Process.GetCurrentProcess();
-            string processName = current.ProcessName;
-            if (processName != "dotnet") {
-                var exists = Process.GetProcessesByName(processName).Count() > 1;
-                if (exists) {
-                    Log.Information($"Process {processName} already open. Exiting.");
-                    return;
-                }
+            // A quick restart can overlap two 2s document worker joins and the NetMQ cleanup.
+            string? name = OperatingSystem.IsWindows() ? @"Local\NEXTUTAU.Editor" : null;
+            if (!RunWithInstanceLock(name, TimeSpan.FromSeconds(5), () => RunEditor(args))) {
+                Console.Error.WriteLine("NEXTUTAU is already running.");
             }
+        }
+
+        static void RunEditor(string[] args) {
             // A second launch while the editor is creating an ONNX session must not consume its
             // live breadcrumb. A previous native fault uses the same isolated viewer on next launch.
             if (CrashReport.TakePrevious() is { } previous) {
@@ -71,6 +76,35 @@ namespace OpenUtau.App {
             }
         }
 
+        internal static bool RunWithInstanceLock(string? name, TimeSpan timeout, Action run) {
+            Mutex? mutex = null;
+            if (name != null) {
+                try {
+                    mutex = new Mutex(false, name);
+                    if (!mutex.WaitOne(timeout)) {
+                        mutex.Dispose();
+                        return false;
+                    }
+                } catch (AbandonedMutexException) {
+                    // WaitOne transferred ownership from a crashed editor to this thread.
+                } catch (Exception e) when (e is UnauthorizedAccessException or IOException or PlatformNotSupportedException) {
+                    // A lock failure must not prevent a normal launch on unusual Windows policies.
+                    mutex?.Dispose();
+                    mutex = null;
+                    Debug.WriteLine($"Could not acquire the NEXTUTAU instance lock: {e.Message}");
+                }
+            }
+            // Keep ownership through the desktop lifetime, including any cancelled close attempts.
+            using (mutex) {
+                try {
+                    run();
+                    return true;
+                } finally {
+                    mutex?.ReleaseMutex();
+                }
+            }
+        }
+
         static void StartEditor(string[] args) {
             Log.Information($"{Environment.OSVersion}");
             Log.Information($"{RuntimeInformation.OSDescription} " +
@@ -90,11 +124,27 @@ namespace OpenUtau.App {
                 Log.Information($"Exiting.");
             } finally {
                 if (!OS.IsMacOS()) {
-                    NetMQ.NetMQConfig.Cleanup(/*block=*/false);
                     // Cleanup() hangs on macOS https://github.com/zeromq/netmq/issues/1018
+                    CleanupNetMQ(NetMQ.NetMQConfig.Cleanup);
                 }
             }
             Log.Information($"Exited.");
+            Log.CloseAndFlush();
+        }
+
+        internal static void CleanupNetMQ(Action<bool> cleanup) {
+            // Even without draining outstanding sockets, NetMQ 4.x waits for its reaper.
+            // A stalled transport must not hold the main thread and the editor lock forever.
+            var worker = Task.Run(() => {
+                try {
+                    cleanup(false);
+                } catch (Exception e) {
+                    Log.Warning(e, "Failed to shut down NetMQ.");
+                }
+            });
+            if (!worker.Wait(TimeSpan.FromMilliseconds(500))) {
+                Log.Warning("NetMQ cleanup did not finish before exit.");
+            }
         }
 
         // Avalonia configuration, don't remove; also used by visual designer.
@@ -126,6 +176,12 @@ namespace OpenUtau.App {
                 .With(new SkiaOptions {
                     MaxGpuResourceSizeBytes = 256 * 1024 * 1024 // 256 MB (upstream #2410)
                 });
+            if (OS.IsWindows()) {
+                // 不透明编辑窗口直接使用 DWM 重定向表面。保留独立渲染线程和 ANGLE 的软件回退。
+                builder.With(new Win32PlatformOptions {
+                    CompositionMode = [Win32CompositionMode.RedirectionSurface],
+                });
+            }
             if (OS.IsLinux() && Core.Util.Preferences.Default.UseWayland) {
                 builder.UseWaylandWithFallback();
             }

@@ -48,6 +48,36 @@ namespace OpenUtau.UiTest {
             } finally { dialog.Close(); }
         });
 
+        [Fact]
+        public void ExpandedRenderErrorKeepsActionsOutsideTheScrollArea() => HeadlessUi.Run(() => {
+            var owner = new Window();
+            try {
+                owner.Show();
+                var trace = string.Concat(Enumerable.Repeat("Phoneme n みG3 is unsupported.\n", 1000));
+                var result = MessageBox.Show(owner, "渲染失败", "错误", MessageBox.MessageBoxButtons.OkCopy, trace);
+                var dialog = Assert.Single(owner.OwnedWindows.OfType<MessageBox>());
+                dialog.SizeToContent = SizeToContent.Manual;
+                dialog.Width = 500;
+                dialog.Height = 320;
+                dialog.SetRenderScaling(1.5);
+                HeadlessUi.Flush();
+                var expander = Assert.Single(dialog.GetVisualDescendants().OfType<Expander>());
+                expander.IsExpanded = true;
+                HeadlessUi.Flush();
+                var scroll = dialog.FindControl<ScrollViewer>("MessageScroll")!;
+                var buttons = dialog.FindControl<WrapPanel>("Buttons")!;
+                Assert.True(scroll.Bounds.Bottom <= buttons.Bounds.Top + 1);
+                Assert.True(buttons.Bounds.Bottom <= dialog.ClientSize.Height + 1);
+                var actions = buttons.Children.OfType<Button>().ToArray();
+                Assert.Equal(2, actions.Length);
+                Assert.All(actions, button => Assert.True(button.Bounds.Height > 0));
+                actions[0].RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                HeadlessUi.Flush();
+                Assert.True(result.IsCompletedSuccessfully);
+                Assert.Empty(owner.OwnedWindows);
+            } finally { owner.Close(); }
+        });
+
         static void AssertLabelFits(Button button) {
             var presenter = button.GetVisualDescendants().OfType<ContentPresenter>().Single(p => p.Name == "PART_ContentPresenter");
             var label = Assert.IsAssignableFrom<TextBlock>(presenter.Child);

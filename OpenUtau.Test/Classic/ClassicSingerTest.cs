@@ -21,6 +21,14 @@ namespace OpenUtau.Classic {
         }
 
         [Fact]
+        public void JapaneseAliasesAreBrowsableAndSearchableInRomaji() {
+            using var singer = LoadSinger("ja_cv");
+            var all = singer.GetSuggestions(string.Empty, isAlias: true);
+            Assert.True(all.Count > 32);
+            Assert.Equal("か", singer.GetSuggestions("KA", isAlias: true)["か"].Alias);
+        }
+
+        [Fact]
         public void LookupsNeverObserveAPartialReload() {
             using var singer = LoadSinger("ja_cv");
             var aliases = singer.Otos.Select(oto => oto.Alias).ToArray();

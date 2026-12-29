@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 
@@ -72,9 +73,9 @@ namespace OpenUtau.Core.DiffSinger
             frameMs = 1000f * dsConfig.hop_size / dsConfig.sample_rate;
             //Load g2p
             g2p = LoadG2p(rootPath);
-            linguisticModel = DiffSingerInference.Load(linguisticModelPath, out linguisticHash);
+            linguisticModel = DiffSingerInference.Load(linguisticModelPath, out linguisticHash, DiffSingerInference.Workload.Linguistic);
             try {
-                pitchModel = Onnx.getInferenceSession(pitchModelPath);
+                pitchModel = DiffSingerInference.CreateSession(pitchModelPath, DiffSingerInference.Workload.Predictor);
             } catch {
                 linguisticModel.Dispose();
                 throw;
@@ -121,7 +122,13 @@ namespace OpenUtau.Core.DiffSinger
             HashSet<int>? retakeNoteIndexes = null,
             float[]? existingPitch = null,
             uint? noiseSeed = null,
-            Func<string, string>? remapPhoneme = null) {
+            Func<string, string>? remapPhoneme = null) =>
+            Process(phrase, default, pitchStepsOverride, fastRealtime, retakeNoteIndexes, existingPitch, noiseSeed, remapPhoneme);
+
+        internal RenderPitchResult Process(RenderPhrase phrase, CancellationToken token, double? pitchStepsOverride,
+            bool fastRealtime, HashSet<int>? retakeNoteIndexes = null, float[]? existingPitch = null,
+            uint? noiseSeed = null, Func<string, string>? remapPhoneme = null) {
+            token.ThrowIfCancellationRequested();
             string Map(string p) => remapPhoneme != null ? remapPhoneme(p) : p;
             // Reuse one mapper for vowel-like checks when remapping Classic/foreign phones.
             DiffSingerPhonemeMapper? remapVowelHint = remapPhoneme != null
@@ -199,7 +206,7 @@ namespace OpenUtau.Core.DiffSinger
                 : null;
             var linguisticOutputs = linguisticCache?.Load();
             // 下游模型会直接读取编码器张量，直到本次预测结束再释放原生输出。
-            using var nativeLinguistic = linguisticOutputs == null ? linguisticModel.Run(linguisticInputs) : null;
+            using var nativeLinguistic = linguisticOutputs == null ? DiffSingerInference.RunModel(linguisticModel, linguisticInputs, token) : null;
             if (linguisticOutputs is null) {
                 linguisticOutputs = [.. nativeLinguistic!];
                 if (!fastRealtime) {
@@ -263,16 +270,12 @@ namespace OpenUtau.Core.DiffSinger
             if (pitchStepsOverride.HasValue) {
                 AddPitchSamplingInputs(pitchInputs, pitchStepsOverride.Value);
             } else {
-                var steps = Preferences.Default.DiffSingerStepsPitch;
+                var steps = DiffSingerUtils.ClampSteps(Preferences.Default.DiffSingerStepsPitch);
                 if (dsConfig.useContinuousAcceleration) {
                     pitchInputs.Add(NamedOnnxValue.CreateFromTensor("steps",
                         new DenseTensor<long>(new long[] { steps }, new int[] { 1 }, false)));
                 } else {
-                    // find a largest integer speedup that are less than 1000 / steps and is a factor of 1000
-                    long speedup = Math.Max(1, 1000 / steps);
-                    while (1000 % speedup != 0 && speedup > 1) {
-                        speedup--;
-                    }
+                    long speedup = DiffSingerUtils.LegacySpeedup(steps);
                     pitchInputs.Add(NamedOnnxValue.CreateFromTensor("speedup",
                         new DenseTensor<long>(new long[] { speedup }, new int[] { 1 }, false)));
                 }
@@ -327,7 +330,7 @@ namespace OpenUtau.Core.DiffSinger
                 NoiseSeed = noiseSeed ?? (unchecked((uint)(phrase.hash & 0xFFFFFFFFUL)) | 1u),
             });
             Onnx.VerifyInputNames(pitchModel, pitchInputs);
-            using var pitchOutputs = pitchModel.Run(pitchInputs);
+            using var pitchOutputs = DiffSingerInference.RunModel(pitchModel, pitchInputs, token);
             var pitch_out = pitchOutputs.First().AsTensor<float>().ToArray();
             // Classic pitch-from-source only: SP/AP/gap frames as unvoiced avoid wild PITD
             // diagonals across large Classic rests. Native DiffSinger leaves voiced null so
@@ -373,7 +376,7 @@ namespace OpenUtau.Core.DiffSinger
             return voiced;
         }
 
-        const int DiffusionTimesteps = 1000;
+        const int DiffusionTimesteps = DiffSingerUtils.LegacyTimesteps;
 
         /// <summary>
         /// Maps requested sampling steps to ONNX inputs. Values below 1 use shallow depth (0.5 → depth 0.5)
@@ -404,7 +407,7 @@ namespace OpenUtau.Core.DiffSinger
                 return;
             }
             if (dsConfig.useContinuousAcceleration) {
-                long intSteps = (long)Math.Max(1, Math.Round(steps));
+                long intSteps = (long)Math.Clamp(Math.Round(steps), 1, DiffSingerUtils.MaxSteps);
                 pitchInputs.Add(NamedOnnxValue.CreateFromTensor("steps",
                     new DenseTensor<long>(new long[] { intSteps }, new int[] { 1 }, false)));
                 return;

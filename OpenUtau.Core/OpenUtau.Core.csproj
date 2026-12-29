@@ -97,8 +97,6 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Assistant\Agents\ModelProfiles.json" LogicalName="Assistant.ModelProfiles.json" />
-    <EmbeddedResource Include="Classic\Helios\join.onnx" LogicalName="Helios.Join.onnx" />
-    <EmbeddedResource Include="Classic\Helios\NOTICE.txt" LogicalName="Helios.NOTICE.txt" />
     <EmbeddedResource Include="Assistant\Skills\whisper-tuning\SKILL.md" LogicalName="Assistant.Skills.whisper-tuning.SKILL.md" />
     <EmbeddedResource Include="DiffSinger\Data\lunai-dsunvoiced.yaml" />
     <EmbeddedResource Include="DiffSinger\Data\lunai-phoneme-variance-remap.yaml" />

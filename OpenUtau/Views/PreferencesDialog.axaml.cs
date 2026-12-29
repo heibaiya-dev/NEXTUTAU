@@ -9,6 +9,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using OpenUtau.App.Controls;
+using OpenUtau.App.Performance;
 using OpenUtau.App.ViewModels;
 using OpenUtau.Colors;
 using OpenUtau.Core;
@@ -26,6 +27,18 @@ namespace OpenUtau.App.Views {
             ContentScroll.AttachedToVisualTree += (_, _) => ApplyOverlayScrollbars();
             ShortcutsScroll.AttachedToVisualTree += (_, _) => ApplyOverlayScrollbars();
             DrawerList.AttachedToVisualTree += (_, _) => ApplyOverlayScrollbars();
+            RefreshPerformanceEntry();
+        }
+
+        void RefreshPerformanceEntry() {
+            PerformanceButtonTitle.Text = PerformanceUiText.Summary;
+            PerformanceButtonHint.Text = PerformanceUiText.SettingsHint;
+            Avalonia.Automation.AutomationProperties.SetName(PerformanceButton, PerformanceUiText.Summary);
+        }
+
+        async void OpenPerformancePicker(object? sender, RoutedEventArgs e) {
+            await PerformancePickerCoordinator.ShowFromSettingsAsync(this);
+            RefreshPerformanceEntry();
         }
 
         async void OpenAgentModels(object? sender, RoutedEventArgs e) =>

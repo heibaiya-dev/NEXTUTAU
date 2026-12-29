@@ -68,16 +68,61 @@ namespace OpenUtau.Core.Editing {
             var notePhonemes = NotePhonemes(part);
             var result = selectedNotes.Select(note => {
                 int start = note.position;
-                if(note.Prev.End < note.position 
+                if ((note.Prev == null || note.Prev.End < note.position)
                     && notePhonemes.TryGetValue(note, out var phonemes) 
                     && phonemes.Count > 0
                     ){
                     start = Math.Min(start, phonemes[0].position);
                 }
-                int end = note.End;
-                return new TickRange(start - 1, end + 1);
+                return new TickRange(start, note.End);
             }).ToList();
             return SimplifyTimeSelection(result);
+        }
+
+        public static void ResetCurves(UProject project, UVoicePart part, List<UNote> notes, DocManager doc) {
+            if (part.curves.Count == 0) return;
+            var ranges = notes.Count == part.notes.Count ? null : SelectedTickRanges(part, notes);
+            foreach (var curve in part.curves) {
+                if (ranges == null) {
+                    doc.ExecuteCmd(new ClearCurveCommand(part, curve.abbr));
+                    continue;
+                }
+                var track = project.tracks[part.trackNo];
+                if (curve.xs.Count == 0 || !track.TryGetExpDescriptor(project, curve.abbr, out _)) continue;
+                int empty = ExpressionDefaultResolver.GetEffectiveDefaultInt(project, track, curve.abbr);
+                // One ordered pass and one undo snapshot per curve, not a full copy for
+                // every gap in the selection. Preserve both sides of each [start, end).
+                var xs = new List<int>();
+                var ys = new List<int>();
+                void Add(int x, int y) {
+                    if (xs.Count > 0 && xs[^1] == x) return;
+                    xs.Add(x);
+                    ys.Add(y);
+                }
+                int i = 0;
+                foreach (var range in ranges) {
+                    if (range.start >= range.end || range.end <= curve.xs[0] || range.start > curve.xs[^1]) continue;
+                    while (i < curve.xs.Count && curve.xs[i] < range.start) {
+                        Add(curve.xs[i], curve.ys[i]);
+                        i++;
+                    }
+                    Add(range.start - 1, curve.Sample(range.start - 1, empty));
+                    Add(range.start, empty);
+                    Add(range.end - 1, empty);
+                    Add(range.end, curve.Sample(range.end, empty));
+                    while (i < curve.xs.Count && curve.xs[i] < range.end) i++;
+                }
+                if (xs.Count == 0) continue;
+                for (; i < curve.xs.Count; i++) Add(curve.xs[i], curve.ys[i]);
+                var oldBreaks = curve.breaks?.ToArray() ?? Array.Empty<int>();
+                int r = 0;
+                var breaks = oldBreaks.Where(tick => {
+                    while (r < ranges.Count && ranges[r].end <= tick) r++;
+                    return r == ranges.Count || tick < ranges[r].start;
+                }).ToArray();
+                doc.ExecuteCmd(new MergedSetCurveCommand(project, part, curve.abbr,
+                    curve.xs.ToArray(), curve.ys.ToArray(), oldBreaks, xs.ToArray(), ys.ToArray(), breaks));
+            }
         }
     }
 
@@ -118,24 +163,7 @@ namespace OpenUtau.Core.Editing {
                     docManager.ExecuteCmd(new ResetExpressionsCommand(part, note));
                 }
             }
-            //reset curve expressions
-            var curveAbbrs = part.curves.Select(c => c.abbr).ToArray();
-            foreach (var abbr in curveAbbrs) {    
-                if(notes.Count == part.notes.Count){
-                    //All notes are selected
-                    docManager.ExecuteCmd(new ClearCurveCommand(part, abbr));
-                }
-                else{
-                    var selectedTickRanges = SelectionUtils.SelectedTickRanges(part, notes);
-                    int defaultValue = ExpressionDefaultResolver.GetEffectiveDefaultInt(
-                        project, project.tracks[part.trackNo], abbr);
-                    foreach(var range in selectedTickRanges){
-                        docManager.ExecuteCmd(new PasteCurveCommand(project, part, Format.Ustx.PITD,
-                            range.start, defaultValue,
-                            range.end, defaultValue));
-                    }
-                }
-            }
+            SelectionUtils.ResetCurves(project, part, notes, docManager);
             docManager.EndUndoGroup();
         }
     }
@@ -278,24 +306,7 @@ namespace OpenUtau.Core.Editing {
                     }
                 }
             }
-            //curve expressions
-            var curveAbbrs = part.curves.Select(c => c.abbr).ToArray();
-            foreach (var abbr in curveAbbrs) {    
-                if(notes.Count == part.notes.Count){
-                    //All notes are selected
-                    docManager.ExecuteCmd(new ClearCurveCommand(part, abbr));
-                }
-                else{
-                    var selectedTickRanges = SelectionUtils.SelectedTickRanges(part, notes);
-                    int defaultValue = ExpressionDefaultResolver.GetEffectiveDefaultInt(
-                        project, project.tracks[part.trackNo], abbr);
-                    foreach(var range in selectedTickRanges){
-                        docManager.ExecuteCmd(new PasteCurveCommand(project, part, abbr,
-                            range.start, defaultValue,
-                            range.end, defaultValue));
-                    }
-                }
-            }
+            SelectionUtils.ResetCurves(project, part, notes, docManager);
             docManager.EndUndoGroup();
         }
     }

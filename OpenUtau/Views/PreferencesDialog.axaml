@@ -120,6 +120,13 @@
           SelectedIndex="{Binding ElementName=DrawerList, Path=SelectedIndex}">
         <!-- General -->
         <StackPanel>
+          <Button x:Name="PerformanceButton" Margin="0,6,0,10" HorizontalAlignment="Stretch"
+                  Click="OpenPerformancePicker" AutomationProperties.Name="性能调度">
+            <StackPanel Spacing="3">
+              <TextBlock x:Name="PerformanceButtonTitle" Text="调节性能" FontWeight="Bold"/>
+              <TextBlock x:Name="PerformanceButtonHint" TextWrapping="Wrap" Opacity="0.72"/>
+            </StackPanel>
+          </Button>
           <TextBlock Text="{DynamicResource prefs.appearance.lang}" Margin="0,10,0,0" FontWeight="Bold"/>
           <c:WorkspacePanelComboBox Classes="workspacePanelCombo" ItemsSource="{Binding Languages}" SelectedItem="{Binding Language}">
             <ComboBox.ItemTemplate>
@@ -462,6 +469,7 @@
 
         <!-- DiffSinger -->
         <StackPanel>
+          <TextBlock Text="{DynamicResource prefs.rendering.steps.hint}" Margin="0,8,0,0" TextWrapping="Wrap" FontSize="12" Opacity="0.75"/>
           <TextBlock Text="{DynamicResource prefs.rendering.diffsingersteps}" Margin="0,10,0,0" FontWeight="Bold"/>
           <c:WorkspacePanelComboBox Classes="workspacePanelCombo" HorizontalAlignment="Stretch"  ItemsSource="{Binding DiffSingerStepsOptions}" SelectedItem="{Binding DiffSingerSteps}"/>
           <TextBlock Text="{DynamicResource prefs.rendering.diffsingerstepsvariance}" Margin="0,10,0,0" FontWeight="Bold"/>

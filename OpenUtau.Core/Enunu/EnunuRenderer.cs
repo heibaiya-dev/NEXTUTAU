@@ -5,7 +5,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using K4os.Hash.xxHash;
-using NAudio.Wave;
 using NumSharp;
 using OpenUtau.Core.Format;
 using OpenUtau.Core.Render;
@@ -37,7 +36,7 @@ namespace OpenUtau.Core.Enunu {
         /// Files of one phrase. The UST and the server's work folder are named from the phrase content
         /// without pitch, so pitch edits reuse them; the wav also depends on pitch.
         /// </summary>
-        record EnunuPaths(string TmpPath, string WavPath, string VoicebankNameHash) {
+        record EnunuPaths(string TmpPath, string WavPath, string VoicebankNameHash, SemaphoreSlim WorkGate) {
             public string UstPath => TmpPath + ".tmp";
             public string EnutmpPath => TmpPath + "_enutemp";
             public string F0Path => Path.Join(EnutmpPath, "f0.npy");
@@ -48,8 +47,10 @@ namespace OpenUtau.Core.Enunu {
             public string ApPath => Path.Join(EnutmpPath, "aperiodicity.npy");
         }
 
-        // Serializes Render and LoadRenderedPitch: both write the phrase's UST and read its work folder.
-        static readonly object lockObj = new object();
+        // Always take the work-folder gate first: different pitch edits share the same
+        // UST and npy files. Only server commands need to serialize across folders.
+        static readonly SemaphoreSlim[] workGates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+        static readonly SemaphoreSlim serverGate = new(1, 1);
 
         public USingerType SingerType => USingerType.Enunu;
 
@@ -82,55 +83,67 @@ namespace OpenUtau.Core.Enunu {
         }
 
         public Task<RenderResult> Render(RenderPhrase phrase, Progress progress, int trackNo, CancellationTokenSource cancellation, bool isPreRender, RenderPhraseEvents? renderEvents = null) {
-            var task = Task.Run(() => {
-                lock (lockObj) {
-                    if (cancellation.IsCancellationRequested) {
-                        return new RenderResult();
-                    }
-                    string progressInfo = $"Track {trackNo + 1}: {this} \"{string.Join(" ", phrase.phones.Select(p => p.phoneme))}\"";
-                    progress.Complete(0, progressInfo);
-                    var features = EnunuConnection.Inst.GetFeatures();
-                    var paths = PreparePaths(phrase);
-                    phrase.AddCacheFile(paths.TmpPath);
-                    phrase.AddCacheFile(paths.WavPath);
-                    var config = EnunuConfig.Load(phrase.singer);
-                    var result = Layout(phrase);
-                    if (!File.Exists(paths.WavPath)) {
-                        EnsureAcousticFeatures(phrase, config, paths, features);
-                        if (cancellation.IsCancellationRequested) {
-                            return new RenderResult();
-                        }
-                        if (config.UsesSynthe) {
-                            SynthesizeOnServer(phrase, config, paths);
+            return Task.Run(async () => {
+                if (cancellation.IsCancellationRequested) return new RenderResult();
+                var token = cancellation.Token;
+                var paths = PreparePaths(phrase);
+                var result = Layout(phrase);
+                string progressInfo = $"Track {trackNo + 1}: {this} \"{string.Join(" ", phrase.phones.Select(p => p.phoneme))}\"";
+                try {
+                    await paths.WorkGate.WaitAsync(token).ConfigureAwait(false);
+                    try {
+                        token.ThrowIfCancellationRequested();
+                        progress.Complete(0, progressInfo);
+                        phrase.AddCacheFile(paths.TmpPath);
+                        phrase.AddCacheFile(paths.WavPath);
+                        if (File.Exists(paths.WavPath)) {
+                            result.samples = Wave.ReadMonoWav(paths.WavPath);
                         } else {
-                            SynthesizeWithWorld(phrase, config, paths);
+                            result.samples = await Synthesize(phrase, paths, token).ConfigureAwait(false);
                         }
+                    } finally {
+                        paths.WorkGate.Release();
                     }
-                    progress.Complete(phrase.phones.Length, progressInfo);
-                    if (File.Exists(paths.WavPath)) {
-                        using (var waveStream = Wave.OpenFile(paths.WavPath)) {
-                            result.samples = Wave.GetMonoSamples(waveStream);
-                        }
-                        if (result.samples != null) {
-                            Renderers.ApplyDynamics(phrase, result);
-                        }
-                    } else {
-                        result.samples = new float[0];
-                    }
-                    return result;
+                } catch (OperationCanceledException) when (token.IsCancellationRequested) {
+                    return new RenderResult();
                 }
+                progress.Complete(phrase.phones.Length, progressInfo);
+                Renderers.ApplyDynamics(phrase, result);
+                return result;
             });
-            return task;
+        }
+
+        async Task<float[]> Synthesize(RenderPhrase phrase, EnunuPaths paths, CancellationToken token) {
+            EnunuConfig config;
+            double[]? editorF0;
+            await serverGate.WaitAsync(token).ConfigureAwait(false);
+            try {
+                token.ThrowIfCancellationRequested();
+                var features = EnunuConnection.Inst.GetFeatures();
+                config = EnunuConfig.Load(phrase.singer);
+                editorF0 = EnsureAcousticFeatures(phrase, config, paths, features, token);
+                token.ThrowIfCancellationRequested();
+                if (config.UsesSynthe) {
+                    SynthesizeOnServer(phrase, config, paths, features?.pitch_n_frames == true ? editorF0 : null);
+                }
+            } finally {
+                serverGate.Release();
+            }
+            // The next folder can run acoustic while this folder is decoded locally.
+            if (!config.UsesSynthe) {
+                return SynthesizeWithWorld(phrase, config, paths, editorF0, token);
+            }
+            return File.Exists(paths.WavPath) ? Wave.ReadMonoWav(paths.WavPath) : Array.Empty<float>();
         }
 
         /// <summary>
         /// Has the server write the phrase's npy files (f0, and mel / vuv or spectrogram / aperiodicity).
         /// </summary>
-        void EnsureAcousticFeatures(RenderPhrase phrase, EnunuConfig config, EnunuPaths paths, EnunuServerFeatures? features) {
+        double[]? EnsureAcousticFeatures(RenderPhrase phrase, EnunuConfig config, EnunuPaths paths, EnunuServerFeatures? features, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
             if (features?.SupportsPitch == true) {
                 // The server caches features itself, so ask every time: the npy files depend on the pitch.
-                RunAcousticWithEditorPitch(phrase, config, paths);
-                return;
+                return RunAcousticWithEditorPitch(phrase, config, paths, token);
             }
             bool hasNpy = config.UsesSynthe
                 ? File.Exists(paths.F0Path) && File.Exists(paths.MelPath) && File.Exists(paths.VuvPath)
@@ -140,29 +153,37 @@ namespace OpenUtau.Core.Enunu {
                 EnsureUst(phrase, config, paths.UstPath);
                 EnunuConnection.Inst.Acoustic(paths.UstPath, paths.VoicebankNameHash);
             }
+            return null;
         }
 
         /// <summary>
         /// The server's vocoder writes the wav.
         /// </summary>
-        void SynthesizeOnServer(RenderPhrase phrase, EnunuConfig config, EnunuPaths paths) {
-            int frames = np.Load<double[]>(paths.F0Path).Length;
+        void SynthesizeOnServer(RenderPhrase phrase, EnunuConfig config, EnunuPaths paths, double[]? editorF0) {
+            // acoustic_f0 already accepted a curve on the server's pitch frame grid.
+            // Plain acoustic has no such grid, so obtain the length from f0.npy.
+            if (editorF0 is not { Length: > 0 }) {
+                editorF0 = EditorF0(phrase, config, np.Load<double[]>(paths.F0Path).Length);
+            }
             // Always write it: synthe replaces the cached pitch with this file, and a stale one
             // would win. It is also how models without lf0 conditioning get the editor pitch.
-            np.Save(EditorF0(phrase, config, frames), paths.EditorF0Path);
+            np.Save(editorF0, paths.EditorF0Path);
             EnunuConnection.Inst.Synthe(paths.UstPath, paths.WavPath, paths.VoicebankNameHash);
         }
 
         /// <summary>
         /// WORLD synthesis from the server's spectrogram and aperiodicity, with the editor pitch and curves.
         /// </summary>
-        void SynthesizeWithWorld(RenderPhrase phrase, EnunuConfig config, EnunuPaths paths) {
+        float[] SynthesizeWithWorld(RenderPhrase phrase, EnunuConfig config, EnunuPaths paths, double[]? editorF0, CancellationToken token) {
             var f0 = np.Load<double[]>(paths.F0Path);
             var sp = np.Load<double[,]>(paths.SpPath);
+            token.ThrowIfCancellationRequested();
             var ap = np.Load<double[,]>(paths.ApPath);
             int totalFrames = f0.Length;
             var (headFrames, tailFrames) = HeadTailFrames(phrase, config);
-            var editorF0 = EditorF0(phrase, config, totalFrames);
+            if (editorF0 == null || editorF0.Length != totalFrames) {
+                editorF0 = EditorF0(phrase, config, totalFrames);
+            }
             var gender = SampleCurve(phrase, phrase.gender, 0.5, config.framePeriod, totalFrames, headFrames, tailFrames, x => 0.5 + 0.005 * x);
             var tension = SampleCurve(phrase, phrase.tension, 0.5, config.framePeriod, totalFrames, headFrames, tailFrames, x => 0.5 + 0.005 * x);
             var breathiness = SampleCurve(phrase, phrase.breathiness, 0.5, config.framePeriod, totalFrames, headFrames, tailFrames, x => 0.5 + 0.005 * x);
@@ -173,20 +194,24 @@ namespace OpenUtau.Core.Enunu {
                     editorF0[i] = 0;
                 }
             }
+            token.ThrowIfCancellationRequested();
             var samples = Worldline.WorldSynthesis(
                 editorF0,
                 sp, false, sp.GetLength(1),
                 ap, false, fftSize,
                 config.framePeriod, config.sampleRate,
-                gender, tension, breathiness, voicing);
-            var floats = samples.Select(d => (float)d).ToArray();
+                gender, tension, breathiness, voicing, token);
+            var floats = new float[samples.Length];
+            for (int i = 0; i < samples.Length; ++i) floats[i] = (float)samples[i];
             Wave.CorrectSampleScale(floats);
             if (config.sampleRate != 44100) {
                 var signal = new NWaves.Signals.DiscreteSignal(config.sampleRate, floats);
                 signal = NWaves.Operations.Operation.Resample(signal, 44100);
                 floats = signal.Samples;
             }
-            Wave.WriteMono16Wav(paths.WavPath, floats);
+            // The previous read-after-write returned quantized PCM16, not the raw floats.
+            Wave.WriteMono16WavAndReadBack(paths.WavPath, floats);
+            return floats;
         }
 
         /// <summary>
@@ -202,28 +227,30 @@ namespace OpenUtau.Core.Enunu {
         /// Models without an lf0_model ignore the editor pitch in acoustic_f0 but would still miss the
         /// server's cache on every pitch edit, so they use plain acoustic and get the pitch in synthe.
         /// </summary>
-        void RunAcousticWithEditorPitch(RenderPhrase phrase, EnunuConfig config, EnunuPaths paths) {
+        double[]? RunAcousticWithEditorPitch(RenderPhrase phrase, EnunuConfig config, EnunuPaths paths, CancellationToken token) {
             var connection = EnunuConnection.Inst;
             Log.Information($"Starting enunu acoustic \"{paths.UstPath}\"");
             EnsureUst(phrase, config, paths.UstPath);
-            int frames = 0;
             if (connection.Lf0Conditioning(paths.VoicebankNameHash) != false) {
-                frames = connection.Pitch(paths.UstPath, paths.VoicebankNameHash).result.n_frames;
+                var pitch = connection.Pitch(paths.UstPath, paths.VoicebankNameHash).result;
+                token.ThrowIfCancellationRequested();
+                if (pitch.lf0_conditioning) {
+                    var editorF0 = EditorF0(phrase, config, pitch.n_frames);
+                    connection.AcousticF0(paths.UstPath, paths.VoicebankNameHash, editorF0);
+                    return editorF0;
+                }
             }
-            if (connection.Lf0Conditioning(paths.VoicebankNameHash) == true) {
-                connection.AcousticF0(paths.UstPath, paths.VoicebankNameHash, EditorF0(phrase, config, frames));
-            } else {
-                connection.Acoustic(paths.UstPath, paths.VoicebankNameHash);
-            }
+            connection.Acoustic(paths.UstPath, paths.VoicebankNameHash);
+            return null;
         }
 
         EnunuPaths PreparePaths(RenderPhrase phrase) {
             ulong hash = HashPhraseGroups(phrase);
             var tmpPath = Path.Join(PathManager.Inst.CachePath, $"enu-{hash:x16}");
-            ulong wavHash = phrase.hash + hash;
+            ulong wavHash = phrase.DryHash + hash;
             var wavPath = Path.Join(PathManager.Inst.CachePath, $"enu-{wavHash:x16}.wav");
             var voicebankNameHash = $"{(phrase.singer as EnunuSinger)!.voicebankNameHash:x16}";
-            return new EnunuPaths(tmpPath, wavPath, voicebankNameHash);
+            return new EnunuPaths(tmpPath, wavPath, voicebankNameHash, workGates[(int)(hash % (uint)workGates.Length)]);
         }
 
         // The UST path is a hash of its content, so an existing file already has the right notes.
@@ -279,26 +306,35 @@ namespace OpenUtau.Core.Enunu {
         }
 
         public RenderPitchResult LoadRenderedPitch(RenderPhrase phrase) {
-            lock (lockObj) {
-                var features = EnunuConnection.Inst.GetFeatures();
-                var paths = PreparePaths(phrase);
-                var config = EnunuConfig.Load(phrase.singer);
+            var paths = PreparePaths(phrase);
+            EnunuConfig config;
+            double[] f0;
+            paths.WorkGate.Wait();
+            try {
                 string f0Path = paths.F0Path;
-                if (features?.SupportsPitch == true) {
-                    // Only the pitch model runs, so this works before the phrase has been rendered.
-                    try {
-                        EnsureUst(phrase, config, paths.UstPath);
-                        f0Path = EnunuConnection.Inst.Pitch(paths.UstPath, paths.VoicebankNameHash).result.path_f0;
-                    } catch (Exception e) {
-                        Log.Error(e, $"Failed to load the ENUNU pitch of \"{paths.UstPath}\"");
-                        return null;
+                serverGate.Wait();
+                try {
+                    var features = EnunuConnection.Inst.GetFeatures();
+                    config = EnunuConfig.Load(phrase.singer);
+                    if (features?.SupportsPitch == true) {
+                        // Only the pitch model runs, so this works before the phrase has been rendered.
+                        try {
+                            EnsureUst(phrase, config, paths.UstPath);
+                            f0Path = EnunuConnection.Inst.Pitch(paths.UstPath, paths.VoicebankNameHash).result.path_f0;
+                        } catch (Exception e) {
+                            Log.Error(e, $"Failed to load the ENUNU pitch of \"{paths.UstPath}\"");
+                            return null;
+                        }
                     }
+                } finally {
+                    serverGate.Release();
                 }
-                if (!File.Exists(f0Path)) {
-                    return null;
-                }
-                return BuildPitchResult(phrase, config, np.Load<double[]>(f0Path));
+                if (!File.Exists(f0Path)) return null;
+                f0 = np.Load<double[]>(f0Path);
+            } finally {
+                paths.WorkGate.Release();
             }
+            return BuildPitchResult(phrase, config, f0);
         }
 
         RenderPitchResult BuildPitchResult(RenderPhrase phrase, EnunuConfig config, double[] f0) {
@@ -356,7 +392,12 @@ namespace OpenUtau.Core.Enunu {
         }
 
         static EnunuNote[] PhraseToEnunuNotes(RenderPhrase phrase, EnunuConfig config) {
-            var notes = new List<EnunuNote>();
+            var styles = config.extensions.style_format.Select(entry => (
+                Key: entry.Key,
+                Format: entry.Value.format,
+                Fields: System.Text.RegularExpressions.Regex.Count(entry.Value.format, @"\{[^}]*\}"),
+                Index: entry.Value.index.Select(name => name.ToLower()).ToArray())).ToArray();
+            var notes = new List<EnunuNote>(phrase.phones.Length + 2);
             notes.Add(new EnunuNote {
                 lyric = "R",
                 length = headTicks,
@@ -378,34 +419,25 @@ namespace OpenUtau.Core.Enunu {
                     timbre = phone.suffix + "/";
                 }
 
-                foreach (var formatEntry in config.extensions.style_format) {
-                    string key = formatEntry.Key;
-                    var styleFormats = formatEntry.Value;
-                    List<string> datas = new List<string>();
-                    string part = key + ":";
-
-                    bool hasMatch = false;
-                    int i = System.Text.RegularExpressions.Regex.Matches(styleFormats.format, @"\{[^}]*\}").Count + 1;
-
-                    foreach (var styleName in styleFormats.index) {
-
-                        var matchingFlag = phone.flags.FirstOrDefault(f => {
-                            var nameParts = f.Item1.Split('/');
-                            return nameParts.Length > 1 && nameParts[0] == key && f.Item3 == styleName.ToLower();
-                        });
-
-                        if (matchingFlag != default) {
-                            hasMatch = true;
-                            datas.Add(matchingFlag.Item2.ToString());
+                foreach (var style in styles) {
+                    var data = new List<string>(style.Index.Length);
+                    foreach (var name in style.Index) {
+                        foreach (var flag in phone.flags) {
+                            int slash = flag.Item1.IndexOf('/');
+                            if (flag.Item3 == name && slash == style.Key.Length &&
+                                    flag.Item1.AsSpan(0, slash).SequenceEqual(style.Key.AsSpan())) {
+                                data.Add(flag.Item2.ToString());
+                                break;
+                            }
                         }
                     }
-                    if (i > 2 && datas.Count == (i-1)) {
-                        part += String.Format(styleFormats.format, datas.ToArray());
+                    string part = style.Key + ":";
+                    if (style.Fields > 1 && data.Count == style.Fields) {
+                        part += string.Format(style.Format, data.ToArray());
                     } else {
-                        Log.Warning($"Invalid format for {key}: {styleFormats.format}");
+                        Log.Warning($"Invalid format for {style.Key}: {style.Format}");
                     }
-
-                    if (hasMatch) {
+                    if (data.Count > 0) {
                         result += part + "/";
                     }
                 }
@@ -456,7 +488,7 @@ namespace OpenUtau.Core.Enunu {
                         writer.Write(phone.toneShift);
                         writer.Write(phone.velocity);
                     }
-                    return XXH64.DigestOf(stream.ToArray());
+                    return XXH64.DigestOf(stream.GetBuffer().AsSpan(0, (int)stream.Length));
                 }
             }
         }

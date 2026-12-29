@@ -27,29 +27,43 @@ namespace OpenUtau.Core.Voicevox {
         public bool IsInCooldown =>
             DateTime.UtcNow.Ticks - Interlocked.Read(ref lastConnectFailureTicks) < Cooldown.Ticks;
 
-        internal Tuple<string, byte[]> SendRequest(VoicevoxURL voicevoxURL) {
+        // Singer discovery is synchronous. Rendering uses the async methods all the way
+        // through, and reads each response as either JSON or WAV, never both.
+        internal string SendRequest(VoicevoxURL url) =>
+            SendRequestAsync(url, CancellationToken.None).GetAwaiter().GetResult();
+
+        internal async Task<string> SendRequestAsync(VoicevoxURL url, CancellationToken token) {
+            using var response = await SendAsync(url, token).ConfigureAwait(false);
+            string text = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+            return text.StartsWith('{') && text.EndsWith('}') ? text : "{ \"json\":" + text + "}";
+        }
+
+        internal async Task<byte[]> SendWaveRequestAsync(VoicevoxURL url, CancellationToken token) {
+            using var response = await SendAsync(url, token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentType?.MediaType == "application/json") {
+                string detail = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+                throw new VoicevoxException($"VOICEVOX synthesis failed ({response.StatusCode}): {detail}");
+            }
+            return await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
+        }
+
+        async Task<HttpResponseMessage> SendAsync(VoicevoxURL url, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
             if (IsInCooldown) {
                 throw new VoicevoxException("VOICEVOX engine is not reachable.");
             }
             try {
-                using (var request = new HttpRequestMessage(new HttpMethod(voicevoxURL.method.ToUpper()), this.RequestURL(voicevoxURL))) {
-                    request.Headers.TryAddWithoutValidation("accept", voicevoxURL.accept);
-
-                    request.Content = new StringContent(voicevoxURL.body);
-                    request.Content.Headers.ContentType = MediaTypeHeaderValue.Parse("application/json");
-
-                    Log.Information($"VoicevoxProcess sending {request}");
-                    using (var response = client.SendAsync(request).GetAwaiter().GetResult()) {
-                        Log.Information($"VoicevoxProcess received");
-                        string str = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-                        //May not fit json format
-                        if (!str.StartsWith("{") || !str.EndsWith("}")) {
-                            str = "{ \"json\":" + str + "}";
-                        }
-                        Log.Information($"VoicevoxResponse StatusCode :{response.StatusCode}");
-                        return new Tuple<string, byte[]>(str, response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult());
-                    }
-                }
+                using var request = new HttpRequestMessage(new HttpMethod(url.method.ToUpperInvariant()), RequestURL(url));
+                request.Headers.TryAddWithoutValidation("accept", url.accept);
+                request.Content = new StringContent(url.body);
+                request.Content.Headers.ContentType = MediaTypeHeaderValue.Parse("application/json");
+                Log.Information($"VoicevoxProcess sending {request}");
+                var response = await client.SendAsync(request, token).ConfigureAwait(false);
+                Log.Information($"VoicevoxResponse StatusCode :{response.StatusCode}");
+                return response;
+            } catch (Exception ex) when (token.IsCancellationRequested && ex is (OperationCanceledException or HttpRequestException)) {
+                // A cancelled socket may surface as an HTTP error; this is not a cooldown.
+                throw new OperationCanceledException("VOICEVOX render cancelled.", ex, token);
             } catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException) {
                 // Connection refused or timed out: the engine is probably not running.
                 Interlocked.Exchange(ref lastConnectFailureTicks, DateTime.UtcNow.Ticks);

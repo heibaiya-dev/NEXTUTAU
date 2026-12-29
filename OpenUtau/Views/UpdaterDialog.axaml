@@ -1,58 +1,93 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:c="using:OpenUtau.App.Controls"
-        mc:Ignorable="d"
         x:Class="OpenUtau.App.Views.UpdaterDialog"
-        Width="480" MinHeight="420" MaxHeight="680" SizeToContent="Height" CanResize="False"
-        WindowStartupLocation="CenterScreen"
-        Background="{DynamicResource WorkspaceCanvasBrush}"
+        Width="510" MinHeight="450" MaxHeight="680" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource WorkspaceCanvasBrush}"
         Title="{DynamicResource updater.caption}" Closing="OnClosing">
-  <Grid>
-    <Grid Margin="24,20,24,24" RowDefinitions="Auto,*,Auto">
-    <StackPanel Grid.Row="0" Spacing="10" HorizontalAlignment="Center">
-      <Border HorizontalAlignment="Center" CornerRadius="12" ClipToBounds="True">
-        <c:LunaiBrandBanner/>
-      </Border>
-      <TextBlock TextAlignment="Center" TextWrapping="Wrap"
-                 Text="{DynamicResource updater.desktop.description}"/>
-    </StackPanel>
-
-    <Grid Grid.Row="1" Margin="0,16,0,16" RowDefinitions="Auto,*">
-      <StackPanel Spacing="6">
-        <TextBlock TextAlignment="Center" TextWrapping="Wrap" FontWeight="Bold" Text="{Binding UpdaterStatus}"/>
-        <TextBlock HorizontalAlignment="Center" FontSize="12" Text="{Binding Mirror}"
-                   IsVisible="{Binding Mirror, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-        <CheckBox IsVisible="{Binding CanAutoCheck}" IsChecked="{Binding AutoCheck, Mode=TwoWay}"
-                  Content="{DynamicResource updater.auto}"/>
-        <CheckBox IsVisible="{Binding HasOffer}" IsChecked="{Binding SkipVersion, Mode=TwoWay}"
-                  Content="{DynamicResource updater.skip}"/>
-      </StackPanel>
-      <Border Grid.Row="1" Margin="0,12,0,0" Padding="12,10"
-              Background="{DynamicResource WorkspaceElevatedSurfaceBrush}"
-              CornerRadius="10" MaxHeight="220"
-              IsVisible="{Binding HasReleaseNotes}">
-        <ScrollViewer Classes="workspaceScroll"
-                      HorizontalScrollBarVisibility="Disabled"
-                      VerticalScrollBarVisibility="Auto"
-                      AllowAutoHide="False">
+  <Window.Styles>
+    <Style Selector="CheckBox /template/ Grid#RootGrid">
+      <Setter Property="Width" Value="NaN"/>
+      <Setter Property="Height" Value="NaN"/>
+    </Style>
+    <Style Selector="CheckBox">
+      <Setter Property="Padding" Value="10,0,0,0"/>
+      <Setter Property="MinHeight" Value="30"/>
+    </Style>
+    <Style Selector="CheckBox /template/ Border#NormalRectangle">
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="CheckBox /template/ Viewbox">
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+  </Window.Styles>
+  <TabControl x:Name="UpdateTabs" Margin="24,12,24,22">
+    <TabItem Header="{DynamicResource updater.caption}">
+      <Grid Margin="0,16,0,0" RowDefinitions="Auto,*,Auto">
+        <StackPanel Spacing="10" HorizontalAlignment="Center">
+          <Border HorizontalAlignment="Center" CornerRadius="12" ClipToBounds="True">
+            <c:LunaiBrandBanner/>
+          </Border>
+          <TextBlock TextAlignment="Center" TextWrapping="Wrap" Text="{DynamicResource updater.desktop.description}"/>
+        </StackPanel>
+        <Grid Grid.Row="1" Margin="0,16" RowDefinitions="Auto,*">
           <StackPanel Spacing="6">
-            <TextBlock FontWeight="SemiBold"
-                       Text="{DynamicResource updater.releasenotes}"/>
-            <TextBlock TextWrapping="Wrap" FontSize="12" Opacity="0.9"
-                       Text="{Binding ReleaseNotes}"/>
+            <TextBlock TextAlignment="Center" TextWrapping="Wrap" FontWeight="Bold" Text="{Binding UpdaterStatus}"/>
+            <TextBlock HorizontalAlignment="Center" FontSize="12" Text="{Binding Mirror}"
+                       IsVisible="{Binding Mirror, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+            <CheckBox IsVisible="{Binding CanAutoCheck}" IsChecked="{Binding AutoCheck, Mode=TwoWay}"
+                      Content="{DynamicResource updater.auto}"/>
+            <CheckBox IsVisible="{Binding HasOffer}" IsChecked="{Binding SkipVersion, Mode=TwoWay}"
+                      Content="{DynamicResource updater.skip}"/>
           </StackPanel>
-        </ScrollViewer>
-      </Border>
-    </Grid>
-
-    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="20">
-      <Button Width="120" Content="{DynamicResource updater.github}" Command="{Binding OnGithub}"/>
-      <Button MinWidth="150" Content="{Binding ActionLabel}" Command="{Binding OnUpdate}"
-              IsEnabled="{Binding UpdateAvailable}"
-              FontWeight="SemiBold"/>
-    </StackPanel>
-    </Grid>
-  </Grid>
+          <Border Grid.Row="1" Margin="0,12,0,0" Padding="12,10" CornerRadius="10" MaxHeight="200"
+                  Background="{DynamicResource WorkspaceElevatedSurfaceBrush}" IsVisible="{Binding HasReleaseNotes}">
+            <ScrollViewer Classes="workspaceScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" AllowAutoHide="False">
+              <StackPanel Spacing="6">
+                <TextBlock FontWeight="SemiBold" Text="{DynamicResource updater.releasenotes}"/>
+                <TextBlock TextWrapping="Wrap" FontSize="12" Opacity="0.9" Text="{Binding ReleaseNotes}"/>
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+        </Grid>
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="20">
+          <Button Width="120" Content="{DynamicResource updater.github}" Command="{Binding OnGithub}"/>
+          <Button MinWidth="150" Content="{Binding ActionLabel}" Command="{Binding OnUpdate}" IsEnabled="{Binding UpdateAvailable}" FontWeight="SemiBold"/>
+        </StackPanel>
+      </Grid>
+    </TabItem>
+    <TabItem Header="{DynamicResource hotfix.caption}">
+      <Grid Margin="0,16,0,0" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="14">
+        <StackPanel Spacing="2">
+          <CheckBox x:Name="HotfixAutoCheck" IsChecked="{Binding HotfixEnabled, Mode=TwoWay}" Content="{DynamicResource hotfix.auto}"/>
+          <StackPanel Margin="20,0,0,0" IsEnabled="{Binding HotfixEnabled}">
+            <CheckBox IsChecked="{Binding HotfixFeatures, Mode=TwoWay}" Content="{DynamicResource hotfix.features}"/>
+            <CheckBox x:Name="BetaCheck" IsChecked="{Binding HotfixBeta, Mode=TwoWay}" Content="{DynamicResource hotfix.beta}"/>
+          </StackPanel>
+          <TextBlock Margin="0,4,0,0" FontSize="12" Opacity="0.8" TextWrapping="Wrap" Text="{DynamicResource hotfix.explain}"/>
+        </StackPanel>
+        <Border Grid.Row="1" Background="{DynamicResource WorkspaceElevatedSurfaceBrush}" CornerRadius="10" Padding="14,12" MinHeight="68" MaxHeight="156">
+          <ScrollViewer Classes="workspaceScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Spacing="6">
+              <TextBlock Text="{Binding HotfixStatus}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+              <TextBlock Text="{Binding HotfixDetails}" TextWrapping="Wrap" FontSize="12"/>
+            </StackPanel>
+          </ScrollViewer>
+        </Border>
+        <StackPanel Grid.Row="2" Spacing="4">
+          <TextBlock Text="{DynamicResource hotfix.device}" FontWeight="SemiBold"/>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <SelectableTextBlock Text="{Binding DeviceCode}" FontSize="13" VerticalAlignment="Center"/>
+            <Button Grid.Column="1" Content="{DynamicResource hotfix.copy}" Click="CopyDeviceCode"/>
+          </Grid>
+          <TextBlock Text="{DynamicResource hotfix.privacy}" FontSize="12" Opacity="0.75" TextWrapping="Wrap"/>
+        </StackPanel>
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+          <Button x:Name="HotfixCheck" Content="{DynamicResource hotfix.check}" Command="{Binding OnCheckHotfix}" IsEnabled="{Binding CanCheckHotfix}"/>
+          <Button Content="{DynamicResource updater.restart}" IsVisible="{Binding HasHotfixOffer}" IsEnabled="{Binding CanInstallHotfix}"
+                  Command="{Binding OnInstallHotfix}" FontWeight="SemiBold"/>
+        </StackPanel>
+      </Grid>
+    </TabItem>
+  </TabControl>
 </Window>

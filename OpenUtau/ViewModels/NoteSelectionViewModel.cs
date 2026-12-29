@@ -123,9 +123,9 @@ namespace OpenUtau.App.ViewModels {
         public bool Select(IEnumerable<UNote> notes) {
             lock (_notes) {
                 SelectNone();
-                foreach (var note in notes) {
-                    Add(note);
-                }
+                // Ctrl+A supplies the part's SortedSet with the same comparer. UnionWith
+                // can copy its tree into the empty selection without re-inserting each note.
+                _notes.UnionWith(notes);
             }
             return true;
         }

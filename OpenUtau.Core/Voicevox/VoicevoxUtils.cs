@@ -2,6 +2,8 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using OpenUtau.Core.Render;
@@ -182,18 +184,21 @@ namespace OpenUtau.Core.Voicevox {
         public static Dictionary_list dic = new Dictionary_list();
         public static Phoneme_list phoneme_List = new Phoneme_list();
 
-        public static bool InitializedSpeaker(string id, bool skipReinit = false) {
+        public static bool InitializedSpeaker(string id, bool skipReinit = false) =>
+            InitializedSpeakerAsync(id, skipReinit, CancellationToken.None).GetAwaiter().GetResult();
+
+        internal static async Task<bool> InitializedSpeakerAsync(string id, bool skipReinit, CancellationToken token) {
             var queryurl = new VoicevoxURL() { method = "GET", path = "/is_initialized_speaker", query = new Dictionary<string, string> { { "speaker", id } } };
-            var response = VoicevoxClient.Inst.SendRequest(queryurl);
-            var jObj = JObject.Parse(response.Item1);
+            var response = await VoicevoxClient.Inst.SendRequestAsync(queryurl, token).ConfigureAwait(false);
+            var jObj = JObject.Parse(response);
             if (jObj.ContainsKey("detail")) {
                 Log.Error($"Response was incorrect. : {jObj}");
                 return false;
             } else if (jObj.TryGetValue("json", out var jsonToken)) {
                 if (!jsonToken.Value<bool>()) {
                     queryurl = new VoicevoxURL() { method = "POST", path = "/initialize_speaker", query = new Dictionary<string, string> { { "speaker", id }, { "skip_reinit", skipReinit.ToString() } } };
-                    response = VoicevoxClient.Inst.SendRequest(queryurl);
-                    jObj = JObject.Parse(response.Item1);
+                    response = await VoicevoxClient.Inst.SendRequestAsync(queryurl, token).ConfigureAwait(false);
+                    jObj = JObject.Parse(response);
                     if (jObj.ContainsKey("detail")) {
                         Log.Error($"Response was incorrect. : {jObj}");
                         return false;
@@ -206,19 +211,41 @@ namespace OpenUtau.Core.Voicevox {
             return false;
         }
 
-        public static VoicevoxSynthParams VoicevoxVoiceBase(VoicevoxQueryMain vqMain, string id) {
-            var queryurl = new VoicevoxURL() { method = "POST", path = "/sing_frame_audio_query", query = new Dictionary<string, string> { { "speaker", id } }, body = JsonConvert.SerializeObject(vqMain) };
-            var response = VoicevoxClient.Inst.SendRequest(queryurl);
-            var jObj = JObject.Parse(response.Item1);
-            if (jObj.ContainsKey("detail")) {
-                Log.Error($"Response was incorrect. : {jObj}");
-                throw new VoicevoxException($"Response was incorrect. : \n{jObj}\nScore:{string.Join(" ", vqMain.notes.Select(n => n.lyric))}");
+        public static VoicevoxSynthParams VoicevoxVoiceBase(VoicevoxQueryMain vqMain, string id) =>
+            VoicevoxVoiceBaseAsync(vqMain, id, CancellationToken.None).GetAwaiter().GetResult();
+
+        internal static async Task<VoicevoxSynthParams> VoicevoxVoiceBaseAsync(VoicevoxQueryMain vqMain, string id, CancellationToken token) {
+            var response = await QueryAsync(vqMain, id, "/sing_frame_audio_query", vqMain, token).ConfigureAwait(false);
+            return response.ToObject<VoicevoxSynthParams>();
+        }
+
+        static async Task<JObject> QueryAsync(VoicevoxQueryMain score, string id, string path, object body, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
+            var url = new VoicevoxURL {
+                method = "POST", path = path,
+                query = new Dictionary<string, string> { { "speaker", id } },
+                body = JsonConvert.SerializeObject(body),
+            };
+            var text = await VoicevoxClient.Inst.SendRequestAsync(url, token).ConfigureAwait(false);
+            var response = JObject.Parse(text);
+            if (response.ContainsKey("detail")) {
+                Log.Error($"Response was incorrect. : {response}");
+                throw new VoicevoxException($"Response was incorrect. : \n{response}\nScore:{string.Join(" ", score.notes.Select(n => n.lyric))}");
             }
-            return jObj.ToObject<VoicevoxSynthParams>();
+            return response;
         }
 
         public static void Loaddic(VoicevoxSinger singer) {
             dic.Loaddic(singer.Location);
+        }
+
+        internal static string QueryLyric(string lyric) {
+            string normalized = lyric.Normalize();
+            string last = normalized[(normalized.LastIndexOf(' ') + 1)..];
+            if (IsSyllableVowelExtensionNote(last)) return normalized;
+            if (IsPau(last)) return string.Empty;
+            if (dic.dict.TryGetValue(last, out var mapped)) return mapped ?? string.Empty;
+            return IsKana(last) ? last : string.Empty;
         }
 
         private static readonly string[] plosives = {
@@ -349,34 +376,22 @@ namespace OpenUtau.Core.Voicevox {
             return vqMain;
         }
 
-        public static List<double> QueryToF0(VoicevoxQueryMain vqMain, VoicevoxSynthParams vsParams, string id) {
-            VoicevoxQueryParams vqParams = new VoicevoxQueryParams() { score = vqMain, frame_audio_query = vsParams };
-            var queryurl = new VoicevoxURL() { method = "POST", path = "/sing_frame_f0", query = new Dictionary<string, string> { { "speaker", id } }, body = JsonConvert.SerializeObject(vqParams) };
-            var response = VoicevoxClient.Inst.SendRequest(queryurl);
-            List<double> f0s = new List<double>();
-            var jObj = JObject.Parse(response.Item1);
-            if (jObj.ContainsKey("detail")) {
-                Log.Error($"Response was incorrect. : {jObj}");
-                throw new VoicevoxException($"Response was incorrect. : \n{jObj}\nScore:{string.Join(" ", vqMain.notes.Select(n => n.lyric))}");
-            } else {
-                f0s = jObj["json"].ToObject<List<double>>();
-            }
-            return f0s;
-        }
+        public static List<double> QueryToF0(VoicevoxQueryMain vqMain, VoicevoxSynthParams vsParams, string id) =>
+            QueryToF0Async(vqMain, vsParams, id, CancellationToken.None).GetAwaiter().GetResult();
 
-        public static List<double> QueryToVolume(VoicevoxQueryMain vqMain, VoicevoxSynthParams vsParams, string id) {
-            VoicevoxQueryParams vqParams = new VoicevoxQueryParams() { score = vqMain, frame_audio_query = vsParams };
-            var queryurl = new VoicevoxURL() { method = "POST", path = "/sing_frame_volume", query = new Dictionary<string, string> { { "speaker", id } }, body = JsonConvert.SerializeObject(vqParams) };
-            var response = VoicevoxClient.Inst.SendRequest(queryurl);
-            List<double> volumes = new List<double>();
-            var jObj = JObject.Parse(response.Item1);
-            if (jObj.ContainsKey("detail")) {
-                Log.Error($"Response was incorrect. : {jObj}");
-                throw new VoicevoxException($"Response was incorrect. : \n{jObj}\nScore:{string.Join(" ", vqMain.notes.Select(n => n.lyric))}");
-            } else {
-                volumes = jObj["json"].ToObject<List<double>>();
-            }
-            return volumes;
+        public static List<double> QueryToVolume(VoicevoxQueryMain vqMain, VoicevoxSynthParams vsParams, string id) =>
+            QueryToVolumeAsync(vqMain, vsParams, id, CancellationToken.None).GetAwaiter().GetResult();
+
+        internal static Task<List<double>> QueryToF0Async(VoicevoxQueryMain score, VoicevoxSynthParams frames, string id, CancellationToken token) =>
+            QueryFramesAsync(score, frames, id, "/sing_frame_f0", token);
+
+        internal static Task<List<double>> QueryToVolumeAsync(VoicevoxQueryMain score, VoicevoxSynthParams frames, string id, CancellationToken token) =>
+            QueryFramesAsync(score, frames, id, "/sing_frame_volume", token);
+
+        static async Task<List<double>> QueryFramesAsync(VoicevoxQueryMain score, VoicevoxSynthParams frames, string id, string path, CancellationToken token) {
+            var body = new VoicevoxQueryParams { score = score, frame_audio_query = frames };
+            var response = await QueryAsync(score, id, path, body, token).ConfigureAwait(false);
+            return response["json"].ToObject<List<double>>();
         }
 
         public static void AdjustF0ForSlur(VoicevoxQueryMain vqMain, List<double> f0) {

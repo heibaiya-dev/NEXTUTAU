@@ -108,10 +108,9 @@ namespace OpenUtau.Api {
 
         void SendResponse(PhonemizerResponse response) {
             Task.Factory.StartNew(_ => {
-                if (DocManager.Inst.Project.parts.Contains(response.part)) {
-                    response.part.SetPhonemizerResponse(response);
-                }
-                DocManager.Inst.Project.Validate(new ValidateOptions {
+                var project = DocManager.Inst.Project;
+                if (project?.parts.Contains(response.part) != true || !response.part.SetPhonemizerResponse(response)) return;
+                project.Validate(new ValidateOptions {
                     SkipTiming = true,
                     Part = response.part,
                     SkipPhonemizer = true,
@@ -296,13 +295,13 @@ namespace OpenUtau.Api {
                 return;
             }
             shutdown.Cancel();
-            if (thread != null) {
-                while (thread.IsAlive) {
-                    Thread.Sleep(100);
-                }
+            requests.CompleteAdding();
+            if (thread != null && thread.Join(TimeSpan.FromSeconds(2))) {
                 thread = null;
+                requests.Dispose();
+            } else {
+                Log.Warning("Phonemizer worker did not stop before shutdown.");
             }
-            requests.Dispose();
         }
     }
 }

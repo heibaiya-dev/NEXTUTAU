@@ -59,6 +59,8 @@ namespace OpenUtau.App.Controls {
         public TrackHeader() {
             InitializeComponent();
             Width = ViewConstants.TrackHeaderBaseWidth;
+            VolumeSlider.AddHandler(PointerPressedEvent, (_, e) => ParameterSliderGesture.TryZero(VolumeSlider, e), RoutingStrategies.Tunnel);
+            PanSlider.AddHandler(PointerPressedEvent, (_, e) => ParameterSliderGesture.TryZero(PanSlider, e), RoutingStrategies.Tunnel);
             PhonemizersMenu.ContainerPrepared += OnPhonemizersMenuContainerPrepared;
             SyncAvatarChromeSize();
         }
@@ -82,9 +84,10 @@ namespace OpenUtau.App.Controls {
             if (change.Property == TrackHeightProperty) {
                 SyncAvatarChromeSize();
             }
-            if (change.Property == OffsetProperty ||
-                change.Property == TrackNoProperty ||
-                change.Property == TrackHeightProperty) {
+            if (change.Property == OffsetProperty) {
+                // 纵向平移不改变按钮排布，不必逐轨重算整列宽度。
+                UpdateTop();
+            } else if (change.Property == TrackNoProperty || change.Property == TrackHeightProperty) {
                 SetPosition();
             }
         }
@@ -94,7 +97,8 @@ namespace OpenUtau.App.Controls {
             this.canvas = canvas;
             unbinds.Add(this.Bind(TrackHeightProperty, canvas.GetObservable(TrackHeaderCanvas.TrackHeightProperty)));
             unbinds.Add(this.Bind(HeightProperty, canvas.GetObservable(TrackHeaderCanvas.TrackHeightProperty)));
-            unbinds.Add(this.Bind(OffsetProperty, canvas.WhenAnyValue(x => x.TrackOffset, trackOffset => new Point(0, -trackOffset * TrackHeight))));
+            unbinds.Add(this.Bind(OffsetProperty, canvas.WhenAnyValue(x => x.TrackOffset, x => x.TrackHeight,
+                (trackOffset, height) => new Point(0, -trackOffset * height))));
             if (ViewModel != null) {
                 unbinds.Add(ViewModel.WhenAnyValue(x => x.IsTrackSettingsVisible)
                     .Subscribe(_ => RefreshChipLayout()));
@@ -140,9 +144,11 @@ namespace OpenUtau.App.Controls {
                 overflowColumns = Math.Max(overflowColumns, col);
             }
 
-            double extraWidth = overflowColumns * chipStep;
-            Width = ViewConstants.TrackHeaderBaseWidth + extraWidth;
-            canvas?.UpdateTrackHeaderWidths();
+            double width = ViewConstants.TrackHeaderBaseWidth + overflowColumns * chipStep;
+            if (Width != width) {
+                Width = width;
+                canvas?.UpdateTrackHeaderWidths();
+            }
         }
 
         internal void RefreshLayout() {
@@ -165,9 +171,11 @@ namespace OpenUtau.App.Controls {
             AvatarChrome.Height = side;
         }
 
+        private void UpdateTop() => Canvas.SetTop(this, Offset.Y + (track?.TrackNo ?? 0) * trackHeight);
+
         private void SetPosition() {
             Canvas.SetLeft(this, 0);
-            Canvas.SetTop(this, Offset.Y + (track?.TrackNo ?? 0) * trackHeight);
+            UpdateTop();
             if (ViewModel != null) {
                 ViewModel.IsSingerVisible = trackHeight >= ViewConstants.TrackHeightDelta * 3;
                 ViewModel.IsPhonemizerVisible = trackHeight >= ViewConstants.TrackHeightDelta * 4;

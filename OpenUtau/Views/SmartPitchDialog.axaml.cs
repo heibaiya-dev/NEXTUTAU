@@ -17,29 +17,47 @@ namespace OpenUtau.App.Views {
         private readonly IReadOnlyCollection<UNote> notes;
         private CancellationTokenSource? active;
         private SmartPitch.Job? previewJob;
+        private CancellationTokenSource? previewCancel;
         private readonly bool tension;
         private SmartTension? tensionJob;
         private int previewIndex;
         private bool changingPreset;
         private readonly IReadOnlyList<PitchTakeInfo> versions;
 
-        public SmartPitchDialog(UProject project, UVoicePart part, IReadOnlyCollection<UNote> notes, bool tension = false) {
+        private readonly bool live;
+        internal SmartPitchSettings? LiveSettings { get; private set; }
+
+        public SmartPitchDialog(UProject project, UVoicePart part, IReadOnlyCollection<UNote> notes, bool tension = false, bool live = false) {
             this.project = project;
             this.part = part;
             this.notes = notes;
             this.tension = tension;
-            versions = tension ? [] : PitchTakes.List(part);
+            this.live = live;
+            versions = tension || live ? [] : PitchTakes.List(part);
             InitializeComponent();
             DialogCaption.Attach(this, closeOnly: true);
-            Seed.Text = SmartPitch.NewSeed().ToString(CultureInfo.InvariantCulture);
+            var defaults = SmartPitch.DefaultsFor(part);
+            if (!live) Seed.Text = defaults.Seed?.ToString(CultureInfo.InvariantCulture);
             ScopeLabel.Text = string.Format(ThemeManager.GetString(notes.Count == part.notes.Count
                 ? "smartpitch.scope.all" : "smartpitch.scope"), part.name, notes.Count);
-            foreach (var slider in new[] { Strength, Vibrato1, Vibrato2, TransitionStrength })
+            ModelMix.Value = defaults.ModelMix;
+            foreach (var slider in new[] { Strength, Vibrato1, Vibrato2, TransitionStrength, VibratoStart, VibratoPeriod, ModelMix })
                 slider.ValueChanged += (_, _) => RefreshPreview();
             Seed.TextChanged += (_, _) => RefreshPreview();
             Correction.IsCheckedChanged += (_, _) => RefreshPreview();
             ReplaceExisting.IsCheckedChanged += (_, _) => { previewIndex = 0; RefreshPreview(); };
-            if (tension) {
+            if (live) {
+                Title = ThemeManager.GetString("livepitch.settings");
+                GenerateButton.Content = ThemeManager.GetString("button.apply");
+                LiveHint.IsVisible = true;
+                SeedControls.IsVisible = ReplaceExisting.IsVisible = false;
+                try {
+                    previewJob = ClassicLivePitch.PreparePreview(project, part);
+                } catch (ArgumentException error) {
+                    LiveHint.Text = error.Message;
+                }
+                SetPreset(ClassicLivePitch.GetSettings(part));
+            } else if (tension) {
                 PitchControls.IsVisible = false;
                 TensionControls.IsVisible = true;
                 PreviewPlot.IsTension = true;
@@ -70,7 +88,11 @@ namespace OpenUtau.App.Views {
                     if (!subset) Grid.SetColumnSpan(UseVersion, 2);
                     VersionBox.SelectedIndex = versions.Select((v, i) => v.Active ? i : -1).FirstOrDefault(i => i >= 0);
                 }
-                SetPreset(SmartPitchSettings.Natural);
+                if (ClassicLivePitch.IsEnabled(part)) {
+                    LiveHint.Text = ThemeManager.GetString("smartpitch.live.hint");
+                    LiveHint.IsVisible = true;
+                }
+                SetPreset(defaults);
             }
             Opened += (_, _) => {
                 var screen = Screens.ScreenFromWindow(Owner ?? this) ?? Screens.Primary;
@@ -78,7 +100,10 @@ namespace OpenUtau.App.Views {
                     MaxHeight = Math.Min(MaxHeight, Math.Max(1, screen.WorkingArea.Height / screen.Scaling - 32));
                 }
             };
-            Closing += (_, _) => active?.Cancel();
+            Closing += (_, _) => {
+                previewCancel?.Cancel();
+                active?.Cancel();
+            };
         }
 
         private void OnVersion(object? sender, RoutedEventArgs e) {
@@ -163,47 +188,89 @@ namespace OpenUtau.App.Views {
             Vibrato1.Value = preset.Vibrato1;
             Vibrato2.Value = preset.Vibrato2;
             TransitionStrength.Value = preset.Transition;
+            Correction.IsChecked = preset.PitchCorrection;
+            VibratoStart.Value = preset.VibratoStart;
+            VibratoPeriod.Value = preset.VibratoPeriod;
             changingPreset = false;
             RefreshPreview();
         }
 
         private SmartPitchSettings? ReadSettings() {
+            var settings = new SmartPitchSettings((int)Strength.Value, (int)Vibrato1.Value, (int)Vibrato2.Value,
+                (int)TransitionStrength.Value, PitchCorrection: Correction.IsChecked == true) {
+                VibratoStart = (int)VibratoStart.Value, VibratoPeriod = (int)VibratoPeriod.Value, ModelMix = (int)ModelMix.Value,
+            };
+            if (live) return settings;
             if (!int.TryParse(Seed.Text?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int seed)) return null;
-            return new SmartPitchSettings((int)Strength.Value, (int)Vibrato1.Value, (int)Vibrato2.Value,
-                (int)TransitionStrength.Value, seed, Correction.IsChecked == true, ReplaceExisting.IsChecked == true);
+            return settings with { Seed = seed, ReplaceExisting = ReplaceExisting.IsChecked == true };
         }
 
-        private void RefreshPreview() {
+        private async void RefreshPreview() {
             if (changingPreset || active != null) return;
             if (tension) { RefreshTension(); return; }
-            bool Matches(SmartPitchSettings p) => Strength.Value == p.Expression && Vibrato1.Value == p.Vibrato1
-                && Vibrato2.Value == p.Vibrato2 && TransitionStrength.Value == p.Transition;
+            previewCancel?.Cancel();
+            var options = ReadSettings();
+            var voice = options == null ? null : options with {
+                Seed = null, ReplaceExisting = false, ModelMix = SmartPitchSettings.Natural.ModelMix,
+            };
+            bool Matches(SmartPitchSettings p) => voice == p;
             GentleButton.Classes.Set("current", Matches(SmartPitchSettings.Gentle));
             NaturalButton.Classes.Set("current", Matches(SmartPitchSettings.Natural));
             StrongButton.Classes.Set("current", Matches(SmartPitchSettings.Strong));
             SmartPitchPreview? preview = null;
             int count = 0;
-            var options = ReadSettings();
             string label;
             if (options == null) {
                 label = ThemeManager.GetString("smartpitch.seed.invalid");
             } else {
                 Status.IsVisible = false;
                 try {
-                    previewJob ??= SmartPitch.Prepare(project, part, notes, options);
-                    PlaybackHint.Text = previewJob.PlaybackHint switch {
+                    if (live) {
+                        // 这里只是预测自动层的偏移；手绘音高不会阻止 Live，也不会被写入。
+                        options = options with { ReplaceExisting = true };
+                    } else {
+                        previewJob ??= SmartPitch.Prepare(project, part, notes, options);
+                    }
+                    PlaybackHint.Text = previewJob?.PlaybackHint switch {
                         PitchPlaybackHint.Disconnected => ThemeManager.GetString("smartpitch.graph.disconnected"),
                         PitchPlaybackHint.Override => ThemeManager.GetString("smartpitch.graph.override"),
                         _ => "",
                     };
                     PlaybackHint.IsVisible = !string.IsNullOrEmpty(PlaybackHint.Text);
-                    count = previewJob.PreviewCount(options.ReplaceExisting);
+                    count = previewJob?.PreviewCount(options.ReplaceExisting) ?? 0;
                     if (previewIndex >= count) previewIndex = 0;
-                    preview = previewJob.Preview(options, previewIndex);
-                    label = preview == null ? ThemeManager.GetString(previewJob.PreviewCount(true) > 0
+                    ModelControls.IsVisible = previewJob?.ModelName != null;
+                    LocalHint.IsVisible = !ModelControls.IsVisible && previewJob != null && (uint)part.trackNo < (uint)project.tracks.Count
+                        && ClassicLivePitch.IsSupported(project, project.tracks[part.trackNo]);
+                    if (ModelControls.IsVisible)
+                        ModelHint.Text = string.Format(ThemeManager.GetString("smartpitch.model.hint"), previewJob!.ModelName);
+                    if (previewJob is { ModelName: not null } job && count > 0 && options.ModelMix > 0 && options.Expression > 0) {
+                        LocalHint.IsVisible = false;
+                        using var cancel = new CancellationTokenSource();
+                        previewCancel = cancel;
+                        int index = previewIndex;
+                        PreviewLabel.Text = ThemeManager.GetString("smartpitch.model.wait");
+                        try {
+                            await Task.Delay(85, cancel.Token);
+                            preview = await Task.Run(() => job.Preview(options, index, cancel.Token), cancel.Token);
+                            if (cancel.IsCancellationRequested) return;
+                            if (preview is { UsedDiffSinger: false }) ModelHint.Text = ThemeManager.GetString("smartpitch.model.local");
+                        } catch (OperationCanceledException) when (cancel.IsCancellationRequested) {
+                            return;
+                        } catch (Exception error) {
+                            if (!cancel.IsCancellationRequested) ShowStatus(error.Message);
+                            return;
+                        } finally {
+                            if (previewCancel == cancel) previewCancel = null;
+                        }
+                    } else {
+                        preview = previewJob?.Preview(options, previewIndex);
+                    }
+                    label = preview == null ? ThemeManager.GetString(live ? "livepitch.preview.empty" : previewJob?.PreviewCount(true) > 0
                             ? "smartpitch.preview.protected" : "smartpitch.preview.empty")
-                        : string.Format(ThemeManager.GetString(preview.Excerpt ? "smartpitch.preview.excerpt" : "smartpitch.preview.note"),
-                            preview.NoteIndex + 1);
+                        : string.Format(ThemeManager.GetString(live ? "livepitch.preview.note" :
+                            preview.Excerpt ? "smartpitch.preview.excerpt" : "smartpitch.preview.note"), preview.NoteIndex + 1)
+                            + (live && preview.Excerpt ? " …" : "");
                 } catch (ArgumentException error) {
                     label = error.Message;
                 }
@@ -218,11 +285,17 @@ namespace OpenUtau.App.Views {
         private async void OnGenerate(object? sender, RoutedEventArgs e) {
             if (active != null) return;
             var settings = tension ? null : ReadSettings();
+            if (live) {
+                LiveSettings = settings;
+                Close(true);
+                return;
+            }
             if (!tension && settings == null) {
                 ShowStatus(ThemeManager.GetString("smartpitch.seed.invalid"));
                 Seed.Focus();
                 return;
             }
+            previewCancel?.Cancel();
             using var cancel = new CancellationTokenSource();
             active = cancel;
             Status.IsVisible = false;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -84,17 +85,6 @@ namespace OpenUtau.App.Controls {
         IDisposable? playPosSubscription;
         IDisposable? settingsSubscription;
 
-        static PitchFollowPathCanvas() {
-            AffectsRender<PitchFollowPathCanvas>(
-                ShowPathProperty,
-                TickWidthProperty,
-                TickOffsetProperty,
-                TrackHeightProperty,
-                TrackOffsetProperty,
-                ViewportTracksProperty,
-                NotesViewModelProperty);
-        }
-
         public PitchFollowPathCanvas() {
             ClipToBounds = true;
             IsHitTestVisible = false;
@@ -103,10 +93,12 @@ namespace OpenUtau.App.Controls {
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
             base.OnAttachedToVisualTree(e);
             previewSubscription = MessageBus.Current.Listen<PitchFollowPathPreviewChangedEvent>()
-                .Subscribe(_ => CoalescedInvalidate.Request(this));
+                .Subscribe(_ => {
+                    if (ShowPath) CoalescedInvalidate.Request(this);
+                });
             playPosSubscription = MessageBus.Current.Listen<SetPlayPosTickNotification>()
                 .Subscribe(_ => {
-                    if (ShowPath) {
+                    if (ShowPath && notesViewModel?.PitchFollowPathIsBuilt == true) {
                         CoalescedInvalidate.Request(this);
                     }
                 });
@@ -130,16 +122,34 @@ namespace OpenUtau.App.Controls {
 
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
             base.OnPropertyChanged(change);
-            if (change.Property == ShowPathProperty ||
+            if (change.Property == ShowPathProperty || (ShowPath && (
+                change.Property == NotesViewModelProperty ||
+                change.Property == ViewportTracksProperty ||
                 change.Property == TickOffsetProperty ||
                 change.Property == TrackOffsetProperty ||
                 change.Property == TickWidthProperty ||
                 change.Property == TrackHeightProperty ||
-                change.Property == BoundsProperty) {
-                if (ShowPath || change.Property == ShowPathProperty) {
-                    CoalescedInvalidate.Request(this);
-                }
+                change.Property == BoundsProperty))) {
+                CoalescedInvalidate.Request(this);
             }
+        }
+
+        // Samples are tick-ordered. Keep both endpoints of segments crossing the viewport.
+        internal static (int start, int end) VisibleSamples(
+                IReadOnlyList<PitchFollowPathSamplePoint> samples, double left, double right) {
+            if (samples.Count < 2 || samples[^1].Tick < left || samples[0].Tick > right) {
+                return (0, 0);
+            }
+            int LowerBound(double tick) {
+                int lo = 0, hi = samples.Count;
+                while (lo < hi) {
+                    int mid = lo + ((hi - lo) >> 1);
+                    if (samples[mid].Tick < tick) lo = mid + 1;
+                    else hi = mid;
+                }
+                return lo;
+            }
+            return (Math.Max(0, LowerBound(left) - 1), Math.Min(samples.Count, LowerBound(right) + 1));
         }
 
         public override void Render(DrawingContext context) {
@@ -152,42 +162,36 @@ namespace OpenUtau.App.Controls {
                 return;
             }
 
-            double verticalPosition = Preferences.Default.PlaybackPitchFollowVerticalPosition;
-            var pathPen = ThemeManager.AccentPen2Thickness2;
-            var markerPen = ThemeManager.AccentPen2;
-            var markerFill = ThemeManager.AccentBrush2Semi;
-
-            var geometry = new StreamGeometry();
-            using (var ctx = geometry.Open()) {
-                bool started = false;
-                foreach (var sample in samples) {
-                    var point = ToCanvasPoint(sample.Tick, sample.TrackOffset, verticalPosition);
-                    if (!started) {
-                        ctx.BeginFigure(point, false);
-                        started = true;
-                    } else {
-                        ctx.LineTo(point);
+            double verticalAnchor = ViewportTracks * Preferences.Default.PlaybackPitchFollowVerticalPosition;
+            double width = Bounds.Width;
+            var (start, end) = VisibleSamples(samples, TickOffset - 8 / TickWidth, TickOffset + (width + 8) / TickWidth);
+            if (end - start >= 2) {
+                var geometry = new StreamGeometry();
+                using (var ctx = geometry.Open()) {
+                    ctx.BeginFigure(ToCanvasPoint(samples[start], verticalAnchor), false);
+                    for (int i = start + 1; i < end; i++) {
+                        ctx.LineTo(ToCanvasPoint(samples[i], verticalAnchor));
                     }
                 }
+                context.DrawGeometry(null, ThemeManager.AccentPen2Thickness2, geometry);
             }
-            context.DrawGeometry(null, pathPen, geometry);
 
             if (notesViewModel.Part != null) {
                 int localTick = DocManager.Inst.playPosTick - notesViewModel.Part.position;
-                bool playing = PlaybackManager.Inst.PlayingMaster || PlaybackManager.Inst.StartingToPlay;
-                double pathOffset = notesViewModel.GetPitchFollowCameraOffset(localTick, playing);
-                var playPoint = ToCanvasPoint(localTick, pathOffset, verticalPosition);
-                if (playPoint.X >= -8 && playPoint.X <= Bounds.Width + 8) {
-                    context.DrawEllipse(markerFill, markerPen, playPoint, 5, 5);
-                    context.DrawLine(markerPen, new Point(playPoint.X, 0), new Point(playPoint.X, Bounds.Height));
+                double x = (localTick - TickOffset) * TickWidth;
+                if (x >= -8 && x <= width + 8) {
+                    bool playing = PlaybackManager.Inst.PlayingMaster || PlaybackManager.Inst.StartingToPlay;
+                    double pathOffset = notesViewModel.GetPitchFollowCameraOffset(localTick, playing);
+                    var playPoint = new Point(x, (pathOffset + verticalAnchor - TrackOffset) * TrackHeight);
+                    var markerPen = ThemeManager.AccentPen2;
+                    context.DrawEllipse(ThemeManager.AccentBrush2Semi, markerPen, playPoint, 5, 5);
+                    context.DrawLine(markerPen, new Point(x, 0), new Point(x, Bounds.Height));
                 }
             }
         }
 
-        Point ToCanvasPoint(double localTick, double pathTrackOffset, double verticalPosition) {
-            double x = (localTick - TickOffset) * TickWidth;
-            double y = (pathTrackOffset + ViewportTracks * verticalPosition - TrackOffset) * TrackHeight;
-            return new Point(x, y);
-        }
+        Point ToCanvasPoint(PitchFollowPathSamplePoint sample, double verticalAnchor) => new Point(
+            (sample.Tick - TickOffset) * TickWidth,
+            (sample.TrackOffset + verticalAnchor - TrackOffset) * TrackHeight);
     }
 }

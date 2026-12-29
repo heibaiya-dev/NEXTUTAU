@@ -1,9 +1,9 @@
 <Project>
   <PropertyGroup>
     <!-- Display/tag: YY.version[-[BuildName-]TypeVn[.fix]], with 1-4 version components after YY. -->
-    <NextUtauReleaseVersion Condition="'$(NextUtauReleaseVersion)' == ''">26.1-Aurora-CanaryV5.1-Fast</NextUtauReleaseVersion>
+    <NextUtauReleaseVersion Condition="'$(NextUtauReleaseVersion)' == ''">26.1-Aurora-CanaryV5.5-LTSC</NextUtauReleaseVersion>
     <_NextUtauBuildNamePattern>[A-Za-z][A-Za-z0-9]{0,31}</_NextUtauBuildNamePattern>
-    <_NextUtauPreviewPattern>-(Alpha|Beta|Canary|Snapshot)V([1-9][0-9]{0,8})(\.[1-9][0-9]{0,8})?(?:-Fast)?</_NextUtauPreviewPattern>
+    <_NextUtauPreviewPattern>-(Alpha|Beta|Canary|Snapshot)V([1-9][0-9]{0,8})(\.[1-9][0-9]{0,8})?(?&lt;variant&gt;-?(?:Fast|Flash|LTSC))?</_NextUtauPreviewPattern>
     <_NextUtauVersionPattern>^[1-9][0-9]\.(0|[1-9][0-9]{0,2})(?:\.(0|[1-9][0-9]{0,2})){0,3}(?:(?:-$(_NextUtauBuildNamePattern))?$(_NextUtauPreviewPattern))?\z</_NextUtauVersionPattern>
     <NextUtauVersionValid>$([System.Text.RegularExpressions.Regex]::IsMatch('$(NextUtauReleaseVersion)', '$(_NextUtauVersionPattern)'))</NextUtauVersionValid>
     <NextUtauPrerelease Condition="'$(NextUtauVersionValid)' == 'true' and $([System.String]::Copy('$(NextUtauReleaseVersion)').Contains('-'))">true</NextUtauPrerelease>
@@ -30,6 +30,9 @@
     <!-- Append the fix after the brand so V4.1 sorts above the existing canary.4.aurora package. -->
     <_PreviewFix Condition="'$(NextUtauPrerelease)' == 'true'">$([System.Text.RegularExpressions.Regex]::Replace('$(NextUtauReleaseVersion)', '^.*$(_NextUtauPreviewPattern)\z', '$3'))</_PreviewFix>
     <NextUtauPackageVersion>$(NextUtauPackageVersion)$(_PreviewFix)</NextUtauPackageVersion>
+    <_NextUtauVariantRaw Condition="'$(NextUtauPrerelease)' == 'true'">$([System.Text.RegularExpressions.Regex]::Match('$(NextUtauReleaseVersion)', '^.*$(_NextUtauPreviewPattern)\z').Groups['variant'].Value)</_NextUtauVariantRaw>
+    <_NextUtauVariant>$(_NextUtauVariantRaw.Replace('-', '').ToLowerInvariant())</_NextUtauVariant>
+    <NextUtauPackageVersion Condition="'$(_NextUtauVariant)' != ''">$(NextUtauPackageVersion).$(_NextUtauVariant)</NextUtauPackageVersion>
     <NextUtauDisplayName>NEXTUTAU</NextUtauDisplayName>
     <NextUtauDisplayName Condition="'$(NextUtauBuildName)' == 'Aurora'">NEXTUTAU Aurora 冬季构建</NextUtauDisplayName>
     <Version>$(NextUtauPackageVersion)</Version>
@@ -40,6 +43,6 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <Target Name="ValidateNextUtauVersion" BeforeTargets="PrepareForBuild">
-    <Error Condition="'$(NextUtauVersionValid)' != 'true'" Text="Invalid NEXTUTAU version '$(NextUtauReleaseVersion)'. Use YY.N[.N...][-[BuildName-]TypeVn]; preview types: Alpha, Beta, Canary, Snapshot. Optional build names use 1-32 ASCII letters/digits and start with a letter. Stable versions have no suffix." />
+      <Error Condition="'$(NextUtauVersionValid)' != 'true'" Text="Invalid NEXTUTAU version '$(NextUtauReleaseVersion)'. Use YY.N[.N...][-[BuildName-]TypeVn[-Fast|-Flash|-LTSC]]; preview types: Alpha, Beta, Canary, Snapshot. Optional build names use 1-32 ASCII letters/digits and start with a letter. Stable versions have no suffix." />
   </Target>
 </Project>

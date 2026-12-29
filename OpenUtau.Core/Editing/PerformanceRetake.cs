@@ -207,7 +207,9 @@ namespace OpenUtau.Core.Editing {
             if (Includes(RetakeDimension.Pitch) && Available(Expr.PITD)) {
                 int expression = Math.Clamp((int)Math.Round((plan.Expression + rng.Next(-7, 8)) * amount), 1, 100);
                 pitch = SmartPitch.Prepare(project, part, notes,
-                    new SmartPitchSettings(expression, rng.Next(12, 54), rng.Next(-16, 36), plan.Transition, seed, true, replace));
+                    new SmartPitchSettings(expression, rng.Next(12, 54), rng.Next(-16, 36), plan.Transition, seed, true, replace) {
+                        ModelMix = ClassicLivePitch.GetSettings(part).ModelMix,
+                    });
             }
             SmartTension? tension = null;
             PitchEditSnapshot? breath = null;

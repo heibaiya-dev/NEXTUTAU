@@ -12,7 +12,7 @@ namespace OpenUtau.Audio {
         public override string ToString() => $"[{api}] {name}";
     }
 
-    public interface IAudioOutput {
+    public interface IAudioOutput : IDisposable {
         PlaybackState PlaybackState { get; }
         int DeviceNumber { get; }
 

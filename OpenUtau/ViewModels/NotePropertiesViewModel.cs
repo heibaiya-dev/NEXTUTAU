@@ -91,6 +91,7 @@ namespace OpenUtau.App.ViewModels {
         public UVoicePart? Part;
         internal NotesViewModel? Notes { get; set; }
         private HashSet<UNote> selectedNotes = new HashSet<UNote>();
+        private bool deferredExpressionRefresh, deferredTuningRefresh;
         public List<NotePropertyExpViewModel> Expressions = new List<NotePropertyExpViewModel>();
         public static bool PanelControlPressed { get; set; } = false;
         public static bool NoteLoading { get; set; } = false;
@@ -122,7 +123,7 @@ namespace OpenUtau.App.ViewModels {
                 .WhereNotNull()
                 .Subscribe(vibratoPreset => {
                     if (vibratoPreset != null) {
-                        DocManager.Inst.StartUndoGroup("command.vibrato.edit");
+                        DocManager.Inst.StartUndoGroup("command.vibrato.edit", deferValidate: selectedNotes.Count > 1);
                         PanelControlPressed = true;
                         SetNoteParams("VibratoLength", Math.Max(0, Math.Min(100, vibratoPreset.VibratoLength)));
                         SetNoteParams("VibratoPeriod", Math.Max(5, Math.Min(500, vibratoPreset.VibratoPeriod)));
@@ -148,11 +149,14 @@ namespace OpenUtau.App.ViewModels {
                     }
                 });
             SelectPhonemizerCommand = ReactiveCommand.Create<string?>(name => {
-                DocManager.Inst.StartUndoGroup("command.property.edit");
-                PanelControlPressed = true;
-                SetNoteParams("PhonemizerOverride", name);
-                PanelControlPressed = false;
-                DocManager.Inst.EndUndoGroup();
+                DocManager.Inst.StartUndoGroup("command.property.edit", deferValidate: selectedNotes.Count > 1);
+                try {
+                    PanelControlPressed = true;
+                    SetNoteParams("PhonemizerOverride", name);
+                } finally {
+                    PanelControlPressed = false;
+                    DocManager.Inst.EndUndoGroup();
+                }
             });
 
             selectionSubscription = MessageBus.Current.Listen<NotesSelectionEvent>()
@@ -417,9 +421,16 @@ namespace OpenUtau.App.ViewModels {
         }
 
         private void AttachExpressions() {
+            deferredExpressionRefresh = false;
             if (Expressions.Count > 0) {
                 if (selectedNotes.Count > 0) {
                     var note = selectedNotes.First();
+                    // Values come from the lead note, but a value at any phoneme index on
+                    // any selected note must mark the expression. Scan the selection only once.
+                    var present = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var selected in selectedNotes) {
+                        foreach (var expression in selected.phonemeExpressions) present.Add(expression.abbr);
+                    }
 
                     foreach (NotePropertyExpViewModel exp in Expressions) {
                         exp.IsNoteSelected = true;
@@ -430,20 +441,14 @@ namespace OpenUtau.App.ViewModels {
                             } else if (exp.IsOptions) {
                                 exp.SelectedOption = (int)phonemeExpression.value;
                             }
-                            exp.HasValue = true;
                         } else {
                             if (exp.IsNumerical) {
                                 exp.Value = exp.defaultValue;
                             } else if (exp.IsOptions) {
                                 exp.SelectedOption = (int)exp.defaultValue;
                             }
-
-                            if (selectedNotes.Any(note => note.phonemeExpressions.FirstOrDefault(e => e.abbr == exp.abbr) != null)) {
-                                exp.HasValue = true;
-                            } else {
-                                exp.HasValue = false;
-                            }
                         }
+                        exp.HasValue = present.Contains(exp.abbr);
                     }
                 } else {
                     foreach (NotePropertyExpViewModel exp in Expressions) {
@@ -461,6 +466,14 @@ namespace OpenUtau.App.ViewModels {
 
         #region ICmdSubscriber
         public void OnNext(UCommand cmd, bool isUndo) {
+            if (cmd is NotesNeedRefreshNotification || cmd is PreRenderNotification && !DocManager.Inst.IsDeferringValidate) {
+                if (deferredExpressionRefresh) AttachExpressions();
+                if (deferredTuningRefresh) {
+                    deferredTuningRefresh = false;
+                    if (selectedNotes.Count > 0) RefreshTuning(selectedNotes.First());
+                }
+                return;
+            }
             if (cmd is TrackChangePhonemizerCommand change && change.track.TrackNo == Part?.trackNo) {
                 RefreshPhonemizers();
                 this.RaisePropertyChanged(nameof(PhonemizerOverrideText));
@@ -486,11 +499,12 @@ namespace OpenUtau.App.ViewModels {
                     Tone = MusicMath.GetToneName(note.tone);
                     this.RaisePropertyChanged(nameof(Tone));
                 } else if (cmd is ChangeNoteTuningCommand) {
-                    Tuning = note.tuning;
-                    SetTuningFontWeight();
-                    this.RaisePropertyChanged(nameof(Tuning));
-                    this.RaisePropertyChanged(nameof(TuningFontWeight));
-                } else if (cmd is VibratoCommand) {
+                    if (DocManager.Inst.IsReplayingBatch || (!isUndo && DocManager.Inst.IsDeferringValidate)) {
+                        deferredTuningRefresh = true;
+                    } else {
+                        RefreshTuning(note);
+                    }
+                } else if (cmd is VibratoCommand vibrato && vibrato.Notes[0] == note) {
                     if (cmd is VibratoLengthCommand || cmd is SetVibratoCommand) {
                         if (note.vibrato.length > 0) {
                             VibratoEnable = true;
@@ -529,14 +543,12 @@ namespace OpenUtau.App.ViewModels {
                         VibratoVolLink = note.vibrato.volLink;
                         this.RaisePropertyChanged(nameof(VibratoVolLink));
                     }
-                } else if (cmd is ChangeNotePhonemizerCommand) {
+                } else if (cmd is ChangeNotePhonemizerCommand changePhonemizer && changePhonemizer._note == note) {
+                    // DocManager validates the part (or the whole deferred group) after dispatch.
                     PhonemizerOverride = note.PhonemizerOverride ?? "";
-                    if (Part != null) {
-                        DocManager.Inst.Project.Validate(new ValidateOptions { Part = Part });
-                    }
                 }
             } else if (cmd is ExpCommand) {
-                if (cmd is PitchExpCommand) {
+                if (cmd is PitchExpCommand pitch && (pitch.Note == null || pitch.Note == note)) {
                     if (note.pitch.data.Count >= 2) {
                         PortamentoLength = note.pitch.data.Last().X - note.pitch.data.First().X;
                         PortamentoStart = note.pitch.data.First().X;
@@ -547,7 +559,14 @@ namespace OpenUtau.App.ViewModels {
                     this.RaisePropertyChanged(nameof(PortamentoLength));
                     this.RaisePropertyChanged(nameof(PortamentoStart));
                 } else if (cmd is SetNoteExpressionCommand || cmd is SetNotesSameExpressionCommand || cmd is SetPhonemeExpressionCommand || cmd is ResetExpressionsCommand) {
-                    AttachExpressions();
+                    // Reset All publishes per note, but HasValue scans the entire selection.
+                    // Keep live phoneme painting immediate while batching note-level updates.
+                    if (DocManager.Inst.IsReplayingBatch ||
+                            (!isUndo && cmd is not SetPhonemeExpressionCommand && DocManager.Inst.IsDeferringValidate)) {
+                        deferredExpressionRefresh = true;
+                    } else {
+                        AttachExpressions();
+                    }
                 }
             } else if (cmd is NotePresetChangedNotification) {
                 PortamentoPresets = new ObservableCollection<NotePresets.PortamentoPreset>(NotePresets.Default.PortamentoPresets);
@@ -555,6 +574,13 @@ namespace OpenUtau.App.ViewModels {
             }             
         }
         #endregion
+
+        private void RefreshTuning(UNote note) {
+            Tuning = note.tuning;
+            SetTuningFontWeight();
+            this.RaisePropertyChanged(nameof(Tuning));
+            this.RaisePropertyChanged(nameof(TuningFontWeight));
+        }
 
         private void SetTuningFontWeight() {
             if (selectedNotes.Any(note => note.tuning != 0)) {
@@ -579,9 +605,8 @@ namespace OpenUtau.App.ViewModels {
             if (AllowNoteEdit && Part != null && selectedNotes.Count > 0) {
                 if (tag == "Lyric") {
                     if (obj is string s && !string.IsNullOrEmpty(s)) {
-                        foreach (UNote note in selectedNotes) {
-                            DocManager.Inst.ExecuteCmd(new ChangeNoteLyricCommand(Part, note, s));
-                        }
+                        DocManager.Inst.ExecuteCmd(new ChangeNoteLyricCommand(Part,
+                            selectedNotes.ToArray(), Enumerable.Repeat(s, selectedNotes.Count).ToArray()));
                     } else {
                         var note = selectedNotes.FirstOrDefault();
                         Lyric = note != null ? note.lyric : string.Empty;
@@ -593,25 +618,21 @@ namespace OpenUtau.App.ViewModels {
                         newOverride = null;
                     }
 
-                    DocManager.Inst.StartUndoGroup("command.property.edit");
                     foreach (UNote note in selectedNotes) {
                         if (note.PhonemizerOverride != newOverride) {
                             DocManager.Inst.ExecuteCmd(new ChangeNotePhonemizerCommand(Part, note, newOverride));
                         }
                     }
-                    DocManager.Inst.EndUndoGroup();
                 } else if (tag == "Tone") {
                     try {
                         if (obj is string s && !string.IsNullOrEmpty(s)) {
                             int tone = MusicMath.NameToTone(s);
 
                             if ((s.StartsWith("+") || s.StartsWith("-")) && int.TryParse(s, out int i) && i != 0) {
-                                foreach (UNote note in selectedNotes) {
-                                    DocManager.Inst.ExecuteCmd(new MoveNoteCommand(Part, note, 0, i));
-                                }
+                                DocManager.Inst.ExecuteCmd(new MoveNoteCommand(Part, selectedNotes.ToList(), 0, i));
                             } else if (tone >= 0) {
-                                foreach (UNote note in selectedNotes) {
-                                    DocManager.Inst.ExecuteCmd(new MoveNoteCommand(Part, note, 0, tone - note.tone));
+                                foreach (var group in selectedNotes.GroupBy(note => note.tone)) {
+                                    DocManager.Inst.ExecuteCmd(new MoveNoteCommand(Part, group.ToList(), 0, tone - group.Key));
                                 }
                             } else {
                                 throw new FormatException();
@@ -783,7 +804,7 @@ namespace OpenUtau.App.ViewModels {
         }
         public void SetVibratoEnable() {
             if (Part != null && selectedNotes.Count > 0) {
-                DocManager.Inst.StartUndoGroup("command.vibrato.edit");
+                DocManager.Inst.StartUndoGroup("command.vibrato.edit", deferValidate: selectedNotes.Count > 1);
                 bool enable = VibratoEnable;
                 UNote first = selectedNotes.First();
 

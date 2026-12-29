@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using Serilog;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
@@ -41,8 +42,14 @@ namespace OpenUtau.Core.DiffSinger{
 
         public float FrameMs => frameMs;
 
-        public DsVariance(string rootPath)
-        {
+        public DsVariance(string rootPath) : this(rootPath, cpuOnly: false) { }
+
+        internal bool CpuOnly { get; }
+        readonly object predictionLock = new();
+
+        /// <summary>首句与显卡建图并行的预测器只允许创建 CPU 会话。</summary>
+        internal DsVariance(string rootPath, bool cpuOnly) {
+            CpuOnly = cpuOnly;
             this.rootPath = rootPath;
             var dsconfigPath = Path.Combine(rootPath, "dsconfig.yaml");
             try {
@@ -82,9 +89,9 @@ namespace OpenUtau.Core.DiffSinger{
             frameMs = 1000f * dsConfig.hop_size / dsConfig.sample_rate;
             //Load g2p
             g2p = LoadG2p(rootPath);
-            linguisticModel = DiffSingerInference.Load(linguisticModelPath, out linguisticHash);
+            linguisticModel = DiffSingerInference.Load(linguisticModelPath, out linguisticHash, DiffSingerInference.Workload.Linguistic, cpuOnly);
             try {
-                varianceModel = DiffSingerInference.Load(varianceModelPath, out varianceHash);
+                varianceModel = DiffSingerInference.Load(varianceModelPath, out varianceHash, DiffSingerInference.Workload.Predictor, cpuOnly);
             } catch {
                 linguisticModel.Dispose();
                 throw;
@@ -123,7 +130,18 @@ namespace OpenUtau.Core.DiffSinger{
             return token;
         }
 
-        public VarianceResult Process(RenderPhrase phrase){
+        public VarianceResult Process(RenderPhrase phrase) => Process(phrase, CancellationToken.None);
+
+        /// <summary>乐句渲染可取消；独立读取参数曲线时沿用原调用方式。</summary>
+        internal VarianceResult Process(RenderPhrase phrase, CancellationToken token, int? steps = null) {
+            // CPU 前瞻和曲线读取共享预测器的重录历史，不允许同时修改。
+            lock (predictionLock) {
+                return Predict(phrase, token, DiffSingerUtils.ClampSteps(steps ?? Preferences.Default.DiffSingerStepsVariance));
+            }
+        }
+
+        VarianceResult Predict(RenderPhrase phrase, CancellationToken token, int steps) {
+            token.ThrowIfCancellationRequested();
             int headFrames = DiffSingerUtils.headFrames;
             int tailFrames = DiffSingerUtils.tailFrames;
             if (dsConfig.predict_dur) {
@@ -139,15 +157,18 @@ namespace OpenUtau.Core.DiffSinger{
             var linguisticInputs = new List<NamedOnnxValue>();
             var segments = DiffSingerUtils.PaddedSegments(phrase, frameMs, headFrames, tailFrames);
             var tokens = segments.Select(x => (Int64)PhonemeTokenize(x.Phoneme)).ToArray();
-            var ph_dur = DiffSingerUtils.PaddedPhoneDurations(phrase, frameMs, headFrames, tailFrames);
+            var ph_dur = DiffSingerUtils.DurationsMsToFrames(segments.Select(s => s.DurationMs), frameMs);
             int totalFrames = ph_dur.Sum();
             Func<string, int?> tryBlendToken = p =>
                 phonemeTokens.TryGetValue(p, out int tok) ? tok : null;
-            var segmentPhoneIndexes = segments.Select(s => s.PhoneIndex).ToArray();
-            var tokensB = DiffSingerPhonemeBlend.BuildTokensB(tokens, phrase.phones, segmentPhoneIndexes, tryBlendToken);
-            var tokenBlendWeights = DiffSingerPhonemeBlend.BuildTokenBlendWeights(
-                tokens, phrase.phones, segmentPhoneIndexes, tryBlendToken);
-            var frameBlendWeights = DiffSingerPhonemeBlend.ExpandToFrames(tokenBlendWeights, ph_dur);
+            long[]? tokensB = null;
+            float[]? tokenBlendWeights = null;
+            if (linguisticModel.InputNames.Contains("tokens_b") || linguisticModel.InputNames.Contains("blend") ||
+                varianceModel.InputNames.Contains("tokens_b") || varianceModel.InputNames.Contains("blend")) {
+                var indexes = segments.Select(s => s.PhoneIndex).ToArray();
+                tokensB = DiffSingerPhonemeBlend.BuildTokensB(tokens, phrase.phones, indexes, tryBlendToken);
+                tokenBlendWeights = DiffSingerPhonemeBlend.BuildTokenBlendWeights(tokens, phrase.phones, indexes, tryBlendToken);
+            }
             linguisticInputs.Add(NamedOnnxValue.CreateFromTensor("tokens",
                 new DenseTensor<Int64>(tokens, new int[] { tokens.Length }, false)
                 .Reshape(new int[] { 1, tokens.Length })));
@@ -192,7 +213,9 @@ namespace OpenUtau.Core.DiffSinger{
                 : null;
             var linguisticOutputs = linguisticCache?.Load();
             // 下游模型会直接读取编码器张量，直到本次预测结束再释放原生输出。
-            using var nativeLinguistic = linguisticOutputs == null ? linguisticModel.Run(linguisticInputs) : null;
+            using var nativeLinguistic = linguisticOutputs == null
+                ? DiffSingerInference.RunModel(linguisticModel, linguisticInputs, token) : null;
+            token.ThrowIfCancellationRequested();
             if (linguisticOutputs is null) {
                 linguisticOutputs = [.. nativeLinguistic!];
                 linguisticCache?.Save(linguisticOutputs);
@@ -258,27 +281,18 @@ namespace OpenUtau.Core.DiffSinger{
                         .Reshape(new int[] { 1, totalFrames })));
             }
 
-            var numVariances = new[] {
-                dsConfig.predict_energy,
-                dsConfig.predict_breathiness,
-                dsConfig.predict_voicing,
-                dsConfig.predict_tension,
-                dsConfig.predict_mouth_opening,
-            }.Sum(Convert.ToInt32);
+            var numVariances = Convert.ToInt32(dsConfig.predict_energy) + Convert.ToInt32(dsConfig.predict_breathiness)
+                + Convert.ToInt32(dsConfig.predict_voicing) + Convert.ToInt32(dsConfig.predict_tension)
+                + Convert.ToInt32(dsConfig.predict_mouth_opening);
             var retake = Enumerable.Repeat(true, totalFrames * numVariances).ToArray();
             AddVarianceInput(NamedOnnxValue.CreateFromTensor("retake",
                 new DenseTensor<bool>(retake, new int[] { retake.Length }, false)
                 .Reshape(new int[] { 1, totalFrames, numVariances })));
-            var steps = Preferences.Default.DiffSingerStepsVariance;
             if (dsConfig.useContinuousAcceleration) {
                 AddVarianceInput(NamedOnnxValue.CreateFromTensor("steps",
                     new DenseTensor<long>(new long[] { steps }, new int[] { 1 }, false)));
             } else {
-                // find a largest integer speedup that are less than 1000 / steps and is a factor of 1000
-                long speedup = Math.Max(1, 1000 / steps);
-                while (1000 % speedup != 0 && speedup > 1) {
-                    speedup--;
-                }
+                long speedup = DiffSingerUtils.LegacySpeedup(steps);
                 AddVarianceInput(NamedOnnxValue.CreateFromTensor("speedup",
                     new DenseTensor<long>(new long[] { speedup }, new int[] { 1 },false)));
             }
@@ -293,17 +307,27 @@ namespace OpenUtau.Core.DiffSinger{
                 // Speaker embedding is a retake-able frame-level condition.
                 AddVarianceInput(NamedOnnxValue.CreateFromTensor("spk_embed", spkEmbedTensor), includeInPatchKey: false);
             }
-            ulong? variancePatchKey = null;
-            if (useLocalPatch) {
-                var baseHash = new DiffSingerCache(varianceHash, variancePatchInputs).Hash;
-                variancePatchKey = DiffSingerVariancePatch.BuildStateKey(baseHash, phrase.position, phrase.end);
-            }
             // Cache the final pipeline result in a separate namespace from raw predictor outputs.
             var resultCacheInputs = new List<NamedOnnxValue>(varianceInputs) {
                 NamedOnnxValue.CreateFromTensor(
                     "result_cache_version",
                     new DenseTensor<long>(new long[] { 1 }, new int[] { 1 }, false)),
             };
+            void AddBlendKey(NamedOnnxValue input) {
+                resultCacheInputs.Add(input);
+                variancePatchInputs.Add(input);
+            }
+            if (tokensB != null && varianceModel.InputNames.Contains("tokens_b")) {
+                AddBlendKey(NamedOnnxValue.CreateFromTensor("tokens_b", new DenseTensor<long>(tokensB, [1, tokensB.Length])));
+            }
+            if (tokenBlendWeights != null && varianceModel.InputNames.Contains("blend")) {
+                AddBlendKey(NamedOnnxValue.CreateFromTensor("blend", new DenseTensor<float>(tokenBlendWeights, [1, tokenBlendWeights.Length])));
+            }
+            ulong? variancePatchKey = null;
+            if (useLocalPatch) {
+                var baseHash = new DiffSingerCache(varianceHash, variancePatchInputs).Hash;
+                variancePatchKey = DiffSingerVariancePatch.BuildStateKey(baseHash, phrase.position, phrase.end);
+            }
             var resultCache = Preferences.Default.DiffSingerTensorCache
                 ? new DiffSingerCache(varianceHash, resultCacheInputs)
                 : null;
@@ -370,14 +394,15 @@ namespace OpenUtau.Core.DiffSinger{
                 NumVariances = Math.Max(1, numVariances),
                 Tokens = tokens,
                 TokensB = tokensB,
-                BlendWeights = frameBlendWeights,
+                BlendWeights = tokenBlendWeights == null ? null : DiffSingerPhonemeBlend.ExpandToFrames(tokenBlendWeights, ph_dur),
                 BlendLength = totalFrames,
                 EncoderOut = encoder_out,
                 NoiseStage = DiffSingerNoise.StageVariance,
-                NoiseSeed = unchecked((uint)(phrase.hash & 0xFFFFFFFFUL)) | 1u,
+                NoiseSeed = unchecked((uint)phrase.AcousticInputHash) | 1u,
             });
             Onnx.VerifyInputNames(varianceModel, varianceInputs);
-            using var varianceOutputs = varianceModel.Run(varianceInputs);
+            using var varianceOutputs = DiffSingerInference.RunModel(varianceModel, varianceInputs, token);
+            token.ThrowIfCancellationRequested();
             Tensor<float>? energy_pred = dsConfig.predict_energy
                 ? varianceOutputs
                     .Where(o => o.Name == "energy_pred")

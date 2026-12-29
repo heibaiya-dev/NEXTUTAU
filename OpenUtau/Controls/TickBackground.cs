@@ -6,6 +6,7 @@ using Avalonia;
 using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using DynamicData.Binding;
 using OpenUtau.App;
 using OpenUtau.App.ViewModels;
 using OpenUtau.Core.Util;
@@ -161,68 +162,73 @@ namespace OpenUtau.App.Controls {
         }
 
         public override void Render(DrawingContext context) {
-            if (TickWidth <= 0) {
-                return;
-            }
+            double tickWidth = TickWidth;
+            if (!(tickWidth > 0) || SnapDiv <= 0) return;
             bool showBar = ShowBar;
             double subLineY = showBar ? 24 : 0;
+            double bottom = Bounds.Height + 0.5;
+            double width = Bounds.Width;
             var project = Core.DocManager.Inst.Project;
+            var axis = project.timeAxis;
             int snapUnit = project.resolution * 4 / SnapDiv;
-            while (snapUnit * TickWidth < ViewConstants.MinTicklineWidth) {
+            if (snapUnit <= 0) return;
+            while (snapUnit * tickWidth < ViewConstants.MinTicklineWidth && snapUnit <= int.MaxValue / 2) {
                 snapUnit *= 2; // Avoid drawing too dense.
             }
-            double minLineTick = ViewConstants.MinTicklineWidth / TickWidth;
-            double pixelOffset = (TickOffset + TickOrigin) * TickWidth;
             double leftTick = TickOffset + TickOrigin;
-            double rightTick = TickOffset + TickOrigin + Bounds.Width / TickWidth;
+            double rightTick = leftTick + width / tickWidth;
+            double pixelOffset = leftTick * tickWidth;
+            var ticks = SnapTicks == null ? null : _snapScratch;
+            ticks?.Clear();
 
             // From the bar at the left of the view: the piano roll can show the track before the open part.
-            project.timeAxis.TickPosToBarBeat(Math.Max(0, (int)Math.Floor(leftTick)), out int bar, out int beat, out int remainingTicks);
-            int barTick = project.timeAxis.BarBeatToTickPos(bar, 0);
-            _snapScratch.Clear();
+            axis.TickPosToBarBeat(Math.Max(0, (int)Math.Floor(leftTick)), out int bar, out _, out _);
+            int barTick = axis.BarBeatToTickPos(bar, 0);
+            const double labelMargin = 256; // Keep labels starting offscreen but extending into view.
             while (barTick <= rightTick) {
-                _snapScratch.Add(barTick);
-                double x = Math.Round(barTick * TickWidth - pixelOffset) + 0.5;
-                double y = -0.5;
-                if (showBar) {
+                ticks?.Add(barTick);
+                double x = Math.Round(barTick * tickWidth - pixelOffset) + 0.5;
+                if (showBar && x >= -labelMargin) {
                     var textLayout = TextLayoutCache.Get((bar + 1).ToString(), ThemeManager.BarNumberBrush, 10);
                     using (var state = context.PushTransform(Matrix.CreateTranslation(x + 3, 10))) {
                         textLayout.Draw(context, new Point());
                     }
                 }
-                context.DrawLine(penBar, new Point(x, y), new Point(x, Bounds.Height + 0.5f));
-                // Lines between bars.
-                var timeSig = project.timeAxis.TimeSignatureAtBar(bar);
-                int nextBarTick = project.timeAxis.BarBeatToTickPos(bar + 1, 0);
-                int ticksPerBeat = project.resolution * 4 * timeSig.beatPerBar / timeSig.beatUnit;
-                int ticksPerLine = snapUnit;
-                if (ticksPerBeat < snapUnit) {
-                    ticksPerLine = ticksPerBeat;
-                } else if (ticksPerBeat % snapUnit != 0) {
-                    if (ticksPerBeat > minLineTick) {
-                        ticksPerLine = ticksPerBeat;
-                    } else {
-                        ticksPerLine = nextBarTick - barTick;
-                    }
+                if (x >= -1) {
+                    context.DrawLine(penBar, new Point(x, -0.5), new Point(x, bottom));
                 }
-                if (nextBarTick > leftTick) {
-                    for (int tick = barTick + ticksPerLine; tick < nextBarTick; tick += ticksPerLine) {
-                        _snapScratch.Add(tick);
-                        project.timeAxis.TickPosToBarBeat(tick, out int snapBar, out int snapBeat, out int snapRemainingTicks);
-                        var pen = snapRemainingTicks != 0 ? penDanshed : penBeatUnit;
-                        x = Math.Round(tick * TickWidth - pixelOffset) + 0.5;
-                        context.DrawLine(pen, new Point(x, subLineY), new Point(x, Bounds.Height + 0.5f));
+                // Only a whole number of subdivisions fits. Read beat length from the
+                // same axis segment, without allocating a time signature per bar.
+                int nextBarTick = axis.BarBeatToTickPos(bar + 1, 0);
+                if (nextBarTick <= barTick) return;
+                int ticksPerBar = nextBarTick - barTick;
+                if (ticksPerBar > snapUnit && ticksPerBar % snapUnit == 0 && nextBarTick > leftTick) {
+                    int ticksPerBeat = axis.BarBeatToTickPos(bar, 1) - barTick;
+                    for (int tick = barTick + snapUnit; tick < nextBarTick; tick += snapUnit) {
+                        // Snapping needs the complete boundary bars, drawing does not.
+                        ticks?.Add(tick);
+                        x = Math.Round(tick * tickWidth - pixelOffset) + 0.5;
+                        if (x < -1 || x > width + 1) continue;
+                        var pen = (tick - barTick) % ticksPerBeat != 0 ? penDanshed : penBeatUnit;
+                        context.DrawLine(pen, new Point(x, subLineY), new Point(x, bottom));
                     }
                 }
                 barTick = nextBarTick;
                 bar++;
             }
-            _snapScratch.Add(barTick);
-            ReplaceSnapTicks(_snapScratch);
+            if (ticks != null) {
+                ticks.Add(barTick);
+                ReplaceSnapTicks(ticks);
+            }
 
             if (showBar) {
-                foreach (var tempo in project.tempos) {
-                    double x = Math.Round(tempo.position * TickWidth - pixelOffset) + 0.5;
+                double labelStart = leftTick - labelMargin / tickWidth;
+                double labelEnd = rightTick + 1 / tickWidth;
+                int firstTempo = FirstMarker(project.tempos, labelStart, static t => t.position);
+                for (int i = firstTempo; i < project.tempos.Count; i++) {
+                    var tempo = project.tempos[i];
+                    if (tempo.position > labelEnd) break;
+                    double x = Math.Round(tempo.position * tickWidth - pixelOffset) + 0.5;
                     context.DrawLine(penDanshed, new Point(x, 0), new Point(x, 24));
                     var textLayout = TextLayoutCache.Get(tempo.bpm.ToString("#0.00"), ThemeManager.BarNumberBrush, 10);
                     using (var state = context.PushTransform(Matrix.CreateTranslation(x + 3, 0))) {
@@ -230,16 +236,32 @@ namespace OpenUtau.App.Controls {
                     }
                 }
 
-                foreach (var timeSig in project.timeSignatures) {
-                    int tick = project.timeAxis.BarBeatToTickPos(timeSig.barPosition, 0);
+                axis.TickPosToBarBeat(Math.Max(0, (int)Math.Floor(labelStart)), out int firstBar, out _, out _);
+                int firstSignature = FirstMarker(project.timeSignatures, firstBar, static s => s.barPosition);
+                for (int i = firstSignature; i < project.timeSignatures.Count; i++) {
+                    var timeSig = project.timeSignatures[i];
+                    if (timeSig.barPosition >= bar) break;
+                    int tick = axis.BarBeatToTickPos(timeSig.barPosition, 0);
+                    if (tick < labelStart) continue;
                     var barTextLayout = TextLayoutCache.Get((timeSig.barPosition + 1).ToString(), ThemeManager.BarNumberBrush, 10);
-                    double x = Math.Round(tick * TickWidth - pixelOffset) + 0.5 + barTextLayout.Width + 4;
+                    double x = Math.Round(tick * tickWidth - pixelOffset) + 0.5 + barTextLayout.Width + 4;
                     var textLayout = TextLayoutCache.Get($"{timeSig.beatPerBar}/{timeSig.beatUnit}", ThemeManager.BarNumberBrush, 10);
                     using (var state = context.PushTransform(Matrix.CreateTranslation(x + 3, 10))) {
                         textLayout.Draw(context, new Point());
                     }
                 }
             }
+        }
+
+        // Project validation orders tempo and signature markers by position.
+        internal static int FirstMarker<T>(List<T> markers, double start, Func<T, int> position) {
+            int lo = 0, hi = markers.Count;
+            while (lo < hi) {
+                int mid = lo + ((hi - lo) >> 1);
+                if (position(markers[mid]) < start) lo = mid + 1;
+                else hi = mid;
+            }
+            return lo;
         }
 
         /// <summary>
@@ -262,6 +284,10 @@ namespace OpenUtau.App.Controls {
                 if (same) {
                     return;
                 }
+            }
+            if (target is ObservableCollectionExtended<int> extended) {
+                extended.Load(source);
+                return;
             }
             target.Clear();
             for (int i = 0; i < source.Count; i++) {

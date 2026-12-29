@@ -75,7 +75,11 @@ namespace OpenUtau.Core.Util {
                 }
 
                 try {
-                    proc.WaitForExit();
+                    if (exited) {
+                        proc.WaitForExit();
+                    } else if (!proc.WaitForExit(5000)) {
+                        logger.Warning($"ProcessRunner >>> [thread-{threadId}] Process did not exit after kill.");
+                    }
                 } catch { /* process already disposed/exited */ }
 
                 stdoutDone.Wait(TimeSpan.FromSeconds(5));

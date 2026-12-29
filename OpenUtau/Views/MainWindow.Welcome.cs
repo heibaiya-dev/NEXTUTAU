@@ -1,7 +1,9 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using OpenUtau.App.Performance;
 using OpenUtau.Core;
 using OpenUtau.Core.Util;
 using Serilog;
@@ -10,12 +12,28 @@ namespace OpenUtau.App.Views {
     public partial class MainWindow {
         const string CanaryV5Notice = "将暂时移除接入野狗 API 的大模型服务，已有充值不影响，余额用完后将无法再次使用，正在与模型提供方协商";
         bool showingGuide;
+        bool showingStartupNotices;
+        Task? guideTask;
 
-        /// <summary>更新到新版本后先弹出公告，再按需显示首次使用教程。</summary>
+        /// <summary>更新到新版本后先弹出公告，再按需显示首次使用教程和性能选择。</summary>
         internal void ShowStartupNotices() {
+            if (showingStartupNotices) return;
+            showingStartupNotices = true;
             Dispatcher.UIThread.Post(async () => {
-                await ShowUpdateNoticeAsync();
-                ShowFirstRunGuide();
+                try {
+                    if (!CanShowStartupNotices()) return;
+                    await ShowUpdateNoticeAsync();
+                    if (!CanShowStartupNotices()) return;
+                    if (Preferences.Default.WelcomeGuideCompleted) {
+                        await PerformancePickerCoordinator.ShowIfNeededAsync(this);
+                    } else {
+                        await ShowFirstRunGuideAsync();
+                    }
+                } catch (Exception error) {
+                    Log.Error(error, "Could not show startup performance setup");
+                } finally {
+                    showingStartupNotices = false;
+                }
             }, DispatcherPriority.Background);
         }
 
@@ -31,11 +49,15 @@ namespace OpenUtau.App.Views {
         }
 
         internal void ShowFirstRunGuide() {
-            // A recovery or a project opened from the file manager takes priority.
-            if (Preferences.Default.WelcomeGuideCompleted || viewModel.HasRecovery || viewModel.Page != 0) return;
-            Dispatcher.UIThread.Post(async () => {
-                if (IsVisible && viewModel.Page == 0 && !viewModel.HasRecovery) await ShowGuideAsync();
-            }, DispatcherPriority.Background);
+            Dispatcher.UIThread.Post(() => _ = ShowFirstRunGuideAsync(), DispatcherPriority.Background);
+        }
+
+        // Recovery and projects opened from the file manager take priority over first-run dialogs.
+        bool CanShowStartupNotices() => IsVisible && viewModel.Page == 0 && !viewModel.HasRecovery &&
+            !OwnedWindows.Any(window => window.IsVisible);
+
+        async Task ShowFirstRunGuideAsync() {
+            if (!Preferences.Default.WelcomeGuideCompleted && CanShowStartupNotices()) await ShowGuideAsync();
         }
 
         async void OnWelcomeGuide(object? sender, RoutedEventArgs args) => await ShowGuideAsync();
@@ -45,6 +67,20 @@ namespace OpenUtau.App.Views {
         }
 
         async Task ShowGuideAsync(bool resourcesOnly = false) {
+            if (guideTask != null) {
+                await guideTask;
+                return;
+            }
+            var current = ShowGuideCoreAsync(resourcesOnly);
+            guideTask = current;
+            try {
+                await current;
+            } finally {
+                if (ReferenceEquals(guideTask, current)) guideTask = null;
+            }
+        }
+
+        async Task ShowGuideCoreAsync(bool resourcesOnly) {
             if (showingGuide) return;
             showingGuide = true;
             try {
@@ -64,6 +100,7 @@ namespace OpenUtau.App.Views {
                 if (!resourcesOnly && !Preferences.Default.WelcomeGuideCompleted) {
                     Preferences.Default.WelcomeGuideCompleted = true;
                     Preferences.Save();
+                    StartHotfixChecks(firstRun: true);
                 }
             } catch (Exception e) {
                 Log.Error(e, "Could not show the getting started guide");

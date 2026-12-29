@@ -453,6 +453,7 @@ namespace OpenUtau.Core.Ustx {
             long generation = ++phraseGeneration;
             var source = Pipeline.PhraseSource.FromPart(project, track, this, generation);
             if (source == null) {
+                Pipeline.DocumentSnapshotStore.Inst.RemovePart(Id);
                 lock (this) {
                     phraseAppliedGeneration = generation;
                     renderPhrases.Clear();
@@ -492,7 +493,7 @@ namespace OpenUtau.Core.Ustx {
         internal void ApplyPhraseSourceResult(Pipeline.PhraseSource source, RenderPhrase[] phrases) {
             bool applied;
             lock (this) {
-                applied = source.Generation > phraseAppliedGeneration;
+                applied = source.Generation == phraseGeneration && source.Generation > phraseAppliedGeneration;
                 if (applied) {
                     phraseAppliedGeneration = source.Generation;
                     renderPhrases.Clear();
@@ -524,9 +525,11 @@ namespace OpenUtau.Core.Ustx {
             return phraseGate.WaitFor(phraseGeneration, timeout);
         }
 
-        internal void SetPhonemizerResponse(PhonemizerResponse response) {
+        internal bool SetPhonemizerResponse(PhonemizerResponse response) {
             lock (this) {
+                if (response.timestamp != notesTimestamp) return false;
                 phonemizerResponse = response;
+                return true;
             }
         }
 

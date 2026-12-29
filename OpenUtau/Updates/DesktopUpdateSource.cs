@@ -14,12 +14,12 @@ using Velopack.Sources;
 namespace OpenUtau.App.Updates {
     /// <summary>Only the package transfer uses mirrors. Both the release catalog and
     /// the channel's package filenames, sizes and hashes come from the repository.</summary>
-    internal sealed class DesktopUpdateSource(HttpClient http, IReadOnlyList<ReleaseFile> files,
+    internal class DesktopUpdateSource(HttpClient http, IReadOnlyList<ReleaseFile> files,
             CancellationToken checking) : IUpdateSource {
         readonly Dictionary<string, Uri> packages = new(StringComparer.OrdinalIgnoreCase);
         internal Action<string> SelectedHost { get; set; } = _ => { };
 
-        public async Task<VelopackAssetFeed> GetReleaseFeed(IVelopackLogger logger, string? appId,
+        public virtual async Task<VelopackAssetFeed> GetReleaseFeed(IVelopackLogger logger, string? appId,
                 string channel, Guid? stagingId, VelopackAsset? latestLocalRelease) {
             var feeds = files.Where(f => f.FileName == $"releases.{channel}.json").Take(3).ToList();
             var available = new List<VelopackAsset>();
@@ -44,7 +44,7 @@ namespace OpenUtau.App.Updates {
             return new VelopackAssetFeed { Assets = available.ToArray() };
         }
 
-        public Task DownloadReleaseEntry(IVelopackLogger logger, VelopackAsset releaseEntry, string localFile,
+        public virtual Task DownloadReleaseEntry(IVelopackLogger logger, VelopackAsset releaseEntry, string localFile,
                 Action<int> progress, CancellationToken cancelToken) =>
             new FastMirrorDownload(http).DownloadAsync(packages[releaseEntry.FileName], localFile,
                 releaseEntry.Size, releaseEntry.SHA256, progress, SelectedHost, cancelToken);
@@ -55,7 +55,7 @@ namespace OpenUtau.App.Updates {
             var suffix = "-" + rid + "-Setup.exe";
             if (!name.StartsWith("NEXTUTAU-", StringComparison.Ordinal) || !name.EndsWith(suffix, StringComparison.Ordinal)) return null;
             var match = Regex.Match(name[9..^suffix.Length],
-                @"\A(?<year>[1-9]\d)\.(?<major>0|[1-9]\d{0,2})(?:\.(?<tail>0|[1-9]\d{0,2})){0,3}(?:(?:-(?<brand>[A-Za-z][A-Za-z0-9]{0,31}))?-(?<type>Alpha|Beta|Canary|Snapshot)V(?<n>[1-9]\d{0,8})(?:\.(?<fix>[1-9]\d{0,8}))?)?\z",
+                @"\A(?<year>[1-9]\d)\.(?<major>0|[1-9]\d{0,2})(?:\.(?<tail>0|[1-9]\d{0,2})){0,3}(?:(?:-(?<brand>[A-Za-z][A-Za-z0-9]{0,31}))?-(?<type>Alpha|Beta|Canary|Snapshot)V(?<n>[1-9]\d{0,8})(?:\.(?<fix>[1-9]\d{0,8}))?(?:-?(?<variant>Fast|Flash|LTSC))?)?\z",
                 RegexOptions.CultureInvariant);
             if (!match.Success || (!preview && match.Groups["type"].Success)) return null;
             var tail = match.Groups["tail"].Captures.Select(c => c.Value.PadLeft(3,'0'));
@@ -65,6 +65,7 @@ namespace OpenUtau.App.Updates {
                 version += "-" + match.Groups["type"].Value.ToLowerInvariant() + "." + match.Groups["n"].Value;
                 if (match.Groups["brand"].Success) version += "." + match.Groups["brand"].Value.ToLowerInvariant();
                 if (match.Groups["fix"].Success) version += "." + match.Groups["fix"].Value;
+                if (match.Groups["variant"].Success) version += "." + match.Groups["variant"].Value.ToLowerInvariant();
             }
             return SemanticVersion.TryParse(version, out var parsed) ? parsed : null;
         }

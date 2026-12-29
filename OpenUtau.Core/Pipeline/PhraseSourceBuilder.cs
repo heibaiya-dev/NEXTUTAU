@@ -127,35 +127,42 @@ namespace OpenUtau.Core.Pipeline {
             }
         }
 
-        private (PhraseSource Source, UVoicePart Part, RenderPhrase[] Phrases)? Build(Request request) {
+        private (PhraseSource Source, UVoicePart Part, RenderPhrase[] Phrases) Build(Request request) {
             try {
                 var phrases = request.Source.BuildPhrases();
                 return (request.Source, request.Part, phrases);
             } catch (Exception e) {
                 Log.Error(e, "Failed to build phrase source {part}", request.Source.PartId);
-                return null;
+                // 与同步构建一致，结束本轮等待，不能继续播放上次成功的乐句。
+                return (request.Source, request.Part, []);
             }
         }
 
-        private void SendResult((PhraseSource Source, UVoicePart Part, RenderPhrase[] Phrases)? result) {
+        private void SendResult((PhraseSource Source, UVoicePart Part, RenderPhrase[] Phrases) result) {
             Task.Factory.StartNew(_ => {
-                if (result == null) {
-                    return;
-                }
-                var (source, part, phrases) = result.Value;
+                var (source, part, phrases) = result;
                 if (DocManager.Inst.Project?.parts.Contains(part) != true) {
+                    part.phraseGate.MarkCompleted(source.Generation);
                     return;
                 }
                 part.ApplyPhraseSourceResult(source, phrases);
             }, null, CancellationToken.None, TaskCreationOptions.None, mainScheduler);
         }
 
-        /// <summary>Waits for the worker to drain; used by tests.</summary>
+        /// <summary>Stops the worker without making application shutdown wait indefinitely.</summary>
         public void Dispose() {
+            if (shutdown.IsCancellationRequested) {
+                return;
+            }
             shutdown.Cancel();
             requests.CompleteAdding();
             if (Current == this) {
                 Current = null;
+            }
+            if (thread.Join(TimeSpan.FromSeconds(2))) {
+                requests.Dispose();
+            } else {
+                Log.Warning("Phrase source worker did not stop before shutdown.");
             }
         }
     }

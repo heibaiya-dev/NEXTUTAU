@@ -116,8 +116,12 @@ namespace OpenUtau.App.Controls {
         Dictionary<UPart, PartControl> partControls = new Dictionary<UPart, PartControl>();
 
         readonly PianoRollViewportIndicator viewportIndicator;
+        PartControl[]? drawOrder;
+
+        internal void InvalidateDrawOrder() => drawOrder = null;
 
         public PartsCanvas() {
+            Children.CollectionChanged += (_, _) => InvalidateDrawOrder();
             viewportIndicator = new PianoRollViewportIndicator(this);
             Children.Add(viewportIndicator);
             // Parts move and resize through layout, which moves the piano roll's view with its part.
@@ -185,11 +189,8 @@ namespace OpenUtau.App.Controls {
         /// The part controls in the order they are drawn: by z-index, which puts selected parts on
         /// top, then in the order they were added. A later one covers an earlier one.
         /// </summary>
-        internal IEnumerable<PartControl> PartsInDrawnOrder() => Children.OfType<PartControl>()
-            .Select((control, index) => (control, index))
-            .OrderBy(p => p.control.ZIndex)
-            .ThenBy(p => p.index)
-            .Select(p => p.control);
+        internal IEnumerable<PartControl> PartsInDrawnOrder() => drawOrder ??=
+            Children.OfType<PartControl>().OrderBy(control => control.ZIndex).ToArray();
 
         /// <summary>The parts drawn under a part that overlap it, bottom first.</summary>
         internal IEnumerable<PartControl> PartsUnder(PartControl top) {
@@ -283,22 +284,12 @@ namespace OpenUtau.App.Controls {
         }
 
         public void HandlePhraseRenderStateEvent(UVoicePart part, RenderPhrase phrase, bool rendered) {
-            foreach (var control in partControls) {
-                if (control.Key.Equals(part)) {
-                    control.Value.UpdateRenderStatus(phrase, rendered);
-                    return;
-                }
-            }
+            if (partControls.TryGetValue(part, out var control)) control.UpdateRenderStatus(phrase, rendered);
         }
 
         public void HandleRebuildPhraseBlocksEvent(UVoicePart part) {
-            foreach (var control in partControls) {
-                if (control.Key.Equals(part)) {
-                    if (control.Value.RebuildPhraseBlocks(part)) {
-                        control.Value.Redraw();
-                    }
-                    return;
-                }
+            if (partControls.TryGetValue(part, out var control) && control.RebuildPhraseBlocks(part)) {
+                control.Redraw();
             }
         }
 

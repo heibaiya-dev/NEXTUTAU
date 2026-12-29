@@ -61,8 +61,11 @@ namespace OpenUtau.Classic.Hifisampler {
             return ComputeFrames(y, frames, sourceFrames, keyShifts, 0);
         }
 
+        internal float[][] ComputeNeutral(float[] y, int[] sourceFrames, float scale) =>
+            ComputeFrames(y, sourceFrames.Length, sourceFrames, null, 0, scale);
+
         /// <summary>只分析插值涉及的原始帧，保留整段音频的镜像边界。每帧算完频谱就投影到梅尔频带。</summary>
-        float[][] ComputeFrames(float[] y, int frames, int[]? sourceFrames, double[]? keyShifts, double shift) {
+        float[][] ComputeFrames(float[] y, int frames, int[]? sourceFrames, double[]? keyShifts, double shift, float scale = 1f) {
             int size = nfft / 2 + 1;
             var basis = HifiMelBasis.Get(sampleRate, nfft, nMels, fmin, fmax);
             var mel = new float[frames][];
@@ -76,7 +79,7 @@ namespace OpenUtau.Classic.Hifisampler {
                 // Frame m of the reflect-padded signal, in the unpadded signal's samples.
                 int start = m * hopLength - (winSizeNew - hopLength) / 2;
                 double binScale = keyShift != 0 ? (double)winSize / winSizeNew : 1.0;
-                var magnitudes = scratch.Transform(y, start, nfftNew, winSizeNew, binScale);
+                var magnitudes = scratch.Transform(y, start, nfftNew, winSizeNew, binScale, scale);
                 var row = new float[nMels];
                 for (int b = 0; b < row.Length; b++) {
                     var (first, weights) = basis[b];
@@ -90,7 +93,7 @@ namespace OpenUtau.Classic.Hifisampler {
                 mel[index] = row;
             }
 
-            if (frames < 64 || Environment.ProcessorCount == 1) {
+            if (frames < 64 || HifiStft.FrameParallelism.MaxDegreeOfParallelism == 1) {
                 var scratch = new FrameScratch(size);
                 for (int i = 0; i < frames; i++) {
                     Analyze(i, scratch);
@@ -114,7 +117,7 @@ namespace OpenUtau.Classic.Hifisampler {
             int windowSize;
 
             /// <summary>直接从原始采样取窗，每个频点只求一次幅度，保持原来的单精度截断顺序。</summary>
-            public ReadOnlySpan<double> Transform(float[] y, int start, int nfft, int winSize, double binScale) {
+            public ReadOnlySpan<double> Transform(float[] y, int start, int nfft, int winSize, double binScale, float scale) {
                 if (dft == null || dft.Length != nfft || windowSize != winSize) {
                     if (dft == null) {
                         dft = new HifiRealDft(nfft);
@@ -137,7 +140,9 @@ namespace OpenUtau.Classic.Hifisampler {
                 }
                 for (int i = 0; i < nfft; i++) {
                     int j = start + i;
-                    frame[i] = y[(uint)j < (uint)y.Length ? j : HifiArray.ReflectIndex(j, y.Length)] * window[i];
+                    // Same float rounding as scaling the entire source before windowing.
+                    float sample = y[(uint)j < (uint)y.Length ? j : HifiArray.ReflectIndex(j, y.Length)] * scale;
+                    frame[i] = sample * window[i];
                 }
                 dft.Forward(frame.AsSpan(0, nfft), bins);
                 int count = Math.Min(magnitudes.Length, nfft / 2 + 1);  // missing bins are zero-padded

@@ -3,6 +3,7 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Presenters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -182,6 +183,8 @@ namespace OpenUtau.App.Controls {
         }
 
         private void Box_KeyDown(object? sender, KeyEventArgs e) {
+            if (sender is TextBox input && input.GetVisualDescendants().OfType<TextPresenter>()
+                    .Any(p => !string.IsNullOrEmpty(p.PreeditText))) return;
             switch (e.Key) {
                 case Key.Enter:
                     EndEdit(true);
@@ -216,6 +219,11 @@ namespace OpenUtau.App.Controls {
                 default:
                     break;
             }
+        }
+
+        private void Browse_Click(object? sender, RoutedEventArgs e) {
+            viewModel.UpdateSuggestion(browse: true);
+            RestoreInputFocus();
         }
 
         private void Save_Click(object? sender, RoutedEventArgs e) {

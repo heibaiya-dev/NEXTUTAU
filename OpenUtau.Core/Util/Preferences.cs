@@ -102,44 +102,25 @@ namespace OpenUtau.Core.Util {
             Save();
         }
 
-        public static void AddRecentFileIfEnabled(string filePath){
-            //Users can choose adding .ust, .vsqx and .mid files to recent files or not
-            string ext = Path.GetExtension(filePath);
-            switch(ext){
-                case ".ustx":
-                    AddRecentFile(filePath);
-                    break;
-                case ".mid":
-                case ".midi":
-                    if(Preferences.Default.RememberMid){
-                        AddRecentFile(filePath);
-                    }
-                    break;
-                case ".ust":
-                    if(Preferences.Default.RememberUst){
-                        AddRecentFile(filePath);
-                    }
-                    break;
-                case ".vsqx":
-                    if(Preferences.Default.RememberVsqx){
-                        AddRecentFile(filePath);
-                    }
-                    break;
-                default:
-                    break;
-            }
-        }
+        public static bool CanRememberRecentFile(string filePath) =>
+            !string.IsNullOrWhiteSpace(filePath) && !filePath.Contains(PathManager.Inst.TemplatesPath)
+            && (Path.GetExtension(filePath).ToLowerInvariant() switch {
+                ".ustx" => true,
+                ".mid" or ".midi" => Default.RememberMid,
+                ".ust" => Default.RememberUst,
+                ".vsqx" => Default.RememberVsqx,
+                _ => false,
+            });
 
-        private static void AddRecentFile(string filePath) {
-            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) {
+        public static void AddRecentFileIfEnabled(string filePath) {
+            if (!CanRememberRecentFile(filePath) || !File.Exists(filePath)) {
                 return;
             }
+            // Existing entries may be on temporarily disconnected drives or shares.
             var recent = Default.RecentFiles;
-            recent.RemoveAll(f => f == filePath);
-            recent.Insert(0, filePath);
-            recent.RemoveAll(f => string.IsNullOrEmpty(f)
-                || !File.Exists(f)
+            recent.RemoveAll(f => f == filePath || string.IsNullOrWhiteSpace(f)
                 || f.Contains(PathManager.Inst.TemplatesPath));
+            recent.Insert(0, filePath);
             if (recent.Count > 16) {
                 recent.RemoveRange(16, recent.Count - 16);
             }
@@ -220,6 +201,9 @@ namespace OpenUtau.Core.Util {
                     if (Default.DefaultRenderer == "Classic") Default.DefaultRenderer = Renderers.CLASSIC;
                     if (!Renderers.getRendererOptions().Contains(Default.DefaultRenderer)) Default.DefaultRenderer = string.Empty;
                     if (!Onnx.getRunnerOptions().Contains(Default.OnnxRunner)) Default.OnnxRunner = string.Empty;
+                    Default.DiffSingerSteps = DiffSinger.DiffSingerUtils.ClampSteps(Default.DiffSingerSteps);
+                    Default.DiffSingerStepsVariance = DiffSinger.DiffSingerUtils.ClampSteps(Default.DiffSingerStepsVariance);
+                    Default.DiffSingerStepsPitch = DiffSinger.DiffSingerUtils.ClampSteps(Default.DiffSingerStepsPitch);
                     // Stale GPU index (e.g. copied prefs / removed second GPU) must not crash DirectML render.
                     if (Default.OnnxGpu < 0) {
                         Default.OnnxGpu = 0;
@@ -364,7 +348,8 @@ namespace OpenUtau.Core.Util {
             public bool ClearCacheOnQuit = false;
             public bool PreRender = false;
             public bool UseModernPlayhead = true;
-            public int NumRenderThreads = 2;
+            // 新配置按机器分配；已有配置与手动选择的并发数仍优先。
+            public int NumRenderThreads = Math.Clamp(Environment.ProcessorCount / 2, 2, 6);
             public string DefaultRenderer = string.Empty;
             public int WorldlineR = 0;
             public string OnnxRunner = string.Empty;
@@ -421,6 +406,9 @@ namespace OpenUtau.Core.Util {
             public List<string> RecentFiles = new List<string>();
             public string SkipUpdate = string.Empty;
             public bool CheckForUpdatesOnStartup = true;
+            public bool? HotfixesEnabled;
+            public bool HotfixFeatures = true;
+            public bool HotfixBeta;
             public string AdditionalSingerPath = string.Empty;
             public bool InstallToAdditionalSingersPath = true;
             // Independent opt-in. The provider and credentials stay in the shared model catalog.
@@ -486,6 +474,7 @@ namespace OpenUtau.Core.Util {
             public bool ReduceAnimations = false;
             public bool ShowPlaybackNoteHighlight = true;
             public bool ShowPlaybackNoteBounce = false;
+            public bool ShowPlaybackPitchTrail = true;
             /// <summary>When true, piano-roll notes (including rests/triggers) are drawn with a border stroke.</summary>
             public bool ShowNoteBorder = true;
             /// <summary>Stroke thickness in pixels for piano-roll note borders.</summary>

@@ -20,6 +20,12 @@ double WindowPower(int hop);
 std::vector<double> StftPower(const double* y, int length, int hop,
                               int num_frames, int fft_size);
 
+// HnAnalysisF0In's noise fraction, streamed one pair of STFT rows at a time.
+// Unvoiced rows have a fixed ratio and need no Fourier transforms.
+void NoiseRatio(const double* harmonic, const double* noise, int length,
+                int hop, int num_frames, int fft_size, int width,
+                const double* f0, double f0_floor, double* ap);
+
 // In-place moving average over width bins in each row, edges replicated.
 void SmoothFreq(std::vector<double>& power, int bins, int width);
 

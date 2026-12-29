@@ -1,8 +1,8 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
-using NAudio.Wave;
 using OpenUtau.Core;
 using OpenUtau.Core.Render;
 using OpenUtau.Core.Util;
@@ -12,9 +12,6 @@ using System;
 
 namespace OpenUtau.Classic {
     class ExeWavtool : IWavtool {
-        static object tempBatLock = new object();
-
-        readonly StringBuilder sb = new StringBuilder();
         readonly string filePath;
         readonly string name;
         readonly string winePath;
@@ -30,45 +27,70 @@ namespace OpenUtau.Classic {
         }
 
         public float[] Concatenate(List<ResamplerItem> resamplerItems, string tempPath, CancellationTokenSource cancellation) {
-            if (cancellation.IsCancellationRequested) {
-                return null;
-            }
-            //The builtin worldline and Linux/MacOS resamplers can't be
-            //called from bat script, so we need to call it directly from C#
-            foreach(var item in resamplerItems){
-                if(item.resampler.NoWrapperScript && !cancellation.IsCancellationRequested && !File.Exists(item.outputFile)){
-                    lock (Renderers.GetCacheLock(item.outputFile)) {
-                        item.resampler.DoResamplerReturnsFile(item, Log.Logger);
-                    }
-                }
-            }
+            var token = cancellation.Token;
+            token.ThrowIfCancellationRequested();
+            // WriteItem passes the original recording to the wavtool for direct phones.
+            // Do not synthesize an unused (possibly silent) cache entry for them.
+            ClassicRenderer.PrepareResamples(resamplerItems.Where(item => !item.phone.direct && item.resampler.NoWrapperScript), token);
             PrepareHelper();
-            string batPath = Path.Combine(PathManager.Inst.CachePath, "temp.bat");
-            lock (tempBatLock) {
-                using (var stream = File.Open(batPath, FileMode.Create)) {
-                    UTF8Encoding noBomEncoding = new UTF8Encoding(false);
-                    using (var writer = new StreamWriter(stream, OS.IsWindows() ? osEncoding : noBomEncoding)) {
-                        WriteSetUp(writer, resamplerItems, tempPath);
-                        for (var i = 0; i < resamplerItems.Count; i++) {
-                            WriteItem(writer, resamplerItems[i], i, resamplerItems.Count);
-                        }
-                        WriteTearDown(writer);
+            // A unique script lets independent phrases overlap without changing the batch
+            // protocol or the ordering of calls that append to a given phrase's WAV.
+            string batPath = Path.Combine(PathManager.Inst.CachePath, $"temp-{Guid.NewGuid():N}.bat");
+            var pending = new List<(object Gate, string? Output)>();
+            try {
+                using (var stream = File.Open(batPath, FileMode.CreateNew)) {
+                    using var writer = new StreamWriter(stream, OS.IsWindows() ? osEncoding : new UTF8Encoding(false));
+                    WriteSetUp(writer, resamplerItems, tempPath);
+                    for (int i = 0; i < resamplerItems.Count; i++) {
+                        token.ThrowIfCancellationRequested();
+                        WriteItem(writer, resamplerItems[i], i, resamplerItems.Count);
+                    }
+                    WriteTearDown(writer);
+                }
+                // temp_helper.bat checks for an existing resample before launching its
+                // producer. Wait for in-flight writes and reserve misses in a fixed order
+                // so overlapping batches cannot deadlock or race SharpWavtool readers.
+                var requests = resamplerItems.Where(item => !item.phone.direct && !item.resampler.NoWrapperScript)
+                    .DistinctBy(item => item.outputFile).OrderBy(item => item.outputFile, StringComparer.Ordinal);
+                var sources = new SortedSet<string>(StringComparer.Ordinal);
+                foreach (var item in requests) {
+                    var gate = Renderers.GetCacheLock(item.outputFile);
+                    while (!Monitor.TryEnter(gate, 50)) token.ThrowIfCancellationRequested();
+                    if (File.Exists(item.outputFile)) {
+                        Monitor.Exit(gate);
+                    } else {
+                        pending.Add((gate, item.outputFile));
+                        sources.Add(item.inputTemp);
                     }
                 }
-
+                // As in ClassicRenderer.ResampleToFile, reserve shared sidecars only
+                // after all outputs. No further work is queued while holding these locks.
+                foreach (string path in sources) {
+                    var gate = Renderers.GetCacheLock(path);
+                    while (!Monitor.TryEnter(gate, 50)) token.ThrowIfCancellationRequested();
+                    pending.Add((gate, null));
+                }
+                token.ThrowIfCancellationRequested();
                 if (useWine) {
                     WineRunner.Run(winePath, batPath, "", Log.Logger, workDir: PathManager.Inst.CachePath, timeoutMs: 5 * 60 * 1000);
                 } else {
                     ProcessRunner.Run(batPath, "", Log.Logger, workDir: PathManager.Inst.CachePath, timeoutMs: 5 * 60 * 1000);
                 }
-
-            }
-            if (string.IsNullOrEmpty(tempPath) || File.Exists(tempPath)) {
-                using (var wavStream = Core.Format.Wave.OpenFile(tempPath)) {
-                    return Core.Format.Wave.GetMonoSamples(wavStream);
+                foreach (var entry in pending) {
+                    if (entry.Output != null && !File.Exists(entry.Output)) {
+                        throw new ResamplerFailedException($"Batch resampler did not produce {entry.Output}.");
+                    }
+                }
+            } finally {
+                for (int i = pending.Count - 1; i >= 0; i--) Monitor.Exit(pending[i].Gate);
+                try {
+                    File.Delete(batPath);
+                } catch (Exception e) {
+                    Log.Warning(e, "Failed to remove wavtool script {Path}", batPath);
                 }
             }
-            return new float[0];
+            using var wavStream = Core.Format.Wave.OpenFile(tempPath);
+            return Core.Format.Wave.GetMonoSamples(wavStream);
         }
 
         void PrepareHelper() {
@@ -121,7 +143,7 @@ namespace OpenUtau.Classic {
             writer.WriteLine($"@set params={item.volume} {item.modulation} !{item.tempo:G999} {Base64.Base64EncodeInt12(item.pitches)}");
             // fixed the commandline vulnerabilities that also exists in og utau
             writer.WriteLine($"@set flag=\"{EscapeFlags(item.GetFlagsString())}\"");
-            writer.WriteLine($"@set env={GetEnvelope(item)}");
+            writer.WriteLine($"@set env={item.GetWavtoolEnvelope()}");
             writer.WriteLine($"@set stp={item.skipOver}");
             writer.WriteLine($"@set vel={item.velocity}");
             string relOutputFile = Path.GetRelativePath(PathManager.Inst.CachePath, item.outputFile);
@@ -165,23 +187,6 @@ namespace OpenUtau.Classic {
                 flag = flag.Substring(7);
             }
             return flag;
-        }
-
-        string GetEnvelope(ResamplerItem item) {
-            var env = item.phone.envelope;
-            sb.Clear()
-                .Append(env[0].X - env[0].X).Append(' ')
-                .Append(env[1].X - env[0].X).Append(' ')
-                .Append(env[4].X - env[3].X).Append(' ')
-                .Append(env[0].Y).Append(' ')
-                .Append(env[1].Y).Append(' ')
-                .Append(env[3].Y).Append(' ')
-                .Append(env[4].Y).Append(' ')
-                .Append(item.overlap).Append(' ')
-                .Append(env[4].X - env[4].X).Append(' ')
-                .Append(env[2].X - env[1].X).Append(' ')
-                .Append(env[2].Y);
-            return sb.ToString();
         }
 
         void WriteTearDown(StreamWriter writer) {

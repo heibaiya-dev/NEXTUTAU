@@ -36,10 +36,8 @@ namespace OpenUtau.Core.Editing {
                 return;
             }
             docManager.StartUndoGroup("command.batch.note", true);
-            foreach (var note in toAdd) {
-                note.lyric = lyric;
-                docManager.ExecuteCmd(new AddNoteCommand(part, note));
-            }
+            foreach (var note in toAdd) note.lyric = lyric;
+            docManager.ExecuteCmd(new AddNoteCommand(part, toAdd));
             docManager.EndUndoGroup();
         }
     }
@@ -67,10 +65,7 @@ namespace OpenUtau.Core.Editing {
                 return;
             }
             docManager.StartUndoGroup("command.batch.note", true);
-            foreach (var note in toRemove) {
-                note.lyric = lyric;
-                docManager.ExecuteCmd(new RemoveNoteCommand(part, note));
-            }
+            docManager.ExecuteCmd(new RemoveNoteCommand(part, toRemove));
             docManager.EndUndoGroup();
         }
     }
@@ -112,10 +107,8 @@ namespace OpenUtau.Core.Editing {
                 return;
             }
             docManager.StartUndoGroup("command.batch.note", true);
-            foreach (var note in toAdd) {
-                note.lyric = lyric;
-                docManager.ExecuteCmd(new AddNoteCommand(part, note));
-            }
+            foreach (var note in toAdd) note.lyric = lyric;
+            docManager.ExecuteCmd(new AddNoteCommand(part, toAdd));
             docManager.EndUndoGroup();
         }
     }
@@ -133,10 +126,9 @@ namespace OpenUtau.Core.Editing {
 
         public void Run(UProject project, UVoicePart part, List<UNote> selectedNotes, DocManager docManager) {
             var notes = selectedNotes.Count > 0 ? selectedNotes : part.notes.ToList();
+            if (notes.Count == 0) return;
             docManager.StartUndoGroup("command.batch.note", true);
-            foreach (var note in notes) {
-                docManager.ExecuteCmd(new MoveNoteCommand(part, note, 0, deltaNoteNum));
-            }
+            docManager.ExecuteCmd(new MoveNoteCommand(part, notes, 0, deltaNoteNum));
             docManager.EndUndoGroup();
         }
     }
@@ -210,7 +202,7 @@ namespace OpenUtau.Core.Editing {
             if (notes.Count == 0) {
                 return;
             }
-            docManager.StartUndoGroup("command.batch.note");
+            docManager.StartUndoGroup("command.batch.note", deferValidate: true);
             var currentNote = notes[0];
             foreach (var note in notes.Skip(1)) {
                 if (note.position == currentNote.position) {
@@ -286,12 +278,10 @@ namespace OpenUtau.Core.Editing {
         }
 
         public void Run(UProject project, UVoicePart part, List<UNote> selectedNotes, DocManager docManager) {
+            if (selectedNotes.Count == 0) return;
             var pinyinResult = BaseChinesePhonemizer.Romanize(selectedNotes.Select(note => note.lyric));
             docManager.StartUndoGroup("command.batch.lyric", true);
-            foreach (var t in Enumerable.Zip(selectedNotes, pinyinResult,
-                (note, pinyin) => Tuple.Create(note, pinyin))) {
-                docManager.ExecuteCmd(new ChangeNoteLyricCommand(part, t.Item1, t.Item2));
-            }
+            docManager.ExecuteCmd(new ChangeNoteLyricCommand(part, selectedNotes.ToArray(), pinyinResult));
             docManager.EndUndoGroup();
         }
     }

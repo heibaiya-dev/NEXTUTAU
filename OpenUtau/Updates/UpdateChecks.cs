@@ -36,7 +36,7 @@ namespace OpenUtau.App.Updates {
     }
 
     internal static class UpdateChecks {
-        static readonly HttpClient metadata = CreateClient(false);
+        internal static readonly HttpClient Metadata = CreateClient(false);
         internal static readonly HttpClient Packages = CreateClient(true);
         static HttpClient CreateClient(bool redirect) {
             var client = new HttpClient(new SocketsHttpHandler {
@@ -54,7 +54,7 @@ namespace OpenUtau.App.Updates {
             bool preview = AppReleaseVersion.IsPrerelease || Preferences.Default.Beta;
             var rid = OS.GetUpdaterRid();
             var channel = preview ? rid + "-beta" : rid;
-            var files = await new ReleaseCatalog(metadata).ListAsync(preview, timeout.Token).ConfigureAwait(false);
+            var files = await new ReleaseCatalog(Metadata).ListAsync(preview, timeout.Token).ConfigureAwait(false);
             Serilog.Log.Information("NEXTUTAU update check received {Count} release files for {Channel}.", files.Count, channel);
             var source = new DesktopUpdateSource(Packages, files, timeout.Token);
             var current = SemanticVersion.Parse(AppReleaseVersion.PackageVersion);

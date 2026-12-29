@@ -13,6 +13,19 @@ namespace OpenUtau.Classic.Hifisampler {
             new HifiNoteTiming(new HifiSamplerConfig(), melFrames, velocity, 100, 50, -300, 500, loop);
 
         [Fact]
+        public void CopyNoteKeepsOnlyTheRequestedSamplesInIndependentStorage() {
+            float[] source = [0, 1, 2, 3, 4];
+            var output = new Microsoft.ML.OnnxRuntime.Tensors.DenseTensor<float>(source, [1, 1, 5]);
+            var note = HifiVocoder.CopyNote(output, 1, 4);
+            Assert.Equal(new float[] { 1, 2, 3 }, note);
+            note[0] = -1;
+            Assert.Equal(1f, source[1]);
+            Assert.Equal(new float[] { 3, 4 }, HifiVocoder.CopyNote(output, 3, 50));
+            Assert.Empty(HifiVocoder.CopyNote(output, 7, 50));
+            Assert.Empty(HifiVocoder.CopyNote(output, 2, 1));
+        }
+
+        [Fact]
         public void StretchTiming() {
             var t = Timing(loop: false);
             Assert.Equal(1.0, t.Vel);

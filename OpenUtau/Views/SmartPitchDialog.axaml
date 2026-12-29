@@ -60,7 +60,9 @@
         </Grid>
         <TextBlock Classes="caption" Text="{DynamicResource smartpitch.take.hint}"/>
       </StackPanel>
+      <TextBlock Name="LiveHint" Classes="caption" IsVisible="False" Text="{DynamicResource livepitch.hint}"/>
       <TextBlock Name="PlaybackHint" Classes="caption" IsVisible="False"/>
+      <TextBlock Name="LocalHint" Classes="caption" IsVisible="False" Text="{DynamicResource smartpitch.model.setup}"/>
       <Border Background="{DynamicResource WorkspaceCardBrush}" CornerRadius="12" Padding="14,11,14,8"
               BorderBrush="{DynamicResource FluentControlStrokeBrush}" BorderThickness="1">
         <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10" RowSpacing="5">
@@ -105,6 +107,13 @@
         <TextBlock Classes="caption" Text="{DynamicResource smarttension.hint}"/>
       </StackPanel>
       <StackPanel Name="PitchControls" Spacing="8">
+      <Grid Name="ModelControls" IsVisible="False" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto">
+        <TextBlock Text="{DynamicResource smartpitch.model.mix}"/>
+        <TextBlock Grid.Column="1" Classes="readout" Text="{Binding #ModelMix.Value, StringFormat={}{0:0}%}"/>
+        <Slider Name="ModelMix" Grid.Row="1" Grid.ColumnSpan="2" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                AutomationProperties.Name="{DynamicResource smartpitch.model.mix}"/>
+        <TextBlock Name="ModelHint" Grid.Row="2" Grid.ColumnSpan="2" Classes="caption"/>
+      </Grid>
       <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
         <TextBlock Text="{DynamicResource smartpitch.expression}"/>
         <TextBlock Grid.Column="1" Classes="readout" Text="{Binding #Strength.Value, StringFormat={}{0:0}%}"/>
@@ -118,14 +127,24 @@
         <TextBlock Grid.Column="3" Classes="readout" Text="{Binding #Vibrato2.Value, StringFormat={}{0:0}}"/>
         <Slider Name="Vibrato2" Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="2" Minimum="-100" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True" AutomationProperties.Name="{DynamicResource smartpitch.vibrato2}"/>
       </Grid>
-      <TextBlock Classes="caption" Text="{DynamicResource smartpitch.vibrato.hint}"/>
+      <Grid ColumnDefinitions="*,Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10">
+        <TextBlock Text="{DynamicResource livepitch.vibrato.start}"/>
+        <TextBlock Grid.Column="1" Classes="readout" Text="{Binding #VibratoStart.Value, StringFormat={}{0:0}%}"/>
+        <Slider Name="VibratoStart" Grid.Row="1" Grid.ColumnSpan="2" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                AutomationProperties.Name="{DynamicResource livepitch.vibrato.start}"/>
+        <TextBlock Grid.Column="2" Text="{DynamicResource livepitch.vibrato.period}"/>
+        <TextBlock Grid.Column="3" Classes="readout" Text="{Binding #VibratoPeriod.Value, StringFormat={}{0:0} ms}"/>
+        <Slider Name="VibratoPeriod" Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="2" Minimum="100" Maximum="240" TickFrequency="1" IsSnapToTickEnabled="True"
+                AutomationProperties.Name="{DynamicResource livepitch.vibrato.period}"/>
+      </Grid>
+      <TextBlock Classes="caption" Text="{DynamicResource livepitch.vibrato.hint}"/>
       <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
         <TextBlock Text="{DynamicResource smartpitch.transition}"/>
         <TextBlock Grid.Column="1" Classes="readout" Text="{Binding #TransitionStrength.Value, StringFormat={}{0:0}}"/>
         <Slider Name="TransitionStrength" Grid.Row="1" Grid.ColumnSpan="2" Minimum="-100" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
                 ToolTip.Tip="{DynamicResource smartpitch.transition.hint}" AutomationProperties.Name="{DynamicResource smartpitch.transition}"/>
       </Grid>
-      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+      <Grid Name="SeedControls" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
         <TextBlock Text="{DynamicResource smartpitch.seed}" VerticalAlignment="Center"/>
         <TextBox Name="Seed" Grid.Column="1" MaxLength="10" AutomationProperties.Name="{DynamicResource smartpitch.seed}"/>
         <Button Name="ShuffleButton" Grid.Column="2" Content="{DynamicResource smartpitch.shuffle}" Click="OnShuffle"/>

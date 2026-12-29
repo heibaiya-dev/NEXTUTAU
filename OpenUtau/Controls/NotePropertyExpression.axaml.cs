@@ -35,9 +35,11 @@ namespace OpenUtau.App.Controls {
         // slider
         void SliderPointerPressed(object? sender, PointerPressedEventArgs args) {
             Log.Debug("Note property slider pressed");
-            if (sender is Control control) {
+            if (sender is Slider control) {
                 var point = args.GetCurrentPoint(control);
-                if (point.Properties.IsLeftButtonPressed) {
+                if (ParameterSliderGesture.TryZero(control, args)) {
+                    SetNumericalExpressions(0f);
+                } else if (point.Properties.IsLeftButtonPressed) {
                     DocManager.Inst.StartUndoGroup("command.property.edit");
                     NotePropertiesViewModel.PanelControlPressed = true;
                 } else if (point.Properties.IsRightButtonPressed) {
@@ -72,13 +74,16 @@ namespace OpenUtau.App.Controls {
             }
         }
 
-        private void SetNumericalExpressions(string? expression) {
+        private void SetNumericalExpressions(object? expression) {
             if (DataContext is NotePropertyExpViewModel viewModel) {
                 DocManager.Inst.StartUndoGroup("command.property.edit");
                 NotePropertiesViewModel.PanelControlPressed = true;
-                viewModel.SetNumericalExpressions(expression);
-                NotePropertiesViewModel.PanelControlPressed = false;
-                DocManager.Inst.EndUndoGroup();
+                try {
+                    viewModel.SetNumericalExpressions(expression);
+                } finally {
+                    NotePropertiesViewModel.PanelControlPressed = false;
+                    DocManager.Inst.EndUndoGroup();
+                }
             }
         }
     }

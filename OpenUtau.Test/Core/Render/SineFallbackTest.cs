@@ -133,6 +133,39 @@ namespace OpenUtau.Core {
             Assert.All(phrases, phrase => Assert.NotSame(SineRenderer.Instance, phrase.renderer));
         }
 
+        [Theory]
+        [InlineData("HELIOS")]
+        [InlineData("missing-renderer")]
+        public void ProjectWithUnavailableRendererStillBuildsPhrasesAcrossRests(string id) {
+            var (project, track, part) = Pipeline.PhraseSourceHashTest.BuildFixture();
+            track.Singer = new MockLoadedSinger();
+            track.RendererSettings = new URenderSettings { renderer = id };
+            track.RendererSettings.Validate(track);
+
+            var phrases = RenderPhrase.FromPart(project, track, part);
+            Assert.Equal(2, phrases.Count);
+            Assert.Equal(Renderers.GetDefaultRenderer(USingerType.Classic), track.RendererSettings.renderer);
+            Assert.All(phrases, phrase => Assert.Same(track.RendererSettings.Renderer, phrase.renderer));
+        }
+
+        [Fact]
+        public void MissingRendererDropsOldPhonemesAndSnapshotUntilTheTrackRecovers() {
+            var (project, track, part) = Pipeline.PhraseSourceHashTest.BuildFixture();
+            var settings = track.RendererSettings;
+            var source = Pipeline.PhraseSource.FromPart(project, track, part, 0);
+            Pipeline.DocumentSnapshotStore.Inst.SetPart(part, source);
+            part.renderPhrases.AddRange(source.BuildPhrases());
+            track.RendererSettings = new URenderSettings();
+            part.Validate(new ValidateOptions { SkipPhonemizer = true, SkipPhoneme = true }, project, track);
+            Assert.Empty(part.renderPhrases);
+            Assert.False(Pipeline.DocumentSnapshotStore.Inst.TryGetPart(part.Id, out _));
+            Assert.True(part.WaitPhraseSource(TimeSpan.Zero));
+            track.RendererSettings = null;
+            Assert.Empty(RenderPhrase.FromPart(project, track, part));
+            track.RendererSettings = settings;
+            Assert.Equal(2, RenderPhrase.FromPart(project, track, part).Count);
+        }
+
         [Fact]
         public void PreferenceOffRemovesSineRenderer() {
             var project = CreateProject(out var track, out var part);

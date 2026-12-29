@@ -31,6 +31,10 @@ namespace OpenUtau.App.Controls {
             set => SetValue(LayoutOrientationProperty, value);
         }
 
+        public bool ShowInlineSettings => LayoutOrientation == Orientation.Horizontal;
+
+        internal Control LiveToggle => ClassicLivePitchToggle;
+
         public PianoRollMainViewToggles() {
             InitializeComponent();
         }

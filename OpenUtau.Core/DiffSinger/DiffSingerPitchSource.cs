@@ -16,15 +16,15 @@ namespace OpenUtau.Core.DiffSinger {
             };
             foreach (var singer in SingerManager.Inst.Singers.Values
                 .OfType<DiffSingerSinger>()
-                .Where(s => s.HasPitchPredictor)
+                .Where(s => s.PitchPredictorAtScan)
                 .OrderBy(s => s.LocalizedName, StringComparer.CurrentCultureIgnoreCase)) {
                 list.Add(new PitchSourceSingerOption(singer.Id, singer.LocalizedName));
             }
             return list;
         }
 
-        internal static DiffSingerSinger? TryResolveConfigured() {
-            string id = Preferences.Default.DiffSingerPitchSourceSingerId ?? string.Empty;
+        internal static DiffSingerSinger? TryResolveConfigured(bool load = true) {
+            string id = Preferences.Default?.DiffSingerPitchSourceSingerId ?? string.Empty;
             if (string.IsNullOrWhiteSpace(id)) {
                 return null;
             }
@@ -32,10 +32,11 @@ namespace OpenUtau.Core.DiffSinger {
                 Log.Warning("Configured DiffSinger pitch source singer \"{Id}\" was not found.", id);
                 return null;
             }
-            if (!ds.HasPitchPredictor) {
+            if (!(load ? ds.HasPitchPredictor : ds.PitchPredictorAtScan)) {
                 Log.Warning("Configured DiffSinger pitch source singer \"{Id}\" has no pitch model.", id);
                 return null;
             }
+            if (!load) return ds;
             try {
                 if (!ds.Loaded) {
                     ds.EnsureLoaded();

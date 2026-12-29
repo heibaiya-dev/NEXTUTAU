@@ -25,11 +25,16 @@
           BorderThickness="1"
           BorderBrush="{DynamicResource WorkspaceCanvasBrush}"
           Background="{DynamicResource SystemControlBackgroundAltHighBrush}">
-    <Grid RowDefinitions="22,Auto,Auto,Auto,Auto" HorizontalAlignment="Stretch">
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" HorizontalAlignment="Stretch">
       <TextBlock Classes="tips" Grid.Row="0" HorizontalAlignment="Left" Text="{DynamicResource tip.lyricbox.prev}" IsVisible="{Binding !IsAliasBox, Mode=OneWay}"/>
       <TextBlock Classes="tips" Grid.Row="0" HorizontalAlignment="Right" Text="{DynamicResource tip.lyricbox.next}" IsVisible="{Binding !IsAliasBox, Mode=OneWay}"/>
-      <TextBlock Classes="tips" Grid.Row="0" HorizontalAlignment="Center" Text="{DynamicResource tip.aliasbox}" IsVisible="{Binding ShowAliasOverrideTip, Mode=OneWay}"/>
-      <TextBlock Classes="tips" Grid.Row="0" HorizontalAlignment="Center" Text="{DynamicResource tip.aliasbox.phoneme}" IsVisible="{Binding ShowPhonemeOverrideTip, Mode=OneWay}"/>
+      <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="4,0,0,4" IsVisible="{Binding IsAliasBox}">
+        <TextBlock Classes="tips" VerticalAlignment="Center" Text="{DynamicResource tip.aliasbox}" IsVisible="{Binding ShowAliasOverrideTip, Mode=OneWay}"/>
+        <TextBlock Classes="tips" VerticalAlignment="Center" Text="{DynamicResource tip.aliasbox.phoneme}" IsVisible="{Binding ShowPhonemeOverrideTip, Mode=OneWay}"/>
+        <Button Name="PART_Browse" Grid.Column="1" Classes="workspacePanelButton" Padding="8,2" MinHeight="24"
+                Content="{DynamicResource tip.aliasbox.browse}" ToolTip.Tip="{DynamicResource tip.aliasbox.search}"
+                Click="Browse_Click"/>
+      </Grid>
       <ac:WorkspacePanelTextBox Name="PART_Box" Grid.Row="1" Classes="workspacePanelTextBox" Margin="0"
                Text="{Binding Text}" Focusable="True"
                GotFocus="Box_GotFocus" KeyDown="Box_KeyDown"/>
@@ -67,10 +72,10 @@
           <ListBox.ItemTemplate>
             <DataTemplate>
               <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center" HorizontalAlignment="Stretch"
-                    ToolTip.Tip="{Binding Source}">
-                <TextBlock Grid.Column="0" VerticalAlignment="Center" IsHitTestVisible="False" Text="{Binding Alias}"/>
+                    ToolTip.Tip="{Binding Alias}">
+                <TextBlock Grid.Column="0" VerticalAlignment="Center" IsHitTestVisible="False" TextWrapping="Wrap" Text="{Binding Alias}"/>
                 <TextBlock Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"
-                           IsHitTestVisible="False" FontSize="10" Text="{Binding Source}"/>
+                           MaxWidth="110" Margin="8,0,0,0" FontSize="10" ToolTip.Tip="{Binding Source}" Text="{Binding Source}"/>
               </Grid>
             </DataTemplate>
           </ListBox.ItemTemplate>

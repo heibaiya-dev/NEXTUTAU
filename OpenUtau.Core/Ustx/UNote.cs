@@ -112,7 +112,7 @@ namespace OpenUtau.Core.Ustx {
             if (track.Singer == null || !track.Singer.Found || !track.Singer.Loaded) {
                 Error |= true;
             }
-            if (pitch.snapFirst) {
+            if (pitch.snapFirst && pitch.data.Count > 0) {
                 if (Prev != null && Prev.End == position) {
                     pitch.data[0].Y = (Prev.AdjustedTone - AdjustedTone) * 10;
                 } else {
@@ -548,6 +548,7 @@ namespace OpenUtau.Core.Ustx {
         }
 
         public double? Sample(UProject project, UPart part, UNote note, double tick) {
+            if (note.pitch.data.Count == 0) return null;
             for (int i = 0; i < note.pitch.data.Count - 1; i++) {
                 var p1 = note.pitch.data[i];
                 int t1 = project.timeAxis.MsPosToTickPos(note.PositionMs + p1.X) - part.position;

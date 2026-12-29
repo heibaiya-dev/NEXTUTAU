@@ -3,6 +3,8 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using NAudio.Flac;
 using NAudio.Vorbis;
 using NAudio.Wave;
@@ -72,17 +74,39 @@ namespace OpenUtau.Core.Format {
         }
 
         /// <summary>Writes a 44.1 kHz mono float buffer as a 16-bit WAV — the renderer cache file format.</summary>
-        public static void WriteMono16Wav(string path, float[] samples) {
+        public static void WriteMono16Wav(string path, float[] samples) => WriteMono16(path, samples, false);
+
+        /// <summary>用于写完立即回读的采样器。把实际写出的 PCM16 原位解码到调用方独占的数组。</summary>
+        internal static void WriteMono16WavAndReadBack(string path, float[] samples) => WriteMono16(path, samples, true);
+
+        static void WriteMono16(string path, float[] samples, bool readBack) {
             using var writer = new WaveFileWriter(path, new WaveFormat(44100, 16, 1));
-            // 固定大小分块写入，不再为整个乐句分配一份 PCM16 副本。
             byte[] pcm = ArrayPool<byte>.Shared.Rent(32 * 1024);
             try {
                 for (int start = 0; start < samples.Length;) {
                     int count = Math.Min(pcm.Length / 2, samples.Length - start);
-                    for (int i = 0; i < count; i++) {
-                        var s = (short)(Math.Clamp(samples[start + i], -1f, 1f) * short.MaxValue);
+                    var block = samples.AsSpan(start, count);
+                    int i = 0;
+                    if (Vector.IsHardwareAccelerated && BitConverter.IsLittleEndian) {
+                        var scale = new Vector<float>(short.MaxValue);
+                        var data = MemoryMarshal.Cast<byte, short>(pcm.AsSpan());
+                        for (; i <= count - Vector<short>.Count; i += Vector<short>.Count) {
+                            var a = new Vector<float>(block[i..]);
+                            var b = new Vector<float>(block[(i + Vector<float>.Count)..]);
+                            var lo = Vector.ConvertToInt32(Vector.Clamp(a, -Vector<float>.One, Vector<float>.One) * scale);
+                            var hi = Vector.ConvertToInt32(Vector.Clamp(b, -Vector<float>.One, Vector<float>.One) * scale);
+                            Vector.Narrow(lo, hi).CopyTo(data[i..]);
+                            if (readBack) {
+                                (Vector.ConvertToSingle(lo) * (1f / 32768)).CopyTo(block[i..]);
+                                (Vector.ConvertToSingle(hi) * (1f / 32768)).CopyTo(block[(i + Vector<float>.Count)..]);
+                            }
+                        }
+                    }
+                    for (; i < count; i++) {
+                        var s = (short)(Math.Clamp(block[i], -1f, 1f) * short.MaxValue);
                         pcm[i * 2] = (byte)s;
                         pcm[i * 2 + 1] = (byte)(s >> 8);
+                        if (readBack) block[i] = s * (1f / 32768);
                     }
                     writer.Write(pcm, 0, count * 2);
                     start += count;
@@ -92,24 +116,88 @@ namespace OpenUtau.Core.Format {
             }
         }
 
+        /// <summary>动态处理前的干声可能超过 0 dBFS。保留浮点峰值，避免缓存命中后出现削波。</summary>
+        internal static void WriteMonoFloatWav(string path, float[] samples) {
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try {
+                using (var writer = new WaveFileWriter(temp, WaveFormat.CreateIeeeFloatWaveFormat(44100, 1))) {
+                    if (BitConverter.IsLittleEndian) {
+                        byte[] block = ArrayPool<byte>.Shared.Rent(64 * 1024);
+                        try {
+                            var bytes = MemoryMarshal.AsBytes(samples.AsSpan());
+                            while (!bytes.IsEmpty) {
+                                int count = Math.Min(bytes.Length, block.Length);
+                                bytes[..count].CopyTo(block);
+                                writer.Write(block, 0, count);
+                                bytes = bytes[count..];
+                            }
+                        } finally {
+                            ArrayPool<byte>.Shared.Return(block);
+                        }
+                    } else {
+                        writer.WriteSamples(samples, 0, samples.Length);
+                    }
+                }
+                File.Move(temp, path, true);
+            } catch {
+                try { File.Delete(temp); } catch (IOException) { }
+                throw;
+            }
+        }
+
+        /// <summary>已知为 WAV 的渲染缓存无需另开一次文件检测格式。</summary>
+        internal static float[] ReadMonoWav(string path) {
+            using var reader = new WaveFileReader(path);
+            return GetMonoSamples(reader);
+        }
+
+        static void DecodePcm16(ReadOnlySpan<short> source, Span<float> dest) {
+            int i = 0;
+            if (Vector.IsHardwareAccelerated) {
+                for (; i <= source.Length - Vector<short>.Count; i += Vector<short>.Count) {
+                    Vector.Widen(new Vector<short>(source[i..]), out var lo, out var hi);
+                    (Vector.ConvertToSingle(lo) * (1f / 32768)).CopyTo(dest[i..]);
+                    (Vector.ConvertToSingle(hi) * (1f / 32768)).CopyTo(dest[(i + Vector<float>.Count)..]);
+                }
+            }
+            for (; i < source.Length; i++) dest[i] = source[i] * (1f / 32768);
+        }
+
         /// <summary>读取渲染用左声道。已知长度的 44.1 kHz WAV 直接解码到结果数组。</summary>
         public static float[] GetMonoSamples(WaveStream stream) {
-            var provider = stream.ToSampleProvider().ToMono(1, 0);
             var format = stream.WaveFormat;
             if (stream is not WaveFileReader || format.SampleRate != 44100 ||
                     format.Encoding is not (WaveFormatEncoding.Pcm or WaveFormatEncoding.IeeeFloat) ||
                     format.Channels is not (1 or 2) || format.BlockAlign <= 0) {
-                return GetSamples(provider);
+                return GetSamples(stream.ToSampleProvider().ToMono(1, 0));
             }
             long remaining = (stream.Length - stream.Position) / format.BlockAlign;
-            if (remaining is < 0 or > 16_777_216) return GetSamples(provider);
+            if (remaining is < 0 or > 16_777_216) return GetSamples(stream.ToSampleProvider().ToMono(1, 0));
             float[] samples = new float[(int)remaining];
             int used = 0;
-            while (used < samples.Length) {
-                // 限制解码器内部临时缓冲区，同时允许一次读取只返回部分数据。
-                int n = provider.Read(samples, used, Math.Min(samples.Length - used, 8192));
-                if (n == 0) break;
-                used += n;
+            bool pcm16 = format.Encoding == WaveFormatEncoding.Pcm && format.BitsPerSample == 16 && format.BlockAlign == 2;
+            bool float32 = format.Encoding == WaveFormatEncoding.IeeeFloat && format.BitsPerSample == 32 && format.BlockAlign == 4;
+            if (BitConverter.IsLittleEndian && format.Channels == 1 && (pcm16 || float32)) {
+                int stride = format.BlockAlign;
+                byte[] pcm = ArrayPool<byte>.Shared.Rent(64 * 1024);
+                try {
+                    while (used < samples.Length) {
+                        int n = stream.Read(pcm, 0, Math.Min((samples.Length - used) * stride, pcm.Length));
+                        if (n < stride) break;
+                        if (float32) Buffer.BlockCopy(pcm, 0, samples, used * stride, n);
+                        else DecodePcm16(MemoryMarshal.Cast<byte, short>(pcm.AsSpan(0, n)), samples.AsSpan(used));
+                        used += n / stride;
+                    }
+                } finally {
+                    ArrayPool<byte>.Shared.Return(pcm);
+                }
+            } else {
+                var provider = stream.ToSampleProvider().ToMono(1, 0);
+                while (used < samples.Length) {
+                    int n = provider.Read(samples, used, Math.Min(samples.Length - used, 8192));
+                    if (n == 0) break;
+                    used += n;
+                }
             }
             if (used != samples.Length) Array.Resize(ref samples, used);
             return samples;

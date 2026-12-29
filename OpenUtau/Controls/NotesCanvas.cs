@@ -292,8 +292,23 @@ namespace OpenUtau.App.Controls {
         private readonly DispatcherTimer hoverTimer;
         private readonly Dictionary<(Color color, byte alpha, int thickness), Pen> glowPens = new();
 
-        private PolylineGeometry polylineGeometry = new PolylineGeometry();
-        private Points points = new Points();
+        private readonly List<Point> points = new();
+
+        private void DrawPitchLine(DrawingContext context, IPen pen) {
+            if (points.Count < 2) return;
+            if (points.Count == 2) {
+                context.DrawLine(pen, points[0], points[1]);
+                return;
+            }
+            // 每次只提交不可变的路径，避免复制点集、监听集合以及在帧之间重用可变几何。
+            var geometry = new StreamGeometry();
+            using (var path = geometry.Open()) {
+                path.BeginFigure(points[0], false);
+                for (int i = 1; i < points.Count; i++) path.LineTo(points[i]);
+                path.EndFigure(false);
+            }
+            context.DrawGeometry(null, pen, geometry);
+        }
 
         private HashSet<UNote> selectedNotes = new HashSet<UNote>();
         private Geometry pointGeometry;
@@ -661,9 +676,15 @@ namespace OpenUtau.App.Controls {
                 DrawBackgroundForHitTest(context);
 
                 void RenderGhostNotes() {
-                    if (!showGhostNotes) {
+                    if (!showGhostNotes || partsOnOtherTracks.Count == 0) {
                         return;
                     }
+                    var batch = new GhostNoteBatch(new Rect(Bounds.Size));
+                    double offset = viewModel.TickOffset, width = viewModel.TickWidth;
+                    double top = ViewConstants.MaxTone - 1 - viewModel.TrackOffset, row = viewModel.TrackHeight;
+                    double inset = 1 + Math.Floor(TrackHeight * 0.25);
+                    double height = Math.Floor(row * 0.5 - 2);
+                    var tracks = DocManager.Inst.Project.tracks;
                     foreach (UPart otherPart in partsOnOtherTracks) {
                         if (otherPart is not UVoicePart otherVoicePart) {
                             continue;
@@ -673,18 +694,19 @@ namespace OpenUtau.App.Controls {
                         if (xOffset + otherVoicePart.Duration <= leftTick || rightTick <= xOffset) {
                             continue;
                         }
-                        var brush = ThemeManager.NeutralAccentBrushSemi;
-                        if (otherVoicePart.trackNo >= 0) {
-                            var track = DocManager.Inst.Project.tracks[otherVoicePart.trackNo];
-                            brush = ThemeManager.GetTrackColor(track.TrackColor).AccentColorLightSemi;
-                        }
+                        var brush = (otherVoicePart.trackNo >= 0 && otherVoicePart.trackNo < tracks.Count
+                            ? ThemeManager.GetTrackColor(tracks[otherVoicePart.trackNo].TrackColor).AccentColorLightSemi
+                            : ThemeManager.NeutralAccentBrushSemi).ToImmutable();
                         foreach (var note in NoteRangeIndex.For(otherVoicePart).Candidates(leftTick - xOffset, rightTick - xOffset)) {
                             if (note.LeftBound + xOffset >= rightTick || note.RightBound + xOffset <= leftTick) {
                                 continue;
                             }
-                            RenderGhostNote(note, viewModel, context, xOffset, brush);
+                            var pos = new Point((xOffset + note.position - offset) * width + 1,
+                                Math.Round((top - note.AdjustedTone) * row + inset));
+                            batch.Add(new Rect(pos, pos + new Vector(note.duration * width - 1, height)), brush);
                         }
                     }
+                    context.Custom(batch);
                 }
 
                 void RenderNoteBodies() {
@@ -954,23 +976,6 @@ namespace OpenUtau.App.Controls {
             }
         }
 
-        private void RenderGhostNote(UNote note, NotesViewModel viewModel, DrawingContext context, int partOffset, IBrush brush) {
-            // REVIEW should ghost note be smaller?
-            double relativeSize = 0.5d;
-            double height = TrackHeight * relativeSize;
-            double yOffset = Math.Floor(height * 0.5f);
-            Point leftTop = viewModel.TickToneToPoint(partOffset + note.position, note.AdjustedTone);
-            leftTop = leftTop.WithX(leftTop.X + 1).WithY(Math.Round(leftTop.Y + 1 + yOffset));
-
-            Size size = viewModel.TickToneToSize(note.duration, relativeSize);
-            size = size.WithWidth(size.Width - 1).WithHeight(Math.Floor(size.Height - 2));
-
-            Point rightBottom = new Point(leftTop.X + size.Width, leftTop.Y + size.Height);
-
-            // Fixed rounding for ghost strips (half-height); do not use main note corner radius preference.
-            context.DrawRectangle(brush, null, new Rect(leftTop, rightBottom), 2, 2);
-        }
-
         void RenderNotePitchCenterLine(UNote note, NotesViewModel viewModel, DrawingContext context) {
             double y = note.AdjustedTone - 0.5;
             var left = viewModel.TickToneToPoint(note.position, y);
@@ -1046,7 +1051,7 @@ namespace OpenUtau.App.Controls {
                 if (points.Count < 2) {
                     continue;
                 }
-                context.DrawGeometry(null, pen, new PolylineGeometry(points.ToArray(), false));
+                DrawPitchLine(context, pen);
             }
         }
 
@@ -1160,9 +1165,7 @@ namespace OpenUtau.App.Controls {
 
             var brush = note.pitch.snapFirst ? ThemeManager.AccentBrush3 : null;
             var pen = ThemeManager.AccentPen3;
-            using (var state = context.PushTransform(Matrix.CreateTranslation(p0.X, p0.Y))) {
-                context.DrawGeometry(brush, pen, pointGeometry);
-            }
+            context.DrawEllipse(brush, pen, p0, 2.5, 2.5);
 
             for (int i = 1; i < pts.Count; i++) {
                 double p1Tick = project.timeAxis.MsPosToTickPos(note.PositionMs + pts[i].X) - viewModel.Part.position;
@@ -1191,30 +1194,18 @@ namespace OpenUtau.App.Controls {
                                 p2.X, p2.Y);
                 }
                 // Draw arc
-                double x0 = p0.X;
-                double y0 = p0.Y;
-                double x1 = p0.X;
-                double y1 = p0.Y;
-                if (p1.X - p0.X < 5) {
-                    points.Add(p1);
-                } else {
-                    points.Add(new Point(x0, y0));
-                    while (x0 < p1.X) {
-                        x1 = Math.Min(x1 + 4, p1.X);
-                        y1 = curve?.GetY(x1) ?? MusicMath.InterpolateShape(p0.X, p1.X, p0.Y, p1.Y, x1, pts[i - 1].shape);
-                        points.Add(new Point(x1, y1));
-                        x0 = x1;
-                        y0 = y1;
+                if (p1.X - p0.X >= 5 && (curve != null || p0.Y != p1.Y)) {
+                    for (double x = p0.X + 4; x < p1.X; x += 4) {
+                        double y = curve?.GetY(x) ?? MusicMath.InterpolateShape(p0.X, p1.X, p0.Y, p1.Y, x, pts[i - 1].shape);
+                        points.Add(new Point(x, y));
                     }
                 }
+                points.Add(p1);
                 p_1 = p0;
                 p0 = p1;
-                using (var state = context.PushTransform(Matrix.CreateTranslation(p0.X, p0.Y))) {
-                    context.DrawGeometry(null, pen, pointGeometry);
-                }
+                context.DrawEllipse(null, pen, p0, 2.5, 2.5);
             }
-            var polyline = new PolylineGeometry(points.ToArray(), false);
-            context.DrawGeometry(null, pen, polyline);
+            DrawPitchLine(context, pen);
         }
 
         private void RenderVibrato(UNote note, NotesViewModel viewModel, DrawingContext context) {
@@ -1234,8 +1225,7 @@ namespace OpenUtau.App.Controls {
                 point = vibrato.Evaluate(nPos, nPeriod, note);
                 points.Add(viewModel.TickToneToPoint(point.X, point.Y - 0.5));
             }
-            polylineGeometry.Points = points;
-            context.DrawGeometry(null, pen, polylineGeometry);
+            DrawPitchLine(context, pen);
         }
 
         private readonly Geometry vibratoIcon = Geometry.Parse("M-6.5 1 L-6 1.5 L-4.5 0 L-2 2.5 L0.5 0 L3 2.5 L6.5 -1 L6 -1.5 L4.5 0 L2 -2.5 L-0.5 0 L-3 -2.5 Z");
@@ -1295,7 +1285,7 @@ namespace OpenUtau.App.Controls {
             bool hasPitch = false;
             var geometry = new StreamGeometry();
             lock (Part) {
-                var preview = viewModel.LivePitchNormal || viewModel.LivePitchSuperFast
+                var preview = viewModel.ClassicLivePitchEnabled
                     ? new ClassicPitchPreview(viewModel.Project, Part) : default;
                 using var path = geometry.Open();
                 foreach (var phrase in Part.renderPhrases) {

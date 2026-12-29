@@ -44,14 +44,14 @@ namespace OpenUtau.Core.SignalChain {
 
             var playback = new MixPlanner();
             var export = new MixPlanner();
-            RenderCancellation? liveRender = null, offlineRender = null;
             var live = new RenderEngine(project).RenderMixdown(
-                TaskScheduler.Default, ref liveRender, wait: false, applyMixFx: true, playback).Item1;
+                new RenderCancellation(), wait: false, applyMixFx: true, playback);
             var offline = new RenderEngine(project, 480, 720).RenderMixdown(
-                TaskScheduler.Default, ref offlineRender, wait: true, applyMixFx: true, export).Item1;
+                new RenderCancellation(), wait: true, applyMixFx: true, export).Mix;
+            await live.Rendering;
 
             // Read the same interior frames after a seek and from a bounded export, past both fades.
-            var player = new MasterAdapter(live);
+            var player = new MasterAdapter(live.Mix);
             player.SetPosition(44100);
             var writer = new ExportAdapter(offline, 500, 750);
             var played = new float[2048];

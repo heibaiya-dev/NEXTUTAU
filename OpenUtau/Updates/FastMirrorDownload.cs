@@ -18,7 +18,9 @@ namespace OpenUtau.App.Updates {
         const long MaxLegacySetupBytes = 1024L * 1024 * 1024;
         const string ReleasePath = "/heibaiya-dev/NEXTUTAU/releases/download/";
 
-        static List<Uri> Sources(Uri origin) {
+        public async Task DownloadAsync(Uri origin, string destination, long size, string sha256,
+                Action<int> progress, Action<string> selectedHost, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
             static bool SafeSegment(string segment) {
                 string decoded = Uri.UnescapeDataString(segment);
                 if (decoded is "" or "." or "..") return false;
@@ -36,18 +38,26 @@ namespace OpenUtau.App.Updates {
                     !SafeSegment(tag) || !SafeSegment(file)) {
                 throw new ArgumentException("Expected a public NEXTUTAU release asset.", nameof(origin));
             }
-            return [
+            await DownloadCoreAsync(origin, destination, size, sha256, progress, selectedHost, token).ConfigureAwait(false);
+        }
+
+        // The hotfix path never accepts a caller-supplied URI or an unsigned size/digest override.
+        internal Task DownloadHotfixAsync(HotfixPatch patch, bool delta, string destination,
+                Action<int> progress, Action<string> selectedHost, CancellationToken token) {
+            var asset = HotfixPackages.GetAsset(patch, delta) ?? throw new InvalidDataException("Invalid hotfix package.");
+            var origin = new Uri($"https://github.com/{HotfixManifest.Repository}/releases/download/{patch.Id}/{asset.FileName}");
+            return DownloadCoreAsync(origin, destination, asset.Size, asset.Sha256, progress, selectedHost, token);
+        }
+
+        async Task DownloadCoreAsync(Uri origin, string destination, long size, string sha256,
+                Action<int> progress, Action<string> selectedHost, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
+            List<Uri> sources = [
                 origin,
                 new Uri("https://ghfast.top/" + origin.AbsoluteUri),
                 new Uri("https://gh-proxy.com/" + origin.AbsoluteUri),
                 new Uri("https://ghproxy.net/" + origin.AbsoluteUri),
             ];
-        }
-
-        public async Task DownloadAsync(Uri origin, string destination, long size, string sha256,
-                Action<int> progress, Action<string> selectedHost, CancellationToken token) {
-            token.ThrowIfCancellationRequested();
-            var sources = Sources(origin);
             var headers = http.DefaultRequestHeaders;
             if (headers.Authorization != null || headers.ProxyAuthorization != null || headers.Contains("Cookie")) {
                 throw new InvalidOperationException("Update downloads require an anonymous client.");

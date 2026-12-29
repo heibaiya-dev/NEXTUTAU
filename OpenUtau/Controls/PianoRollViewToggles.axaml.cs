@@ -10,13 +10,27 @@ namespace OpenUtau.App.Controls {
 
         public PianoRollViewToggles() {
             InitializeComponent();
-            MainTogglesScroll.ScrollChanged += (_, _) => SyncScrollBarFromViewer();
+            MainTogglesScroll.ScrollChanged += (_, _) => {
+                SyncScrollBarFromViewer();
+                PositionLiveSettings();
+            };
+            LiveAnchor.SizeChanged += (_, _) => PositionLiveSettings();
+            MainToggles.LiveToggle.SizeChanged += (_, _) => PositionLiveSettings();
             MainTogglesScroll.SizeChanged += (_, _) => SyncScrollBarFromViewer();
             MainTogglesVScroll.Scroll += OnScrollBarScroll;
             Loaded += OnLoaded;
         }
 
+        void PositionLiveSettings() {
+            var toggle = MainToggles.LiveToggle;
+            if (toggle.TranslatePoint(new Point(toggle.Bounds.Width, 0), LiveAnchor) is not { } point) return;
+            Canvas.SetLeft(SideLiveSettings, point.X);
+            Canvas.SetTop(SideLiveSettings, point.Y);
+            SideLiveSettings.IsVisible = point.Y >= 0 && point.Y + toggle.Bounds.Height <= LiveAnchor.Bounds.Height;
+        }
+
         void OnLoaded(object? sender, Avalonia.Interactivity.RoutedEventArgs e) {
+            PositionLiveSettings();
             if (MainTogglesScroll == null || MainTogglesVScroll == null) {
                 return;
             }

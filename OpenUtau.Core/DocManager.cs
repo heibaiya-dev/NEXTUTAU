@@ -75,7 +75,10 @@ namespace OpenUtau.Core {
         public List<UPart>? PartsClipboard { get; set; }
         public List<UNote>? NotesClipboard { get; set; }
         public CurveSelection? CurvesClipboard { get; set; }
-        internal PhonemizerRunner PhonemizerRunner { get; private set; }
+        internal PhonemizerRunner? PhonemizerRunner { get; private set; }
+        private Pipeline.PhraseSourceBuilder? phraseSourceBuilder;
+        private int shutdown;
+        public bool IsInitialized { get; private set; }
 
         /// <summary>
         /// Test seam: installs a phonemizer runner for the duration of a test.
@@ -95,8 +98,22 @@ namespace OpenUtau.Core {
             PhonemizerRunner = new PhonemizerRunner(mainScheduler);
             // The phrase source builder installs itself as the current worker;
             // without one, parts build their phrases inline.
-            new Pipeline.PhraseSourceBuilder(mainScheduler);
+            phraseSourceBuilder = new Pipeline.PhraseSourceBuilder(mainScheduler);
             RealTimePitchGenerationService.Inst.Initialize();
+            IsInitialized = true;
+        }
+
+        /// <summary>Stops document workers and subscriptions before the desktop lifetime exits.</summary>
+        public void Shutdown() {
+            if (Interlocked.Exchange(ref shutdown, 1) != 0) {
+                return;
+            }
+            DiffSingerRealCurveScheduler.CancelAll();
+            RealTimePitchGenerationService.Inst.Dispose();
+            phraseSourceBuilder?.Dispose();
+            phraseSourceBuilder = null;
+            PhonemizerRunner?.Dispose();
+            PhonemizerRunner = null;
         }
 
         public void SearchAllLegacyPlugins() {
@@ -689,6 +706,20 @@ namespace OpenUtau.Core {
         /// </summary>
         public bool IsDeferringValidate => undoGroup?.DeferValidate == true;
 
+        // Undo/redo publish every command without opening an undo group. Views can
+        // coalesce work until the final PreRenderNotification, without changing validation.
+        public bool IsReplayingBatch { get; private set; }
+
+        private void PublishHistory(UCommand cmd, bool isUndo, UCommandGroup group) {
+            bool previous = IsReplayingBatch;
+            try {
+                IsReplayingBatch = group.Commands.Count > 1;
+                Publish(cmd, isUndo);
+            } finally {
+                IsReplayingBatch = previous;
+            }
+        }
+
         public void RollBackUndoGroup() {
             if (undoGroup == null) {
                 Log.Error("No active undoGroup to rollback.");
@@ -726,7 +757,7 @@ namespace OpenUtau.Core {
                 if (i == 0) {
                     ValidateAndRefresh();
                 }
-                Publish(cmd, true);
+                PublishHistory(cmd, true, group);
             }
             redoQueue.AddToBack(group);
             ScheduleRealCurveRefresh(group.Commands);
@@ -746,7 +777,7 @@ namespace OpenUtau.Core {
                 if (i == group.Commands.Count - 1) {
                     ValidateAndRefresh();
                 }
-                Publish(cmd);
+                PublishHistory(cmd, false, group);
             }
             undoQueue.AddToBack(group);
             ScheduleRealCurveRefresh(group.Commands);

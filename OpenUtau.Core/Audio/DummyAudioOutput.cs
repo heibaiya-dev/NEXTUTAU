@@ -13,5 +13,6 @@ namespace OpenUtau.Audio {
         public void Play() { }
         public void SelectDevice(Guid guid, int deviceNumber) { }
         public void Stop() { }
+        public void Dispose() { }
     }
 }

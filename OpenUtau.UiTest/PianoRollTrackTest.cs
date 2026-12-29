@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -115,6 +116,7 @@ namespace OpenUtau.UiTest {
                 HeadlessUi.Flush();
                 HeadlessUi.SaveScreenshot(window, $"{nameof(PianoRollTrackTest)}-{name}");
                 window.Close();
+                pianoRoll.Dispose();
                 // Leave no unsaved edits behind for later tests, which share DocManager.
                 document.ExecuteCmd(new LoadProjectNotification(Core.Format.Ustx.Create()));
                 Core.Util.Preferences.Default.PreRender = preRender;
@@ -274,6 +276,115 @@ namespace OpenUtau.UiTest {
             Assert.Equal(viewStart, notesVm.Part.position + notesVm.TickOffset, 3);
         });
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void PhonemeLabelsDoNotGrabTimingHandles(bool detached) => WithPianoRoll((window, notes, _, parts) => {
+            var prefs = Core.Util.Preferences.Default;
+            bool oldMode = prefs.DiffSingerPhonemePanelMode;
+            try {
+                prefs.DiffSingerPhonemePanelMode = detached;
+                notes.TickWidth = 0.4;
+                notes.TickOffset = notes.ClampTickOffset(0);
+                ReactiveUI.MessageBus.Current.SendMessage(new NotesRefreshEvent());
+                HeadlessUi.Flush();
+                var lane = window.GetVisualDescendants().OfType<PhonemeCanvas>().Single(c => c.IsEffectivelyVisible);
+                var first = parts[0].phonemes[0];
+                var second = parts[0].phonemes[1];
+                double edge = notes.TickToneToPoint(second.position, 0).X;
+                var label = new Point(edge + (detached ? -3 : 1), 24);
+                var handle = new Point(edge, detached ? 24 : 48);
+                Assert.False(notes.HitTest.HitTestPhoneme(label, out var alias).hit);
+                Assert.True(alias.hit);
+                Assert.Same(detached ? first : second, alias.phoneme);
+                var pos = lane.TranslatePoint(label, window)!.Value;
+                var doc = DocManager.Inst;
+                var revision = doc.Revision;
+                window.MouseMove(pos);
+                window.MouseDown(pos, MouseButton.Left);
+                Assert.False(doc.HasOpenUndoGroup);
+                window.MouseMove(pos + new Point(10, 0), RawInputModifiers.LeftMouseButton);
+                window.MouseUp(pos + new Point(10, 0), MouseButton.Left);
+                Assert.Equal(revision, doc.Revision);
+                Assert.Empty(second.Parent.phonemeOverrides);
+                Assert.True(notes.HitTest.HitTestPhoneme(handle, out var handleAlias).hitPosition);
+                Assert.False(handleAlias.hit);
+                var at = lane.TranslatePoint(handle, window)!.Value;
+                Click(window, at);
+                Assert.Equal(revision, doc.Revision);
+                Assert.Empty(second.Parent.phonemeOverrides);
+                var end = at + new Point(12, 0);
+                window.MouseDown(at, MouseButton.Left);
+                window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+                window.MouseUp(end, MouseButton.Left);
+                // The headless window rounds pointer coordinates to device pixels at fractional scale.
+                var offset = Assert.Single(second.Parent.phonemeOverrides).offset;
+                Assert.NotNull(offset);
+                Assert.Equal(12, offset.Value * notes.TickWidth, 1.0);
+                doc.Undo();
+                Assert.Equal(0, second.Parent.phonemeOverrides.FirstOrDefault()?.offset ?? 0);
+                HeadlessUi.Flush();
+                Click(window, pos);
+                Click(window, pos);
+                var editor = window.GetVisualDescendants().OfType<LyricBox>().Single();
+                Assert.True(editor.IsEffectivelyVisible);
+                editor.EndEdit();
+                Assert.False(doc.HasOpenUndoGroup);
+            } finally {
+                prefs.DiffSingerPhonemePanelMode = oldMode;
+            }
+        }, [(0, [0, 480, 60, 480, 480, 62])]);
+
+        class AliasSinger : Singer {
+            public override Dictionary<string, UOto> GetSuggestions(string text, bool isAlias) {
+                if (!isAlias) return new();
+                return Enumerable.Range(0, 80).Select(i => $"vowel{i}").Append("a か_C4")
+                    .Where(a => a.Contains(text)).ToDictionary(a => a, UOto.OfDummy);
+            }
+        }
+
+        [Fact]
+        public void PhonemeBrowserFindsJapaneseAliasBeyondFirstPageAndCommitsVerbatim() => WithPianoRoll((window, notes, _, parts) => {
+            var part = parts[0];
+            var phoneme = part.phonemes[0];
+            notes.Project.tracks[0].Singer = new AliasSinger();
+            var editor = window.GetVisualDescendants().OfType<LyricBox>().Single();
+            editor.Show(part, new LyricBoxPhoneme(phoneme), phoneme.phoneme);
+            var input = editor.FindControl<TextBox>("PART_Box")!;
+            var list = editor.FindControl<ListBox>("PART_Suggestions")!;
+            void WaitForCount(int count) {
+                var timer = Stopwatch.StartNew();
+                while (list.ItemCount != count && timer.ElapsedMilliseconds < 4000) {
+                    Thread.Sleep(5);
+                    HeadlessUi.Flush();
+                }
+                HeadlessUi.Flush();
+                Assert.Equal(count, list.ItemCount);
+            }
+            WaitForCount(81);
+            Assert.True(list.IsEffectivelyVisible);
+            Assert.Equal(phoneme.phoneme, input.Text);
+            Assert.Empty(phoneme.Parent.phonemeOverrides);
+            input.Text = "vowel";
+            input.Text = "ka";
+            WaitForCount(1);
+            Assert.Equal("a か_C4", Assert.IsType<LyricBoxViewModel.SuggestionItem>(list.Items[0]).Alias);
+            var browse = editor.FindControl<Button>("PART_Browse")!;
+            Click(window, browse.TranslatePoint(new Rect(browse.Bounds.Size).Center, window)!.Value);
+            WaitForCount(81);
+            Assert.Equal("ka", input.Text);
+            list.ScrollIntoView(80);
+            HeadlessUi.Flush();
+            var item = list.ContainerFromIndex(80)!;
+            Assert.NotNull(item);
+            HeadlessUi.SaveScreenshot(window, "JapanesePhonemeBrowser");
+            Click(window, item.TranslatePoint(new Rect(item.Bounds.Size).Center, window)!.Value);
+            Assert.False(editor.IsVisible);
+            Assert.Equal("a か_C4", Assert.Single(phoneme.Parent.phonemeOverrides).phoneme);
+            DocManager.Inst.Undo();
+            Assert.Null(phoneme.Parent.phonemeOverrides.FirstOrDefault()?.phoneme);
+        });
+
         [Fact]
         public void ClickingAnotherPartsPhonemeOpensIt() => WithPianoRoll((window, notesVm, canvas, parts) => {
             var second = parts[1];
@@ -300,6 +411,73 @@ namespace OpenUtau.UiTest {
             int notes = second.notes.Count;
             Assert.Null(notesVm.MaybeAddNote(notesVm.TickToneToPoint(-480, 60), false));
             Assert.Equal(notes, second.notes.Count);
+        });
+
+        [Fact]
+        public void PlaybackTrailFollowsThePitchAndClearsOnSeekPauseAndRest() => WithPianoRoll((window, notes, canvas, parts) => {
+            var prefs = Core.Util.Preferences.Default;
+            var previous = (prefs.ShowPlaybackPitchTrail, prefs.ReduceAnimations, notes.ShowFinalPitch);
+            try {
+                prefs.ShowPlaybackPitchTrail = true;
+                prefs.ReduceAnimations = false;
+                notes.ShowFinalPitch = true;
+                notes.TickOffset = notes.ClampTickOffset(0);
+                notes.TickWidth = 0.65;
+                HeadlessUi.Flush();
+                var trail = window.GetVisualDescendants().OfType<PitchTrailCanvas>().Single();
+                Assert.False(trail.IsHitTestVisible);
+                var part = parts[0];
+                Assert.True(SpinWait.SpinUntil(() => {
+                    HeadlessUi.Flush();
+                    return part.renderPhrases.Count > 0;
+                }, TimeSpan.FromSeconds(5)));
+                // A bend makes it visible if the overlay ever uses note centers instead of the final pitch.
+                var pitch = new UCurve(notes.Project.expressions[Core.Format.Ustx.PITD]) {
+                    xs = [0, 120, 180, 240, 300, 360, 390, 480],
+                    ys = [0, 0, 55, 116, 48, -38, 0, 0],
+                };
+                part.curves.Add(pitch);
+                var phrases = Core.Render.RenderPhrase.FromPart(notes.Project, notes.Project.tracks[0], part);
+                lock (part) part.renderPhrases = phrases;
+                canvas.InvalidateVisual();
+                var phrase = phrases.First();
+                var before = phrase.pitches.ToArray();
+                var revision = DocManager.Inst.Revision;
+                void Advance(int tick, bool playing = true) {
+                    notes.PlayPosTick = tick;
+                    notes.PlayPosX = notes.TickToneToPoint(tick, 0).X;
+                    trail.Advance(notes, playing);
+                    HeadlessUi.Flush();
+                }
+                // The playhead lands between pitch samples. Measure off the 1px base stroke.
+                const int head = 423;
+                var p = canvas.TranslatePoint(notes.TickToneToPoint(head - 16, 59.5), window)!.Value - new Point(0, 3);
+                var ahead = p + new Point(30, 0);
+                Advance(40);
+                var baseline = PixelAt(window, p);
+                var aheadBaseline = PixelAt(window, ahead);
+                Advance(210);
+                Advance(head);
+                Assert.NotEqual(baseline, PixelAt(window, p));
+                Assert.Equal(aheadBaseline, PixelAt(window, ahead));
+                HeadlessUi.SaveScreenshot(window, "PlaybackPitchTrail");
+                Advance(850);
+                Assert.Equal(baseline, PixelAt(window, p));
+                Advance(350);
+                Assert.Equal(baseline, PixelAt(window, p));
+                Advance(head);
+                Assert.NotEqual(baseline, PixelAt(window, p));
+                Advance(head, false);
+                Assert.Equal(baseline, PixelAt(window, p));
+                Advance(300);
+                prefs.ReduceAnimations = true;
+                Advance(head);
+                Assert.Equal(baseline, PixelAt(window, p));
+                Assert.Equal(revision, DocManager.Inst.Revision);
+                Assert.Equal(before, phrase.pitches);
+            } finally {
+                (prefs.ShowPlaybackPitchTrail, prefs.ReduceAnimations, notes.ShowFinalPitch) = previous;
+            }
         });
 
         [Fact]
@@ -334,6 +512,121 @@ namespace OpenUtau.UiTest {
             HeadlessUi.Flush();
             Assert.Same(second, notesVm.Part);
             Assert.Equal(0, notesVm.TickOffset, 3);
+        });
+
+        [Fact]
+        public void ClassicLivePitchFollowsThePartAndUndoInBothLayouts() => WithPianoRoll((window, vm, _, parts) => {
+            var doc = DocManager.Inst;
+            var roll = Assert.IsType<PianoRoll>(window.Content);
+            var mode = Core.Util.Preferences.Default.RealTimePitchMode;
+            bool showFinal = vm.ShowFinalPitch;
+            ToggleButton Live() {
+                HeadlessUi.Flush();
+                return Assert.Single(window.GetVisualDescendants().OfType<ToggleButton>(), button => button.IsEffectivelyVisible &&
+                    (button.Classes.Contains("livePitchToggle") || button.Classes.Contains("livePitchFastToggle")));
+            }
+            try {
+                vm.ShowFinalPitch = false;
+                var docked = Live();
+                Assert.False(docked.IsChecked);
+                docked.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                HeadlessUi.Flush();
+                Assert.Equal(mode, Core.Util.Preferences.Default.RealTimePitchMode);
+                Assert.True(Core.Editing.ClassicLivePitch.IsEnabled(parts[0]));
+                Assert.True(vm.ShowFinalPitch);
+                vm.ClassicLivePitchEnabled = true; // No second undo step.
+                roll.ViewModel.PianoRollFullscreen = true;
+                roll.NotifyDetachedLayoutChanged();
+                var top = Live();
+                Assert.NotSame(docked, top);
+                Assert.True(top.IsChecked);
+                doc.ExecuteCmd(new LoadPartNotification(parts[1], doc.Project, parts[1].position));
+                Assert.False(Live().IsChecked);
+                doc.ExecuteCmd(new LoadPartNotification(parts[0], doc.Project, parts[0].position));
+                Assert.True(Live().IsChecked);
+                doc.Undo();
+                Assert.False(Live().IsChecked);
+                doc.Redo();
+                Assert.True(Live().IsChecked);
+                var center = top.TranslatePoint(new Point(top.Bounds.Width / 2, top.Bounds.Height / 2), window)!.Value;
+                Click(window, center);
+                Assert.False(Core.Editing.ClassicLivePitch.IsEnabled(parts[0]));
+                Assert.Equal(mode, Core.Util.Preferences.Default.RealTimePitchMode);
+            } finally {
+                vm.ShowFinalPitch = showFinal;
+            }
+        });
+
+        [Fact]
+        public void LiveSettingsSlideOutAndApplyOnlyToTheCurrentPart() => WithPianoRoll((window, vm, _, parts) => {
+            var doc = DocManager.Inst;
+            var roll = Assert.IsType<PianoRoll>(window.Content);
+            var appearance = roll.ViewModel.AppearancePreferences;
+            var previousMotion = appearance.ReduceAnimations;
+            var previousFinal = vm.ShowFinalPitch;
+            var part = parts[0];
+            Button[] VisibleButtons() => window.GetVisualDescendants().OfType<Button>()
+                .Where(b => b.Name == "AutoPitchSettingsButton" && b.IsEffectivelyVisible).ToArray();
+            App.Views.SmartPitchDialog Open() {
+                HeadlessUi.Flush();
+                var live = Assert.Single(window.GetVisualDescendants().OfType<ToggleButton>(),
+                    b => b.Name == "ClassicLivePitchToggle" && b.IsEffectivelyVisible);
+                var settings = Assert.Single(VisibleButtons());
+                var point = settings.TranslatePoint(new Point(settings.Bounds.Width / 2, 16), window)!.Value;
+                var edge = live.TranslatePoint(new Point(live.Bounds.Width, 16), window)!.Value;
+                Assert.True(point.X > edge.X && Math.Abs(point.Y - edge.Y) <= 2, $"Live {edge}, Settings {point}");
+                HeadlessUi.SaveScreenshot(window, roll.ViewModel.PianoRollFullscreen ? "LivePitchTopBar" : "LivePitchSideBar");
+                Click(window, point);
+                return Assert.Single(window.OwnedWindows.OfType<App.Views.SmartPitchDialog>());
+            }
+            try {
+                // The slide transition binds to the shared appearance VM, not the preferences field.
+                appearance.ReduceAnimations = true;
+                HeadlessUi.Flush();
+                Assert.Empty(VisibleButtons());
+                vm.ClassicLivePitchEnabled = true;
+                var dialog = Open();
+                Assert.False(dialog.FindControl<CheckBox>("ReplaceExisting")!.IsEffectivelyVisible);
+                Assert.False(dialog.FindControl<TextBox>("Seed")!.IsEffectivelyVisible);
+                dialog.FindControl<Slider>("Strength")!.Value = 92;
+                dialog.FindControl<Slider>("VibratoStart")!.Value = 10;
+                dialog.FindControl<Slider>("VibratoPeriod")!.Value = 132;
+                HeadlessUi.Flush();
+                HeadlessUi.SaveScreenshot(dialog, "LivePitchSettings");
+                dialog.FindControl<Button>("GenerateButton")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                HeadlessUi.Flush();
+                var config = Core.Editing.ClassicLivePitch.GetSettings(part);
+                Assert.Equal(92, config.Expression);
+                Assert.Equal(10, config.VibratoStart);
+                Assert.Equal(132, config.VibratoPeriod);
+                Assert.Single(Core.Editing.PitchTakes.List(part));
+                Assert.Empty(part.curves);
+                doc.Undo();
+                Assert.Equal(Core.Editing.SmartPitchSettings.Natural, Core.Editing.ClassicLivePitch.GetSettings(part));
+                Assert.True(vm.ClassicLivePitchEnabled);
+                doc.Redo();
+                roll.ViewModel.PianoRollFullscreen = true;
+                roll.NotifyDetachedLayoutChanged();
+                var top = Open();
+                Assert.Equal(92, top.FindControl<Slider>("Strength")!.Value);
+                top.FindControl<Slider>("Strength")!.Value = 20;
+                top.Close(false);
+                HeadlessUi.Flush();
+                Assert.Equal(config, Core.Editing.ClassicLivePitch.GetSettings(part));
+                vm.ClassicLivePitchEnabled = false;
+                HeadlessUi.Flush();
+                Assert.Empty(VisibleButtons());
+                vm.ClassicLivePitchEnabled = true;
+                Assert.Equal(config, Core.Editing.ClassicLivePitch.GetSettings(part));
+                doc.ExecuteCmd(new LoadPartNotification(parts[1], doc.Project, parts[1].position));
+                HeadlessUi.Flush();
+                Assert.Empty(VisibleButtons());
+                Assert.Equal(Core.Editing.SmartPitchSettings.Natural, Core.Editing.ClassicLivePitch.GetSettings(parts[1]));
+            } finally {
+                foreach (var dialog in window.OwnedWindows.ToArray()) dialog.Close();
+                vm.ShowFinalPitch = previousFinal;
+                appearance.ReduceAnimations = previousMotion;
+            }
         });
 
         [Fact]
@@ -514,6 +807,8 @@ namespace OpenUtau.UiTest {
                 HeadlessUi.SaveScreenshot(mainWindow, $"{nameof(PianoRollTrackTest)}-PartsPanel");
             } finally {
                 pianoRollWindow.Close();
+                (pianoRollWindow.Content as PianoRoll)?.Dispose();
+                mainWindow.Closing -= mainWindow.WindowClosing;
                 mainWindow.Close();
                 document.ExecuteCmd(new LoadProjectNotification(Core.Format.Ustx.Create()));
                 Core.Util.Preferences.Default.PreRender = preRender;

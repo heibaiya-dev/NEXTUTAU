@@ -1,19 +1,18 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Xml.Linq;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
-using NAudio.Wave;
-using NumSharp;
 using OpenUtau.Core;
+using OpenUtau.Core.DiffSinger;
 using OpenUtau.Core.Format;
 using OpenUtau.Core.Render;
-using OpenUtau.Core.SignalChain;
 using OpenUtau.Core.Ustx;
+using OpenUtau.Core.Util;
 
 namespace OpenUtau.Classic {
     public class WorldlineRenderer : IRenderer {
@@ -21,7 +20,7 @@ namespace OpenUtau.Classic {
         readonly int version;
         readonly int hopSize;
         readonly double frameMs;
-        byte[]? vocoderBytes;
+        static readonly ConcurrentDictionary<string, TaskCompletionSource> rendering = new();
 
         /// <param name="version">
         /// 10 (Worldline-R): WORLD synthesis, 10 ms frames. 11 (Worldline-R1.1): hnsep
@@ -75,162 +74,241 @@ namespace OpenUtau.Classic {
         }
 
         public Task<RenderResult> Render(RenderPhrase phrase, Progress progress, int trackNo, CancellationTokenSource cancellation, bool isPreRender, RenderPhraseEvents? renderEvents = null) {
-            var task = Task.Run(async () => {
+            var token = cancellation.Token;
+            return Task.Run(async () => {
                 var result = Layout(phrase);
-                var wavPath = Path.Join(PathManager.Inst.CachePath, $"wdl-v{version}-{phrase.hash:x16}.wav");
+                var wavPath = Path.Join(PathManager.Inst.CachePath, $"wdl-f32-v{version}-{phrase.DryHash:x16}.wav");
                 phrase.AddCacheFile(wavPath);
                 string progressInfo = $"Track {trackNo + 1}: {this} {string.Join(" ", phrase.phones.Select(p => p.phoneme))}";
                 progress.Complete(0, progressInfo);
-                var cacheLock = Renderers.GetCacheLock(wavPath);
-                lock (cacheLock) {
-                    if (File.Exists(wavPath)) {
-                        using (var waveStream = Wave.OpenFile(wavPath)) {
-                            result.samples = Wave.GetMonoSamples(waveStream);
-                        }
+
+                // Only one writer per dry phrase. A cancelled producer wakes other renders
+                // to retry with their own token. Never share a buffer modified by dynamics.
+                var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                while (!rendering.TryAdd(wavPath, done)) {
+                    token.ThrowIfCancellationRequested();
+                    if (rendering.TryGetValue(wavPath, out var other)) {
+                        await other.Task.WaitAsync(token).ConfigureAwait(false);
                     }
                 }
-                if (result.samples == null) {
-                    // 命中乐句缓存时不再重复构造每个音素的重采样参数和音高曲线。
-                    var resamplerItems = new List<ResamplerItem>(phrase.phones.Length);
-                    foreach (var phone in phrase.phones) {
-                        if (cancellation.IsCancellationRequested) return result;
-                        resamplerItems.Add(new ResamplerItem(phrase, phone));
+                try {
+                    token.ThrowIfCancellationRequested();
+                    var cacheLock = Renderers.GetCacheLock(wavPath);
+                    lock (cacheLock) {
+                        if (File.Exists(wavPath)) result.samples = Wave.ReadMonoWav(wavPath);
                     }
-                    string? melPath = version == 20
-                        ? await ModelAssets.EnsureAsync(ModelCatalog.Mel, null, cancellation.Token)
-                        : null;
-                    var phraseSynth = new Worldline.PhraseSynthV2(44100, hopSize, 2048, useHnsep: version == 11);
-                    double posOffsetMs = phrase.positionMs - phrase.leadingMs;
-                    foreach (var item in resamplerItems) {
-                        double posMs = item.phone.positionMs - item.phone.leadingMs - (phrase.positionMs - phrase.leadingMs);
-                        double skipMs = item.skipOver;
-                        double lengthMs = item.phone.envelope[4].X - item.phone.envelope[0].X;
-                        double fadeInMs = item.phone.envelope[1].X - item.phone.envelope[0].X;
-                        double fadeOutMs = item.phone.envelope[4].X - item.phone.envelope[3].X;
-                        phraseSynth.AddRequest(item, posMs, skipMs, lengthMs, fadeInMs, fadeOutMs);
-                    }
-                    try {
-                        phraseSynth.AnalyzeRequests(cancellation.Token);
-                    } catch (OperationCanceledException) {
-                        return result;
-                    } catch (SynthRequestError e) {
-                        string phoneme = e.Item?.phone.phoneme ?? string.Empty;
-                        if (e is CutOffExceedDurationError cee) {
-                            throw new MessageCustomizableException(
-                                $"Failed to render\n Oto error: cutoff exceeds audio duration \n{phoneme}",
-                                $"<translate:errors.failed.synth.cutoffexceedduration>\n{phoneme}",
-                                e);
-                        }
-                        if (e is CutOffBeforeOffsetError cbe) {
-                            throw new MessageCustomizableException(
-                                $"Failed to render\n Oto error: cutoff before offset \n{phoneme}",
-                                $"<translate:errors.failed.synth.cutoffbeforeoffset>\n{phoneme}",
-                                e);
-                        }
-                        throw;
-                    }
-                    int frames = (int)Math.Ceiling(result.estimatedLengthMs / frameMs);
-                    var indices = FrameIndices(phrase, frames);
-                    var f0 = SampleCurve(indices, phrase.pitches, 0, x => MusicMath.ToneToFreq(x * 0.01));
-                    var gender = SampleCurve(indices, phrase.gender, 0.5, x => 0.5 + 0.005 * x);
-                    var tension = SampleCurve(indices, phrase.tension, 0.5, x => 0.5 + 0.005 * x);
-                    var breathiness = SampleCurve(indices, phrase.breathiness, 0.5, x => 0.5 + 0.005 * x);
-                    var voicing = SampleCurve(indices, phrase.voicing, 1.0, x => 0.01 * x);
-                    phraseSynth.SetCurves(f0, gender, tension, breathiness, voicing);
-                    if (version == 11) {
-                        result.samples = phraseSynth.SynthContinuousNoise(seed: phrase.hash);
-                    } else if (version == 10) {
-                        result.samples = phraseSynth.Synth();
-                    } else {
-                        var (totalFrames, f0Out, spEnvOut, apOut) = phraseSynth.SynthFeatures();
-                        int paddedLength = totalFrames + 8;
-                        paddedLength = (int)Math.Ceiling((float)(paddedLength + 4) / 16) * 16;
-                        int leftPadding = 4;
-                        int rightPadding = paddedLength - totalFrames - leftPadding;
-                        int spSize = spEnvOut.shape[1];
-                        f0Out = np.concatenate(new NDArray[] { np.zeros((leftPadding)), f0Out, np.zeros((rightPadding)) }, axis: 0);
-                        spEnvOut = np.concatenate(new NDArray[] { np.zeros((leftPadding, spSize)), spEnvOut, np.zeros((rightPadding, spSize)) }, axis: 0);
-                        apOut = np.concatenate(new NDArray[] { np.ones((leftPadding, spSize)), apOut, np.ones((rightPadding, spSize)) }, axis: 0);
-                        var f0Tensor = new DenseTensor<float>(f0Out.astype(typeof(float)).ToArray<float>(), new int[] { 1, paddedLength });
-                        var spEnvTensor = new DenseTensor<float>(spEnvOut.astype(typeof(float)).ToArray<float>(), new int[] { 1, paddedLength, spEnvOut.shape[1] });
-                        var apTensor = new DenseTensor<float>(apOut.astype(typeof(float)).ToArray<float>(), new int[] { 1, paddedLength, apOut.shape[1] });
-                        var inputs = new List<NamedOnnxValue> {
-                            NamedOnnxValue.CreateFromTensor("f0", f0Tensor),
-                            NamedOnnxValue.CreateFromTensor("sp_env", spEnvTensor),
-                            NamedOnnxValue.CreateFromTensor("ap", apTensor)
-                        };
-                        using var session = Onnx.getInferenceSession(melPath!, OnnxRunnerChoice.CPU);
-                        using var results = session.Run(inputs);
-                        var melOutput = results.First(r => r.Name == "mel").AsTensor<float>();
-                        const string vocoderPkg = Hifisampler.HifiVocoder.PackageId;
-                        string vocoderPath = PackageManager.Inst.GetInstalledPath(vocoderPkg) ?? "";
-                        if (vocoderBytes == null) {
-                            var configPath = Path.Combine(vocoderPath, "vocoder.yaml");
-                            if (!File.Exists(configPath)) {
-                                throw new MissingPackageException(vocoderPkg);
-                            }
-                            var config = Yaml.DefaultDeserializer.Deserialize<Core.DiffSinger.DsVocoderConfig>(
-                                File.ReadAllText(configPath, System.Text.Encoding.UTF8));
-                            vocoderBytes = File.ReadAllBytes(Path.Combine(vocoderPath, config.model));
-                        }
-                        using var vocoderSession = Onnx.getInferenceSession(vocoderBytes!, OnnxRunnerChoice.Default);
-                        var vocoderInputs = new List<NamedOnnxValue> {
-                            NamedOnnxValue.CreateFromTensor("mel", melOutput),
-                            NamedOnnxValue.CreateFromTensor("f0", f0Tensor),
-                        };
-                        using var dmlScope = Onnx.EnterDmlScope();
-                        using var vocoderResults = vocoderSession.Run(vocoderInputs);
-                        var audioOutput = vocoderResults.First().AsTensor<float>();
-                        int skip = leftPadding * 512;
-                        int count = totalFrames * 512;
-                        result.samples = audioOutput is DenseTensor<float> dense && !dense.IsReversedStride &&
-                                dense.Length >= skip + count
-                            ? dense.Buffer.Slice(skip, count).ToArray()
-                            : audioOutput.Skip(skip).Take(count).ToArray();
-                        int easeInSamples = Math.Min(result.samples.Length, 512);
-                        for (int i = 0; i < easeInSamples; ++i) {
-                            double gain = (double)i / easeInSamples;
-                            result.samples[i] = (float)(result.samples[i] * gain);
-                        }
-                        int easeOutSamples = Math.Min(result.samples.Length, 512);
-                        for (int i = 0; i < easeOutSamples; ++i) {
-                            double gain = (double)(easeOutSamples - i) / easeOutSamples;
-                            result.samples[result.samples.Length - easeOutSamples + i] = (float)(result.samples[result.samples.Length - easeOutSamples + i] * gain);
-                        }
-                    }
-                    AddDirects(phrase, resamplerItems, result);
-                    if (result.samples != null) {
-                        // Synchronous: a detached write races a subsequent cold re-render's read.
+                    if (result.samples == null) {
+                        string? melPath = version == 20
+                            ? await ModelAssets.EnsureAsync(ModelCatalog.Mel, null, token).ConfigureAwait(false)
+                            : null;
+                        result.samples = Synthesize(phrase, result.estimatedLengthMs, melPath, token);
+                        token.ThrowIfCancellationRequested();
+                        // Preserve peaks above unity until each render applies its own dynamics.
                         try {
-                            lock (cacheLock) {
-                                Wave.WriteMono16Wav(wavPath, result.samples);
-                            }
+                            lock (cacheLock) Wave.WriteMonoFloatWav(wavPath, result.samples);
                         } catch (Exception e) {
                             Serilog.Log.Error(e, $"Failed to write cache file: {wavPath}");
                         }
                     }
+                } finally {
+                    rendering.TryRemove(wavPath, out _);
+                    done.SetResult();
                 }
+                token.ThrowIfCancellationRequested();
                 progress.Complete(phrase.phones.Length, progressInfo);
-                if (result.samples != null) {
-                    Renderers.ApplyDynamics(phrase, result);
-                }
+                Renderers.ApplyDynamics(phrase, result);
                 return result;
-            });
-            return task;
+            }, token);
+        }
+
+        float[] Synthesize(RenderPhrase phrase, double estimatedLengthMs, string? melPath, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
+            var synth = new Worldline.PhraseSynthV2(44100, hopSize, 2048, useHnsep: version == 11);
+            var items = new List<ResamplerItem>(phrase.phones.Length);
+            double startMs = phrase.positionMs - phrase.leadingMs;
+            foreach (var phone in phrase.phones) {
+                token.ThrowIfCancellationRequested();
+                var item = new ResamplerItem(phrase, phone, timingOnly: true);
+                items.Add(item);
+                double posMs = phone.positionMs - phone.leadingMs - startMs;
+                double lengthMs = phone.envelope[4].X - phone.envelope[0].X;
+                double fadeInMs = phone.envelope[1].X - phone.envelope[0].X;
+                double fadeOutMs = phone.envelope[4].X - phone.envelope[3].X;
+                synth.AddRequest(item, posMs, item.skipOver, lengthMs, fadeInMs, fadeOutMs);
+            }
+            // Know before analysis whether R1.1 needs the LF-model tension fit.
+            var indices = FrameIndices(phrase, (int)Math.Ceiling(estimatedLengthMs / frameMs));
+            synth.SetCurves(
+                SampleCurve(indices, phrase.pitches, 0, x => MusicMath.ToneToFreq(x * 0.01)),
+                SampleCurve(indices, phrase.gender, 0.5, x => 0.5 + 0.005 * x),
+                SampleCurve(indices, phrase.tension, 0.5, x => 0.5 + 0.005 * x),
+                SampleCurve(indices, phrase.breathiness, 0.5, x => 0.5 + 0.005 * x),
+                SampleCurve(indices, phrase.voicing, 1.0, x => 0.01 * x));
+            try {
+                synth.AnalyzeRequests(token);
+            } catch (SynthRequestError e) {
+                string phoneme = e.Item?.phone.phoneme ?? string.Empty;
+                if (e is CutOffExceedDurationError) {
+                    throw new MessageCustomizableException(
+                        $"Failed to render\n Oto error: cutoff exceeds audio duration \n{phoneme}",
+                        $"<translate:errors.failed.synth.cutoffexceedduration>\n{phoneme}", e);
+                }
+                if (e is CutOffBeforeOffsetError) {
+                    throw new MessageCustomizableException(
+                        $"Failed to render\n Oto error: cutoff before offset \n{phoneme}",
+                        $"<translate:errors.failed.synth.cutoffbeforeoffset>\n{phoneme}", e);
+                }
+                throw;
+            }
+            float[] samples = version switch {
+                11 => synth.SynthContinuousNoise(phrase.DryHash, token),
+                10 => synth.Synth(token),
+                _ => SynthesizeR2(synth, melPath!, token),
+            };
+            for (int i = 0; i < items.Count; ++i) {
+                var item = items[i];
+                if (!item.phone.direct) continue;
+                token.ThrowIfCancellationRequested();
+                int start = (int)((item.phone.positionMs - item.phone.leadingMs - startMs) / 1000 * 44100);
+                var source = synth.DirectSamples(i);
+                int offset = (int)(item.offset / 1000 * 44100);
+                int cutoff = (int)(item.cutoff / 1000 * 44100);
+                int length = cutoff >= 0 ? source.Length - offset - cutoff : -cutoff;
+                offset = Math.Clamp(offset, 0, source.Length);
+                length = Math.Min(length, Math.Min(source.Length - offset, samples.Length - start));
+                int skip = Math.Max(0, -start);
+                if (length <= skip) continue;
+                var direct = source.Slice(offset, length).ToArray();
+                item.ApplyEnvelope(direct);
+                direct.AsSpan(skip).CopyTo(samples.AsSpan(start + skip));
+            }
+            return samples;
+        }
+
+        static float[] SynthesizeR2(Worldline.PhraseSynthV2 synth, string melPath, CancellationToken token) {
+            var (f0, sp, ap) = synth.SynthFeatureArrays(token);
+            int frames = f0.Length;
+            if (frames == 0) return [];
+            const int left = 4;
+            int padded = checked((frames + 12 + 15) / 16 * 16);
+            int bins = sp.Length / frames;
+            // Convert straight into the padded float tensors; f0/sp pads are zero, ap pads one.
+            var pitch = new DenseTensor<float>(new[] { 1, padded });
+            var spectrum = new DenseTensor<float>(new[] { 1, padded, bins });
+            var noise = new DenseTensor<float>(new[] { 1, padded, bins });
+            Worldline.CopyToFloat(f0, pitch.Buffer.Span[left..]);
+            Worldline.CopyToFloat(sp, spectrum.Buffer.Span[(left * bins)..]);
+            noise.Buffer.Span[..(left * bins)].Fill(1);
+            Worldline.CopyToFloat(ap, noise.Buffer.Span[(left * bins)..]);
+            noise.Buffer.Span[((left + frames) * bins)..].Fill(1);
+            var inputs = new List<NamedOnnxValue> {
+                NamedOnnxValue.CreateFromTensor("f0", pitch),
+                NamedOnnxValue.CreateFromTensor("sp_env", spectrum),
+                NamedOnnxValue.CreateFromTensor("ap", noise),
+            };
+            var samples = R2Models.Run(melPath, inputs, pitch, left * 512, frames * 512, token);
+            int ease = Math.Min(samples.Length, 512);
+            for (int i = 0; i < ease; ++i) {
+                samples[i] = (float)(samples[i] * ((double)i / ease));
+            }
+            for (int i = 0; i < ease; ++i) {
+                int index = samples.Length - ease + i;
+                samples[index] = (float)(samples[index] * ((double)(ease - i) / ease));
+            }
+            return samples;
+        }
+
+        // One pair of sessions shared by all R2 tracks. Creation, Run, output lifetimes
+        // and disposal are serialized on the accelerator gate; no awaits under it.
+        static class R2Models {
+            const int IdleMs = 120_000;
+            static readonly Timer idleTimer = new(Expire, null, Timeout.Infinite, Timeout.Infinite);
+            static long lastUse;
+            static readonly Model mel = new(OnnxRunnerChoice.CPU);
+            static readonly Model vocoder = new(OnnxRunnerChoice.Default);
+
+            sealed class Model(OnnxRunnerChoice choice) {
+                InferenceSession? session;
+                (string Path, long Length, long Ticks, string Runner, int Device, bool Cpu) key;
+
+                public InferenceSession Get(string path) {
+                    var file = new FileInfo(path);
+                    bool cpuOnly = choice == OnnxRunnerChoice.CPU;
+                    var current = (file.FullName, file.Length, file.LastWriteTimeUtc.Ticks,
+                        cpuOnly ? "CPU" : Preferences.Default.OnnxRunner, cpuOnly ? 0 : Preferences.Default.OnnxGpu,
+                        cpuOnly || Onnx.IsCpuRunner());
+                    if (session != null && current == key) return session;
+                    Clear();
+                    key = current;
+                    return session = Onnx.getInferenceSession(file.FullName, choice);
+                }
+
+                public void Clear() {
+                    var old = session;
+                    session = null;
+                    old?.Dispose();
+                }
+            }
+
+            static void Expire(object? state) {
+                lock (Onnx.DmlLock) {
+                    long remaining = IdleMs - (Environment.TickCount64 - lastUse);
+                    if (remaining > 0) {
+                        idleTimer.Change((int)remaining, Timeout.Infinite);
+                        return;
+                    }
+                    try {
+                        try { vocoder.Clear(); } finally { mel.Clear(); }
+                    } catch (Exception e) {
+                        Serilog.Log.Warning(e, "Failed to release idle Worldline-R2 sessions");
+                    }
+                }
+            }
+
+            public static float[] Run(string melPath, List<NamedOnnxValue> inputs, DenseTensor<float> pitch,
+                    int skip, int count, CancellationToken token) {
+                token.ThrowIfCancellationRequested();
+                const string package = Hifisampler.HifiVocoder.PackageId;
+                string directory = PackageManager.Inst.GetInstalledPath(package) ?? throw new MissingPackageException(package);
+                string configPath = Path.Combine(directory, "vocoder.yaml");
+                if (!File.Exists(configPath)) throw new MissingPackageException(package);
+                var config = Yaml.DefaultDeserializer.Deserialize<DsVocoderConfig>(File.ReadAllText(configPath));
+                string path = Path.Combine(directory, config.model);
+                while (!Monitor.TryEnter(Onnx.DmlLock, 50)) token.ThrowIfCancellationRequested();
+                try {
+                    token.ThrowIfCancellationRequested();
+                    using var results = DiffSingerInference.RunModel(mel.Get(melPath), inputs, token);
+                    token.ThrowIfCancellationRequested();
+                    var vocoderInputs = new List<NamedOnnxValue> {
+                        NamedOnnxValue.CreateFromTensor("mel", results.First(r => r.Name == "mel").AsTensor<float>()),
+                        NamedOnnxValue.CreateFromTensor("f0", pitch),
+                    };
+                    using var audio = DiffSingerInference.RunModel(vocoder.Get(path), vocoderInputs, token);
+                    token.ThrowIfCancellationRequested();
+                    var output = audio.First().AsTensor<float>();
+                    return output is DenseTensor<float> dense && !dense.IsReversedStride && dense.Length >= skip + count
+                        ? dense.Buffer.Slice(skip, count).ToArray()
+                        : output.Skip(skip).Take(count).ToArray();
+                } finally {
+                    lastUse = Environment.TickCount64;
+                    Monitor.Exit(Onnx.DmlLock);
+                    idleTimer.Change(IdleMs, Timeout.Infinite);
+                }
+            }
         }
 
         /// <summary>同一乐句的五条曲线共用毫秒到采样点的映射。</summary>
         private int[] FrameIndices(RenderPhrase phrase, int length) {
+            var ticks = phrase.FrameTicks(phrase.positionMs - phrase.leadingMs, frameMs, length);
+            int start = phrase.position - phrase.leading;
             var indices = new int[length];
             for (int i = 0; i < length; i++) {
-                double posMs = phrase.positionMs - phrase.leadingMs + i * frameMs;
-                int ticks = phrase.timeAxis.MsPosToTickPos(posMs) - (phrase.position - phrase.leading);
-                indices[i] = Math.Max(0, ticks / 5);
+                indices[i] = Math.Max(0, (ticks[i] - start) / 5);
             }
             return indices;
         }
 
-        private static double[] SampleCurve(int[] indices, float[] curve, double defaultValue, Func<double, double> convert) {
+        private static double[] SampleCurve(int[] indices, float[]? curve, double defaultValue, Func<double, double> convert) {
             var result = new double[indices.Length];
             if (curve == null) {
                 Array.Fill(result, defaultValue);
@@ -243,30 +321,6 @@ namespace OpenUtau.Classic {
                 }
             }
             return result;
-        }
-
-        private static void AddDirects(RenderPhrase phrase, List<ResamplerItem> resamplerItems, RenderResult result) {
-            foreach (var item in resamplerItems) {
-                if (!item.phone.direct) {
-                    continue;
-                }
-                double posMs = item.phone.positionMs - item.phone.leadingMs - (phrase.positionMs - phrase.leadingMs);
-                int startPhraseIndex = (int)(posMs / 1000 * 44100);
-                using (var waveStream = Wave.OpenFile(item.phone.oto.File)) {
-                    if (waveStream == null) {
-                        continue;
-                    }
-                    float[] samples = Wave.GetMonoSamples(waveStream!);
-                    int offset = (int)(item.offset / 1000 * 44100);
-                    int cutoff = (int)(item.cutoff / 1000 * 44100);
-                    int length = cutoff >= 0 ? (samples.Length - offset - cutoff) : -cutoff;
-                    samples = samples.Skip(offset).Take(length).ToArray();
-                    item.ApplyEnvelope(samples);
-                    for (int i = 0; i < Math.Min(samples.Length, result.samples.Length - startPhraseIndex); ++i) {
-                        result.samples[startPhraseIndex + i] = samples[i];
-                    }
-                }
-            }
         }
 
         public RenderPitchResult LoadRenderedPitch(RenderPhrase phrase) {

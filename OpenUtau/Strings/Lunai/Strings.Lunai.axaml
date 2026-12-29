@@ -175,8 +175,11 @@ You can still open it. Unknown fields from the newer format may be ignored, and 
   <system:String x:Key="pianoroll.toggle.finalpitch">View Final Pitch to Render</system:String>
   <system:String x:Key="pianoroll.toggle.fullscreen">Expand piano roll in window</system:String>
   <system:String x:Key="pianoroll.toggle.keyscale">Show key scale</system:String>
-  <system:String x:Key="pianoroll.toggle.livepitch">Live Pitch · Classic preview or DiffSinger generation</system:String>
-  <system:String x:Key="pianoroll.toggle.livepitch.fast">Live Pitch · Classic preview or fast DiffSinger generation</system:String>
+  <system:String x:Key="pianoroll.toggle.livepitch">Live Pitch (DiffSinger)</system:String>
+  <system:String x:Key="pianoroll.toggle.livepitch.classic">Live Pitch (UTAU Classic)
+    Automatically generates pitch as you edit notes in this part.
+    Keeps hand-drawn edits and gives priority to the selected pitch take.</system:String>
+  <system:String x:Key="pianoroll.toggle.livepitch.fast">Fast Live Pitch (DiffSinger)</system:String>
   <system:String x:Key="pianoroll.toggle.noteparams">View Note Parameters</system:String>
   <system:String x:Key="pianoroll.toggle.phoneme">View Phonemes</system:String>
   <system:String x:Key="pianoroll.toggle.pitch">View Pitch Bend</system:String>
@@ -489,6 +492,32 @@ You can still open it. Unknown fields from the newer format may be ignored, and 
   <system:String x:Key="context.part.openpianorollwindow">Open in Piano Roll Window</system:String>
   <system:String x:Key="updater.desktop.description">NEXTUTAU will choose the fastest responding download source and verify the package before installation.</system:String>
   <system:String x:Key="updater.auto">Check for updates on startup</system:String>
+  <system:String x:Key="hotfix.caption">Hotfixes</system:String>
+  <system:String x:Key="hotfix.auto">Check for and apply hotfixes every 10 minutes</system:String>
+  <system:String x:Key="hotfix.features">Enable new features silently</system:String>
+  <system:String x:Key="hotfix.beta">Join eligible feature previews</system:String>
+  <system:String x:Key="hotfix.explain">Live fixes take effect immediately. Updates that replace code require your confirmation and a restart.</system:String>
+  <system:String x:Key="hotfix.device">Device code</system:String>
+  <system:String x:Key="hotfix.copy">Copy</system:String>
+  <system:String x:Key="hotfix.privacy">Share this code only with a trusted maintainer. Regional rollouts check your public IP via IP.SB or IPWho.is without sending your device code.</system:String>
+  <system:String x:Key="hotfix.check">Check hotfixes</system:String>
+  <system:String x:Key="hotfix.checking">Checking for compatible hotfixes…</system:String>
+  <system:String x:Key="hotfix.disabled">Hotfixes are off</system:String>
+  <system:String x:Key="hotfix.idle">Not checked yet</system:String>
+  <system:String x:Key="hotfix.active">Active patches: {0} · Revision {1}</system:String>
+  <system:String x:Key="hotfix.failed">Sync incomplete. Active verified patches: {0}. Retrying later.</system:String>
+  <system:String x:Key="hotfix.available">Hotfix available · Click to review</system:String>
+  <system:String x:Key="hotfix.minimum">{0} requires version {1} or later.</system:String>
+  <system:String x:Key="hotfix.requires">{0} requires: {1}.</system:String>
+  <system:String x:Key="hotfix.package">{0} · Update to {1} and restart.</system:String>
+  <system:String x:Key="hotfix.unsupported">{0} ({1}) cannot be installed in this layout.</system:String>
+  <system:String x:Key="hotfix.withdrawn">Eligibility changed. Check for hotfixes again.</system:String>
+  <system:String x:Key="hotfix.syncing">Syncing patches</system:String>
+  <system:String x:Key="hotfix.background">You can close this window and keep working while patches sync.</system:String>
+  <system:String x:Key="hotfix.done">Patches synced</system:String>
+  <system:String x:Key="hotfix.partial">Some patches will be retried</system:String>
+  <system:String x:Key="hotfix.recent.search">Search recent projects</system:String>
+  <system:String x:Key="hotfix.recent.empty">No matching projects</system:String>
   <system:String x:Key="updater.skip">Skip this version on startup</system:String>
   <system:String x:Key="updater.setup">Download installer</system:String>
   <system:String x:Key="updater.restart">Update and restart</system:String>

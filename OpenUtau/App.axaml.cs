@@ -15,11 +15,15 @@ using OpenUtau.App.Views;
 using OpenUtau.Colors;
 using OpenUtau.Core.Assistant.Agents;
 using OpenUtau.App.Theme;
+using OpenUtau.App.Performance;
+using OpenUtau.Core;
+using OpenUtau.Core.DawIntegration;
 using Serilog;
 
 namespace OpenUtau.App {
     public class App : Application {
         Task themeReady = Task.CompletedTask;
+        int exitCleanupStarted;
 
         public override void Initialize() {
             Log.Information("Initializing application.");
@@ -40,6 +44,7 @@ namespace OpenUtau.App {
             SmoothScrollViewer.RegisterClassHandlers();
             WorkspaceScrollbarHelper.RegisterClassHandlers();
             if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) {
+                desktop.Exit += OnDesktopExit;
                 AgentModelCatalog.ImportShippedProviderPreset();
                 AgentModelSync.Start();
                 if (OperatingSystem.IsWindows()) {
@@ -52,6 +57,36 @@ namespace OpenUtau.App {
             }
 
             base.OnFrameworkInitializationCompleted();
+        }
+
+        void OnDesktopExit(object? sender, EventArgs e) {
+            if (Interlocked.Exchange(ref exitCleanupStarted, 1) != 0) {
+                return;
+            }
+            try {
+                WindowsPerformanceScheduler.Inst.Dispose();
+            } catch (Exception error) {
+                Log.Warning(error, "Failed to clean up Windows performance scheduling.");
+            }
+            if (!DocManager.Inst.IsInitialized) {
+                return;
+            }
+            try {
+                PlaybackManager.Inst.Shutdown();
+            } catch (Exception error) {
+                Log.Warning(error, "Failed to shut down playback.");
+            }
+            try {
+                DawAutoConnector.Inst.Dispose();
+                DawManager.Inst.Dispose();
+            } catch (Exception error) {
+                Log.Warning(error, "Failed to shut down DAW integration.");
+            }
+            try {
+                DocManager.Inst.Shutdown();
+            } catch (Exception error) {
+                Log.Warning(error, "Failed to shut down document workers.");
+            }
         }
 
         public void InitializeCulture() {

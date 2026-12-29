@@ -83,6 +83,10 @@
           <TextBlock Text="2. 打开“编辑 → 智能音高线…”，切换轻柔、自然或有力，观察曲线和峰值。" LineHeight="22"/>
           <TextBlock Text="3. 点击“生成”后试听。默认保留已有音高，想重画时勾选“覆盖已有音高线”。不满意可以撤销。" LineHeight="22"/>
         </StackPanel>
+        <StackPanel Name="PerformanceStep" Spacing="10" IsVisible="False">
+          <Border Name="PerformanceHost" MaxWidth="530"/>
+          <TextBlock Name="PerformanceHint" Classes="hint" TextAlignment="Center"/>
+        </StackPanel>
         <StackPanel Name="Setup" Spacing="12" IsVisible="False">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
             <TextBlock Text="AI 服务" Classes="step" VerticalAlignment="Center"/>

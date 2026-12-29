@@ -22,6 +22,7 @@ namespace OpenUtau.Core.Pipeline {
                 loaded = true;
             }
             public override string Id => "hash-fixture-singer";
+            public override USingerType SingerType => USingerType.Classic;
             public override IList<USubbank> Subbanks => new USubbank[0];
             public override bool TryGetOto(string phoneme, out UOto oto) {
                 oto = phoneme == "A" ? otoA : (UOto)null;

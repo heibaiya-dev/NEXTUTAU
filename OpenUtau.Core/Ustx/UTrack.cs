@@ -29,11 +29,17 @@ namespace OpenUtau.Core.Ustx {
                 Wavtool = null;
                 return;
             }
-            if (string.IsNullOrEmpty(renderer)) {
-                renderer = Renderers.GetDefaultRenderer(track.Singer.SingerType);
-            }
-            if (renderer != Renderer?.ToString()) {
-                Renderer = Renderers.GetOrCreate(renderer);
+            if (string.IsNullOrEmpty(renderer) || renderer != Renderer?.ToString()) {
+                Renderer = string.IsNullOrEmpty(renderer) ? null : Renderers.GetOrCreate(renderer);
+                if (Renderer == null) {
+                    // 旧工程可能引用已移除的渲染器，按当前声库类型重新选择默认引擎。
+                    if (Renderers.GetSupportedRenderers(track.Singer.SingerType).Length == 0) return;
+                    string fallback = Renderers.GetDefaultRenderer(track.Singer.SingerType);
+                    if (!string.IsNullOrEmpty(renderer))
+                        Log.Warning("Renderer {Renderer} is unavailable; using {Fallback} instead.", renderer, fallback);
+                    renderer = fallback;
+                    Renderer = Renderers.GetOrCreate(renderer);
+                }
             }
             if (renderer == Renderers.CLASSIC) {
                 if (string.IsNullOrEmpty(resampler)) {

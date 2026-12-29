@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
-using Avalonia.Media.TextFormatting;
 using OpenUtau.App.Controls;
 using OpenUtau.Core;
 using OpenUtau.Core.Ustx;
@@ -117,7 +116,7 @@ namespace OpenUtau.App.ViewModels {
         /// <summary>As <see cref="HitTestOtherPartNote"/>, for a click on the phonemes at the point.</summary>
         public UVoicePart? HitTestOtherPartPhoneme(Point point) {
             var part = viewModel.Part;
-            if (part == null || !viewModel.ShowPhoneme || HitTestPhoneme(point).hit) {
+            if (part == null || !viewModel.ShowPhoneme || HitTestPhoneme(point, out var alias).hit || alias.hit) {
                 return null;
             }
             int tick = viewModel.PointToTick(point) + part.position;
@@ -434,9 +433,12 @@ namespace OpenUtau.App.ViewModels {
             return default;
         }
 
-        public PhonemeHitInfo HitTestPhoneme(Point mousePos) {
+        // Resolve the alias first for hover, dragging and right-click reset alike. In the
+        // compact panel its right edge overlaps the next timing handle's grab radius.
+        public PhonemeHitInfo HitTestPhoneme(Point mousePos, out AliasHitInfo alias) {
+            alias = HitTestAlias(mousePos);
             var part = viewModel.Part;
-            if (part == null || !viewModel.ShowPhoneme) {
+            if (alias.hit || part == null || !viewModel.ShowPhoneme) {
                 return default;
             }
             var timeAxis = viewModel.Project.timeAxis;
@@ -522,11 +524,14 @@ namespace OpenUtau.App.ViewModels {
                         result.hitPosition = true;
                         return result;
                     }
-                } else if (Math.Abs(xLeft - mousePos.X) < 3) {
-                    result.phoneme = phoneme;
-                    result.hit = true;
-                    result.hitPosition = true;
-                    return result;
+                } else {
+                    var (barY, barHeight) = ViewConstants.GetClassicPhonemeEnvelopeLayout();
+                    if (mousePos.Y >= barY && mousePos.Y <= barY + barHeight && Math.Abs(xLeft - mousePos.X) < 3) {
+                        result.phoneme = phoneme;
+                        result.hit = true;
+                        result.hitPosition = true;
+                        return result;
+                    }
                 }
             }
             return result;
@@ -534,7 +539,8 @@ namespace OpenUtau.App.ViewModels {
 
         public AliasHitInfo HitTestAlias(Point mousePos) {
             var part = viewModel.Part;
-            if (part == null || !viewModel.ShowPhoneme) {
+            if (part == null || !viewModel.ShowPhoneme || viewModel.TickWidth <= ViewConstants.PianoRollTickWidthShowDetails ||
+                    (!Preferences.Default.DiffSingerPhonemePanelMode && mousePos.Y >= ViewConstants.GetClassicPhonemeEnvelopeLayout().barY)) {
                 return default;
             }
             AliasHitInfo result = default;
@@ -559,9 +565,6 @@ namespace OpenUtau.App.ViewModels {
                 if (note.OverlapError) {
                     continue;
                 }
-                if (viewModel.TickWidth <= ViewConstants.PianoRollTickWidthShowDetails) {
-                    continue;
-                }
                 // DiffSinger mode: tag above bars (tag strip +20px, hidden when DiffSingerLangCodeHide), phoneme inside bars; bar height = PhonemePanelHeight
                 if (Preferences.Default.DiffSingerPhonemePanelMode) {
                     double tagStripHeight = 0;
@@ -576,14 +579,15 @@ namespace OpenUtau.App.ViewModels {
                     // Leave this stick's right half for grab (left edge inset), and 1px left of
                     // the *next* stick center so the resize cursor hits the stick line itself.
                     // The rest of the next stick's left half stays covered — avoids neighbor steals.
-                    double leftEdge = OpenUtau.App.Controls.PhonemeViewport.StickGrabHalfWidth;
-                    double nextStickLeftPx = OpenUtau.App.Controls.PhonemeViewport.StickCenterLeftCursorPx;
                     double xLeft = viewModel.TickToneToPoint(phoneme.position, 0).X;
-                    double xRight = viewModel.TickToneToPoint(phoneme.End, 0).X;
-                    double w = Math.Max(0, xRight - xLeft - leftEdge - nextStickLeftPx);
-                    var tagRect = new Rect(xLeft + leftEdge, 0, w, tagStripHeight);
-                    var phonemeRect = new Rect(xLeft + leftEdge, barY, w, barHeight);
-                    if (tagRect.Contains(mousePos)) {
+                    double width = viewModel.TickToneToPoint(phoneme.End, 0).X - xLeft;
+                    if (width <= 0) continue;
+                    // Keep the middle of a short phoneme editable even when two grab areas overlap.
+                    double leftEdge = PhonemeViewport.LabelInset(width);
+                    double rightEdge = Math.Min(PhonemeViewport.StickCenterLeftCursorPx, width / 4);
+                    var tagRect = new Rect(xLeft, 0, width, tagStripHeight);
+                    var phonemeRect = new Rect(xLeft + leftEdge, barY, width - leftEdge - rightEdge, barHeight);
+                    if (mousePos.Y < barY && tagRect.Contains(mousePos)) {
                         result.phoneme = phoneme;
                         result.hit = true;
                         result.hitTagLine = true;
@@ -601,9 +605,7 @@ namespace OpenUtau.App.ViewModels {
                 if (string.IsNullOrEmpty(phonemeText)) {
                     continue;
                 }
-                (double textX, double textY, Size size, TextLayout textLayout)
-                    = PhonemeUIRender.AliasPosition(viewModel, phoneme, langCode, ref lastTextEndX, ref raiseText);
-                var rect = new Rect(new Point(textX - 2, textY + 1.5), size);
+                var (rect, _) = PhonemeUIRender.AliasPosition(viewModel, phoneme, langCode, ref lastTextEndX, ref raiseText);
                 if (rect.Contains(mousePos)) {
                     result.phoneme = phoneme;
                     result.hit = true;

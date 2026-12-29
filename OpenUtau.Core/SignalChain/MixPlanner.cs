@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -404,19 +403,17 @@ namespace OpenUtau.Core {
         public bool IsPartReady(UPart part, IEnumerable<ulong> currentHashes = null) {
             lock (lockObj) {
                 if (currentHashes != null) {
-                    var hashes = currentHashes as ICollection<ulong> ?? currentHashes.ToList();
-                    if (hashes.Count == 0) {
+                    if (!completeParts.TryGetValue(part, out var done) || !cache.TryGetValue(part, out var pcm)) {
                         return false;
                     }
-                    if (!completeParts.TryGetValue(part, out var done)) {
-                        return false;
-                    }
-                    foreach (var h in hashes) {
-                        if (!done.Contains(h) || !TryGetCache(part, h, out _)) {
+                    bool any = false;
+                    foreach (var h in currentHashes) {
+                        if (!done.Contains(h) || !pcm.ContainsKey(h)) {
                             return false;
                         }
+                        any = true;
                     }
-                    return true;
+                    return any;
                 }
                 if (sessionParts.TryGetValue(part, out var ps)) {
                     foreach (var slot in ps.samples) {
@@ -441,6 +438,34 @@ namespace OpenUtau.Core {
 
         // ==================== readers (UI / DAW) ====================
 
+        // RenderView refreshes all projections when any phrase finishes. PCM changes
+        // invalidate displaySources separately; these are the ordered inputs to SampleSlot.
+        private static bool SameMixLayout(RenderProjection a, RenderProjection b) {
+            if (ReferenceEquals(a, b)) return true;
+            if (a.Phrases.Count != b.Phrases.Count) return false;
+            for (int i = 0; i < a.Phrases.Count; i++) {
+                var x = a.Phrases[i];
+                var y = b.Phrases[i];
+                if (x.Hash != y.Hash || x.Layout.StartMs != y.Layout.StartMs || x.Layout.EndMs != y.Layout.EndMs) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // Under lockObj: a pending snapshot can lag the live cache. After building an
+        // index outside the lock, its slots must still refer to the same frozen PCM.
+        private bool HasProjectionPcm(RenderProjection projection, SampleSlot[]? slots = null) {
+            if (!cache.TryGetValue(projection.Part, out var pcm)) return false;
+            for (int i = 0; i < projection.Phrases.Count; i++) {
+                if (!pcm.TryGetValue(projection.Phrases[i].Hash, out var audio)) return false;
+                if (slots != null && (slots[i].Channels != audio.channels || !ReferenceEquals(slots[i].Data, audio.pcm))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         /// <summary>滚动、缩放和淡入复用同一乐句布局的只读混音索引。建索引及混音在锁外完成。</summary>
         public bool TryMixProjection(RenderProjection projection, int position, float[] buffer, int count)
         {
@@ -450,10 +475,13 @@ namespace OpenUtau.Core {
             long version;
             lock (lockObj)
             {
+                // A completed range does not imply the whole projection is ready, even on a layout hit.
+                if (!projection.Ready && !HasProjectionPcm(projection)) return false;
                 version = pcmVersion;
-                if (displaySources.TryGetValue(part, out var previous) && previous.snapshot == projection)
+                if (displaySources.TryGetValue(part, out var previous) && SameMixLayout(previous.snapshot, projection))
                 {
                     source = previous.source;
+                    if (!ReferenceEquals(previous.snapshot, projection)) displaySources[part] = (projection, source);
                 }
                 else
                 {
@@ -474,7 +502,8 @@ namespace OpenUtau.Core {
                 source.SetSlots(slots);
                 lock (lockObj)
                 {
-                    if (version == pcmVersion) displaySources[part] = (projection, source);
+                    if (version != pcmVersion && !HasProjectionPcm(projection, slots)) return false;
+                    displaySources[part] = (projection, source);
                 }
             }
             source.Mix(position, buffer, 0, count);

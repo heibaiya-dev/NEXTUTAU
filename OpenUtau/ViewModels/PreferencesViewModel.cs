@@ -183,6 +183,7 @@ namespace OpenUtau.App.ViewModels {
         [Reactive] public partial bool ReduceAnimations { get; set; }
         [Reactive] public partial bool ShowPlaybackNoteHighlight { get; set; }
         [Reactive] public partial bool ShowPlaybackNoteBounce { get; set; }
+        [Reactive] public partial bool ShowPlaybackPitchTrail { get; set; }
         [Reactive] public partial bool DetachPianoRoll { get; set; }
         [Reactive] public partial bool ShowNoteBorder { get; set; }
         [Reactive] public partial double NoteBorderThickness { get; set; }
@@ -207,7 +208,7 @@ namespace OpenUtau.App.ViewModels {
 
         // Diffsinger
         public static readonly List<int> DiffSingerStepsChoices = new List<int> {
-            1, 2, 5, 10, 20, 30, 40, 50, 100, 200, 500, 1000,
+            1, 2, 5, 10, 20, 30, 40, 50, 100, 200, 500, 1000, 1500, 2000, Core.DiffSinger.DiffSingerUtils.MaxSteps,
         };
         public List<int> DiffSingerStepsOptions { get; } = DiffSingerStepsChoices;
         public List<int> DiffSingerStepsVarianceOptions { get; } = DiffSingerStepsChoices;
@@ -674,6 +675,7 @@ namespace OpenUtau.App.ViewModels {
             ReduceAnimations = Preferences.Default.ReduceAnimations;
             ShowPlaybackNoteHighlight = Preferences.Default.ShowPlaybackNoteHighlight;
             ShowPlaybackNoteBounce = Preferences.Default.ShowPlaybackNoteBounce;
+            ShowPlaybackPitchTrail = Preferences.Default.ShowPlaybackPitchTrail;
             DetachPianoRoll = Preferences.Default.DetachPianoRoll;
             ShowNoteBorder = Preferences.Default.ShowNoteBorder;
             NoteBorderThickness = Math.Clamp(Preferences.Default.NoteBorderThickness, 0.5, 4);
@@ -1056,6 +1058,12 @@ namespace OpenUtau.App.ViewModels {
                     Preferences.Save();
                     MessageBus.Current.SendMessage(new PianorollRefreshEvent("PlaybackNoteBounce"));
                 });
+            this.WhenAnyValue(vm => vm.ShowPlaybackPitchTrail)
+                .Skip(1)
+                .Subscribe(enabled => {
+                    Preferences.Default.ShowPlaybackPitchTrail = enabled;
+                    Preferences.Save();
+                });
             this.WhenAnyValue(vm => vm.DetachPianoRoll)
                 .Skip(1)
                 .ObserveOn(AvaloniaUiScheduler.Instance)
@@ -1266,20 +1274,26 @@ namespace OpenUtau.App.ViewModels {
             this.WhenAnyValue(vm => vm.DiffSingerSteps)
                 .Skip(1)
                 .Subscribe(index => {
+                    if (index == Preferences.Default.DiffSingerSteps || !DiffSingerStepsChoices.Contains(index)) return;
                     Preferences.Default.DiffSingerSteps = index;
                     Preferences.Save();
+                    PlaybackManager.Inst.RefreshDiffSingerQuality();
                 });
             this.WhenAnyValue(vm => vm.DiffSingerStepsVariance)
                  .Skip(1)
                  .Subscribe(index => {
+                     if (index == Preferences.Default.DiffSingerStepsVariance || !DiffSingerStepsChoices.Contains(index)) return;
                      Preferences.Default.DiffSingerStepsVariance = index;
                      Preferences.Save();
+                     PlaybackManager.Inst.RefreshDiffSingerQuality();
                  });
             this.WhenAnyValue(vm => vm.DiffSingerStepsPitch)
                 .Skip(1)
                 .Subscribe(index => {
+                    if (index == Preferences.Default.DiffSingerStepsPitch || !DiffSingerStepsChoices.Contains(index)) return;
                     Preferences.Default.DiffSingerStepsPitch = index;
                     Preferences.Save();
+                    if (!string.IsNullOrEmpty(Preferences.Default.DiffSingerPitchSourceSingerId)) RefreshClassicPitch();
                 });
             this.WhenAnyValue(vm => vm.DiffSingerDepth)
                 .Skip(1)
@@ -1357,9 +1371,20 @@ namespace OpenUtau.App.ViewModels {
             this.WhenAnyValue(vm => vm.DiffSingerPitchSourceSinger)
                 .Skip(1)
                 .Subscribe(option => {
-                    Preferences.Default.DiffSingerPitchSourceSingerId = option?.Id ?? string.Empty;
+                    string id = option?.Id ?? string.Empty;
+                    if (Preferences.Default.DiffSingerPitchSourceSingerId == id) return;
+                    Preferences.Default.DiffSingerPitchSourceSingerId = id;
                     Preferences.Save();
+                    RefreshClassicPitch();
                 });
+
+            static void RefreshClassicPitch() {
+                var project = DocManager.Inst.Project;
+                foreach (var part in project.parts.OfType<UVoicePart>().Where(Core.Editing.ClassicLivePitch.IsEnabled)) {
+                    project.Validate(new ValidateOptions { Part = part, SkipTiming = true, SkipPhoneme = true, SkipPhonemizer = true });
+                    DocManager.Inst.ExecuteCmd(new PreRenderNotification(part));
+                }
+            }
             this.WhenAnyValue(vm => vm.DiffSingerLangCodeHide)
                 .Skip(1)
                 .Subscribe(useCache => {

@@ -67,6 +67,7 @@ namespace OpenUtau.UiTest {
                 HeadlessUi.Flush();
                 HeadlessUi.SaveScreenshot(window, $"{nameof(PianoRollPitchDrawTest)}-{name}");
                 window.Close();
+                pianoRoll.Dispose();
                 // Leave no unsaved edits behind for later tests, which share DocManager.
                 document.ExecuteCmd(new LoadProjectNotification(Core.Format.Ustx.Create()));
                 tool.BaseTool = previousBase;
@@ -99,6 +100,65 @@ namespace OpenUtau.UiTest {
             Assert.Empty(line.Points);
             Assert.NotNull(line.StrokeDashArray);
         }
+
+        [Fact]
+        public void CurveAnchorsEditOnlyThePrimaryLaneAndUndoOncePerGesture() => WithPianoRoll((window, notes, canvas, part) => {
+            var roll = canvas.FindAncestorOfType<PianoRoll>()!;
+            notes.TickOffset = notes.ClampTickOffset(0);
+            notes.ShowExpressions = true;
+            notes.PrimaryKey = Core.Format.Ustx.BREC;
+            HeadlessUi.Flush();
+            var tool = roll.FindControl<ListBoxItem>("CurveAnchorTool")!;
+            Assert.True(tool.IsEffectivelyVisible);
+            var button = tool.TranslatePoint(new Rect(tool.Bounds.Size).Center, window)!.Value;
+            window.MouseDown(button, MouseButton.Left);
+            window.MouseUp(button, MouseButton.Left);
+            HeadlessUi.Flush();
+            var lane = roll.GetVisualDescendants().OfType<ExpressionCanvas>().Single(c => c.ShowAnchors);
+            Point At(int tick, int value) => lane.TranslatePoint(new Point(notes.TickToneToPoint(tick, 0).X,
+                lane.Bounds.Height * (100 - value) / 200), window)!.Value;
+            void Click(int tick, int value, MouseButton mouse = MouseButton.Left) {
+                window.MouseDown(At(tick, value), mouse);
+                window.MouseUp(At(tick, value), mouse);
+                HeadlessUi.Flush();
+            }
+            Click(2200, 40);
+            Assert.Empty(part.curves);
+            Click(200, 50);
+            Click(800, -50);
+            Click(500, 0);
+            var curve = Assert.Single(part.curves);
+            Assert.Equal(Core.Format.Ustx.BREC, curve.abbr);
+            Assert.Equal(new[] { 200, 500, 800 }, curve.xs);
+            Assert.Equal(new[] { 50, 0, -50 }, curve.ys);
+            var revision = DocManager.Inst.Revision;
+            window.MouseDown(At(500, 0), MouseButton.Left);
+            window.MouseMove(At(700, 30), RawInputModifiers.LeftMouseButton);
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            window.MouseUp(At(700, 30), MouseButton.Left);
+            Assert.Equal(revision, DocManager.Inst.Revision);
+            Assert.Equal(500, curve.xs[1]);
+            window.MouseDown(At(500, 0), MouseButton.Left);
+            window.MouseMove(At(550, 20), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(At(600, 50), RawInputModifiers.LeftMouseButton);
+            HeadlessUi.Flush();
+            Assert.Equal(500, curve.xs[1]);
+            Assert.False(DocManager.Inst.HasOpenUndoGroup);
+            window.MouseUp(At(600, 50), MouseButton.Left);
+            Assert.Equal(new[] { 200, 600, 800 }, curve.xs);
+            Assert.Equal(0, curve.Sample(700));
+            Click(400, -40, MouseButton.Right);
+            Click(600, 50, MouseButton.Right);
+            Assert.Equal(new[] { 200, 800 }, curve.xs);
+            DocManager.Inst.Undo();
+            Assert.Equal(600, curve.xs[1]);
+            DocManager.Inst.Undo();
+            Assert.Equal(500, curve.xs[1]);
+            Assert.Equal(0, curve.ys[1]);
+            DocManager.Inst.Redo();
+            Assert.Equal(600, curve.xs[1]);
+        });
 
         [Fact]
         public void AltDragStoresTargetsWithoutPenStrokesAndDeletesWithUndo() => WithPianoRoll((window, notesVm, canvas, part) => {

@@ -1,0 +1,36 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:OpenUtau.App.Controls" x:Class="OpenUtau.App.Controls.LivePitchSettingsButton"
+             ClipToBounds="True" Height="32" VerticalAlignment="Center">
+  <UserControl.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="/Styles/AgentIcons.axaml"/>
+      </ResourceDictionary.MergedDictionaries>
+    </ResourceDictionary>
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <Style Selector="c|LivePitchSettingsButton.compact TextBlock.label">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="Button.motion.open">
+      <Style.Animations>
+        <Animation Duration="0:0:0.16" Easing="CubicEaseOut">
+          <KeyFrame Cue="0%"><Setter Property="TranslateTransform.X" Value="-30"/></KeyFrame>
+          <KeyFrame Cue="100%"><Setter Property="TranslateTransform.X" Value="0"/></KeyFrame>
+        </Animation>
+      </Style.Animations>
+    </Style>
+  </UserControl.Styles>
+  <Button Name="AutoPitchSettingsButton" IsVisible="{Binding NotesViewModel.ClassicLivePitchEnabled}"
+          Classes.open="{Binding NotesViewModel.ClassicLivePitchEnabled}" Classes.motion="{Binding !AppearancePreferences.ReduceAnimations}"
+          MinWidth="32" Height="32" Padding="7,0" CornerRadius="4" HorizontalContentAlignment="Center"
+          Background="{DynamicResource WorkspaceCardBrush}" Foreground="{DynamicResource PianoRollSideAccentLivePitchBrush}"
+          BorderBrush="{DynamicResource FluentControlStrokeBrush}" BorderThickness="1" Click="OnOpenSettings"
+          AutomationProperties.Name="{DynamicResource livepitch.settings}" ToolTip.Tip="{DynamicResource livepitch.settings}">
+    <Button.RenderTransform><TranslateTransform/></Button.RenderTransform>
+    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+      <PathIcon Data="{StaticResource AgentIconSliders}" Width="16" Height="16"/>
+      <TextBlock Classes="label" Text="{DynamicResource livepitch.settings}" FontSize="12" VerticalAlignment="Center"/>
+    </StackPanel>
+  </Button>
+</UserControl>

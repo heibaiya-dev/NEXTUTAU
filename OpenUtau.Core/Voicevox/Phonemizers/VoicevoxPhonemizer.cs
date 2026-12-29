@@ -34,60 +34,43 @@ namespace OpenUtau.Core.Voicevox {
             var config = this.config ?? throw new VoicevoxException("VOICEVOX singer is not loaded.");
             VoicevoxNote[] vNotes = new VoicevoxNote[phrase.Length];
             for (int i = 0; i < phrase.Length; i++) {
-                var currentLyric = phrase[i][0].lyric.Normalize();
-                var lyricList = currentLyric.Split(" ");
-                if (!VoicevoxUtils.IsSyllableVowelExtensionNote(lyricList[^1])) {
-                    if (VoicevoxUtils.IsPau(lyricList[^1])) {
-                        currentLyric = string.Empty;
-                    } else if (VoicevoxUtils.dic.IsDic(lyricList[^1])) {
-                        currentLyric = VoicevoxUtils.dic.Lyrictodic(lyricList[^1]);
-                    } else if (VoicevoxUtils.IsKana(lyricList[^1])) {
-                        currentLyric = lyricList[^1];
-                    } else {
-                        currentLyric = string.Empty;
-                    }
-                }
+                var note = phrase[i][0];
+                double startMs = timeAxis.TickPosToMsPos(note.position);
                 vNotes[i] = new VoicevoxNote() {
-                    lyric = currentLyric,
-                    positionMs = timeAxis.TickPosToMsPos(phrase[i][0].position),
-                    durationMs = timeAxis.TickPosToMsPos(phrase[i][0].position + phrase[i][0].duration) - timeAxis.TickPosToMsPos(phrase[i][0].position),
-                    tone = phrase[i][0].tone + (phrase[i][0].phonemeAttributes.FirstOrDefault().toneShift ?? 0)
+                    lyric = VoicevoxUtils.QueryLyric(note.lyric),
+                    positionMs = startMs,
+                    durationMs = timeAxis.TickPosToMsPos(note.position + note.duration) - startMs,
+                    tone = note.tone + (note.phonemeAttributes.FirstOrDefault().toneShift ?? 0)
                 };
             }
             VoicevoxQueryMain vqMain = VoicevoxUtils.NoteGroupsToVQuery(vNotes, timeAxis);
-            VoicevoxSynthParams vsParams = new VoicevoxSynthParams();
+            // Resolve the same final style before querying. Intermediate matches
+            // used to synthesize a whole score whose response was then discarded.
             string singerID = VoicevoxUtils.defaultID;
             if (config.base_singer_style != null) {
                 foreach (var s in config.base_singer_style) {
-                    if (s.name.Equals(config.base_singer_name)) {
-                        vsParams = VoicevoxUtils.VoicevoxVoiceBase(vqMain, s.styles.id.ToString());
-                        if (s.styles.name.Equals(config.base_singer_style_name)) {
-                            break;
-                        }
-                    } else {
-                        vsParams = VoicevoxUtils.VoicevoxVoiceBase(vqMain, singerID);
+                    if (!s.name.Equals(config.base_singer_name)) {
+                        singerID = VoicevoxUtils.defaultID;
                         break;
                     }
+                    singerID = s.styles.id.ToString();
+                    if (s.styles.name.Equals(config.base_singer_style_name)) break;
                 }
-            } else {
-                vsParams = VoicevoxUtils.VoicevoxVoiceBase(vqMain, singerID);
             }
-
-            List<Phonemes> list = vsParams.phonemes;
+            var list = config.base_singer_style is { Count: 0 }
+                ? new List<Phonemes>() : VoicevoxUtils.VoicevoxVoiceBase(vqMain, singerID).phonemes;
+            int cursor = 0;
             foreach (var note in vqMain.notes) {
                 if (note.vqnindex < 0) {
-                    if (list.Count > 0) {
-                        list.RemoveAt(0);
-                    }
+                    if (cursor < list.Count) cursor++;
                     continue;
                 }
                 var noteGroup = phrase[note.vqnindex];
                 int notePos = noteGroup[0].position;
                 // Positions are relative to the start of the note.
                 var phonemes = new List<Tuple<string, int>>();
-                while (list.Count > 0) {
-                    var current = list[0];
-                    list.RemoveAt(0);
+                while (cursor < list.Count) {
+                    var current = list[cursor++];
                     if (VoicevoxUtils.phoneme_List.vowels.Contains(current.phoneme)) {
                         phonemes.Add(Tuple.Create(current.phoneme, 0));
                         break;

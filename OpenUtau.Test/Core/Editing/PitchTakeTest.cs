@@ -144,6 +144,171 @@ namespace OpenUtau.Test.Core.Editing {
         }
 
         [Fact]
+        public void PhonemeOffsetDelaysTheScoopButDoesNotChangeAFrozenPhrase() {
+            var (project, track, part) = PhraseSourceHashTest.BuildFixture(new ClassicRenderer());
+            part.Duration = 1920;
+            var first = part.notes.First();
+            var settings = SmartPitchSettings.Natural with { Seed = 42, ReplaceExisting = true };
+            var job = SmartPitch.Prepare(project, part, [first], settings);
+            var original = job.Generate();
+            ClassicLivePitch.SetEnabled(part, true).Execute();
+            var frozen = PhraseSource.FromPart(project, track, part, 1);
+            var before = frozen.BuildPhrases()[0];
+            var phone = part.phonemes[0];
+            phone.position += 48;
+            phone.Validate(new OpenUtau.Core.ValidateOptions(), project, track, part, first);
+            var delayed = SmartPitch.Prepare(project, part, [first], settings).Generate();
+            Assert.True(original.SampleDeviation(30) < -20);
+            Assert.InRange(delayed.SampleDeviation(30), -2, 2);
+            Assert.True(delayed.SampleDeviation(80) < -20);
+            Assert.Equal(original.Curve!.ys, job.Generate().Curve!.ys);
+            Assert.Equal(before.pitches, frozen.BuildPhrases()[0].pitches);
+            Assert.NotEqual(before.hash, RenderPhrase.FromPart(project, track, part)[0].hash);
+        }
+
+        [Fact]
+        public void SmartTakeFreezesLiveParametersAndDoesNotDoubleOrRestartThePhrase() {
+            var (project, track, part) = PhraseSourceHashTest.BuildFixture(new ClassicRenderer());
+            part.Duration = 1920;
+            var notes = part.notes.ToArray();
+            var manual = part.curves.Single(c => c.abbr == Expr.PITD);
+            var settings = SmartPitchSettings.Strong with { VibratoStart = 12, VibratoPeriod = 135, PitchCorrection = false };
+            ClassicLivePitch.SetSettings(part, settings).Execute();
+            Assert.Equal(settings with { Seed = 42 }, SmartPitch.DefaultsFor(part));
+            var before = RenderPhrase.FromPart(project, track, part);
+            var local = SmartPitch.Prepare(project, part, [notes[2]]).Generate();
+            Assert.Equal(42, local.Seed);
+            Assert.Equal(1, local.GeneratedNotes);
+            var cmd = local.CreateTakeCommand("local");
+            cmd.Execute();
+            var version = PitchTakes.Active(part)!;
+            Assert.False(version.TrySample(notes[3].position, out _));
+            var frozen = RenderPhrase.FromPart(project, track, part);
+            Assert.Equal(before[0].pitches, frozen[0].pitches);
+            Assert.Equal(before[1].pitches, frozen[1].pitches);
+            ClassicLivePitch.SetEnabled(part, false).Execute();
+            Assert.Equal(settings, ClassicLivePitch.GetSettings(part));
+            var saved = RenderPhrase.FromPart(project, track, part)[1];
+            int origin = saved.position - part.position - saved.leading;
+            for (int i = 0; i < saved.pitches.Length; ++i) {
+                int tick = origin + i * UCurve.interval;
+                if (tick >= notes[2].position && tick < notes[2].End) Assert.Equal(before[1].pitches[i], saved.pitches[i]);
+            }
+            Assert.Same(manual, part.curves.Single(c => c.abbr == Expr.PITD));
+        }
+
+        [Fact]
+        public void LiveSettingsRoundTripAndChangeOnlyEligiblePitchInTheSnapshot() {
+            var (project, track, part) = PhraseSourceHashTest.BuildFixture(new ClassicRenderer());
+            part.Duration = 1920;
+            var manual = part.curves.Single(c => c.abbr == Expr.PITD);
+            var original = RenderPhrase.FromPart(project, track, part);
+            var settings = SmartPitchSettings.Strong with { VibratoStart = 9, VibratoPeriod = 130, PitchCorrection = false };
+            var apply = ClassicLivePitch.SetSettings(part, settings);
+            apply.Execute();
+            Assert.True(ClassicLivePitch.IsEnabled(part));
+            Assert.Equal(settings, ClassicLivePitch.GetSettings(part));
+            var frozen = PhraseSource.FromPart(project, track, part, 1);
+            var live = frozen.BuildPhrases()[0];
+            Assert.NotEqual(original[0].hash, live.hash);
+            var change = ClassicLivePitch.SetSettings(part, settings with { Expression = 0 });
+            change.Execute();
+            Assert.Equal(original[0].pitches, RenderPhrase.FromPart(project, track, part)[0].pitches);
+            Assert.Equal(live.pitches, frozen.BuildPhrases()[0].pitches);
+            change.Unexecute();
+            Assert.Equal(live.hash, RenderPhrase.FromPart(project, track, part)[0].hash);
+            var disable = ClassicLivePitch.SetEnabled(part, false);
+            disable.Execute();
+            Assert.False(ClassicLivePitch.IsEnabled(part));
+            var yaml = OpenUtau.Core.Yaml.DefaultSerializer.Serialize(part);
+            var copy = OpenUtau.Core.Yaml.DefaultDeserializer.Deserialize<UVoicePart>(yaml);
+            Assert.False(ClassicLivePitch.IsEnabled(copy));
+            Assert.Equal(settings, ClassicLivePitch.GetSettings(copy));
+            foreach (bool right in new[] { true, false }) {
+                var half = new UVoicePart { maskedCurves = PitchTakes.SplitMasks(copy, 960, right) };
+                ClassicLivePitch.SetEnabled(half, true).Execute();
+                Assert.Equal(settings, ClassicLivePitch.GetSettings(half));
+            }
+            disable.Unexecute();
+            apply.Unexecute();
+            Assert.Empty(part.maskedCurves);
+            Assert.Same(manual, part.curves.Single(c => c.abbr == Expr.PITD));
+            Assert.Equal(original[0].pitches, RenderPhrase.FromPart(project, track, part)[0].pitches);
+        }
+
+        [Fact]
+        public void ClassicLivePitchFollowsTheScoreAndNeverWritesGeneratedSamples() {
+            var (project, track, part) = PhraseSourceHashTest.BuildFixture(new ClassicRenderer());
+            part.Duration = 1920;
+            var manual = part.curves.Single(c => c.abbr == Expr.PITD);
+            var original = RenderPhrase.FromPart(project, track, part);
+            Assert.True(ClassicLivePitch.IsSupported(project, track));
+            Assert.False(ClassicLivePitch.IsEnabled(part));
+            var toggle = ClassicLivePitch.SetEnabled(part, true);
+            toggle.Execute();
+            var frozen = PhraseSource.FromPart(project, track, part, 1);
+            var live = frozen.BuildPhrases();
+            Assert.NotEqual(original[0].hash, live[0].hash);
+            Assert.Equal(original[0].pitchWithoutVersion, live[0].pitchWithoutVersion);
+            Assert.Equal(original[0].pitches, live[0].PitchForBaking(project, part));
+            var phrase = live[0];
+            int start = phrase.position - part.position - phrase.leading;
+            float[] buffer = [];
+            var preview = new ClassicPitchPreview(project, part).Read(phrase, 0, phrase.pitches.Length, ref buffer);
+            for (int i = 0; i < phrase.pitches.Length; i++) {
+                Assert.Equal(phrase.pitchesBeforeDeviation[i] + manual.Sample(start + 5 * i), phrase.pitches[i], 3);
+                Assert.Equal(phrase.pitches[i], preview[i]);
+            }
+            var last = part.notes.Last();
+            last.lyric = "u";
+            var changed = RenderPhrase.FromPart(project, track, part);
+            Assert.Equal(live[0].hash, changed[0].hash);
+            Assert.NotEqual(live[1].pitches, changed[1].pitches);
+            Assert.Equal(live[1].hash, frozen.BuildPhrases()[1].hash);
+            last.lyric = "+o";
+            Assert.Equal(live[1].hash, RenderPhrase.FromPart(project, track, part)[1].hash);
+            Assert.Single(PitchTakes.List(part));
+            Assert.Single(Assert.Single(part.maskedCurves).runs);
+            string yaml = OpenUtau.Core.Yaml.DefaultSerializer.Serialize(part);
+            var reloaded = OpenUtau.Core.Yaml.DefaultDeserializer.Deserialize<UVoicePart>(yaml);
+            Assert.True(ClassicLivePitch.IsEnabled(reloaded));
+            Assert.Same(manual, part.curves.Single(c => c.abbr == Expr.PITD));
+            Assert.True(ClassicLivePitch.IsEnabled(new UVoicePart { maskedCurves = PitchTakes.SplitMasks(part, 960, true) }));
+            toggle.Unexecute();
+            Assert.Empty(part.maskedCurves);
+            Assert.Equal(original.Select(p => p.hash), RenderPhrase.FromPart(project, track, part).Select(p => p.hash));
+            toggle.Execute();
+            Assert.Equal(live.Select(p => p.hash), RenderPhrase.FromPart(project, track, part).Select(p => p.hash));
+        }
+
+        [Fact]
+        public void ClassicLivePitchHonorsPartialTakesAndControlPointsBeforeManualDeviation() {
+            var (project, track, part) = PhraseSourceHashTest.BuildFixture(new WorldlineRenderer(10));
+            part.Duration = 1920;
+            var version = new UMaskedCurve();
+            version.Set(0, 31, 475, 31);
+            PitchTakes.Create(part, version, 10, "local", 0).Execute();
+            var prior = RenderPhrase.FromPart(project, track, part);
+            ClassicLivePitch.SetEnabled(part, true).Execute();
+            var withLive = RenderPhrase.FromPart(project, track, part);
+            var phrase = withLive[0];
+            int start = phrase.position - phrase.leading - part.position;
+            for (int i = 0; i < phrase.pitches.Length && start + i * 5 < 480; i++)
+                Assert.Equal(prior[0].pitches[i], phrase.pitches[i]);
+            Assert.NotEqual(prior[1].hash, withLive[1].hash);
+            var second = part.notes.ElementAt(1);
+            var shape = new SingingStore(part).Read(project, part, second) with { Anchors = [new(120, 21)] };
+            SingingStore.Build(part, [shape]).Execute();
+            var controlled = RenderPhrase.FromPart(project, track, part)[0];
+            int k = (600 - start) / UCurve.interval;
+            Assert.Equal(6221, controlled.pitchesBeforeDeviation[k], 2);
+            Assert.Equal(6221 + part.curves.Single(c => c.abbr == Expr.PITD).Sample(600), controlled.pitches[k], 2);
+            track.RendererSettings.Renderer = SineRenderer.Instance;
+            Assert.False(ClassicLivePitch.IsSupported(project, track));
+            Assert.Null(ClassicLivePitch.Capture(project, track, part));
+        }
+
+        [Fact]
         public void BorrowedAttackOnlyRepairsBriefExtremeDropsAtTheFirstVoicedEdge() {
             var (project, track, part) = PhraseSourceHashTest.BuildFixture(new ClassicRenderer());
             var phrase = RenderPhrase.FromPart(project, track, part)[0];

@@ -43,13 +43,16 @@ namespace OpenUtau.Classic {
 
         public ulong hash;
 
-        public ResamplerItem(RenderPhrase phrase, RenderPhone phone) {
+        public ResamplerItem(RenderPhrase phrase, RenderPhone phone) : this(phrase, phone, timingOnly: false) { }
+
+        // A phrase synthesizer can consume timing and flags directly without constructing
+        // a separate resampler request, pitch grid or per-phone cache identity.
+        public ResamplerItem(RenderPhrase phrase, RenderPhone phone, bool timingOnly) {
             this.phrase = phrase;
             this.phone = phone;
 
             resampler = ToolsManager.Inst.GetResampler(phone.resampler);
             inputFile = phone.oto.File;
-            inputTemp = VoicebankFiles.Inst.GetSourceTempPath(phrase.singer.Id, phone.oto, ".wav");
             tone = phone.tone;
 
             flags = phone.flags.Where(flag => resampler.SupportsFlag(flag.Item3)).ToArray();
@@ -76,6 +79,12 @@ namespace OpenUtau.Classic {
             durCorrection = phone.durCorrectionMs;
 
             tempo = phone.adjustedTempo;
+            if (timingOnly) {
+                inputTemp = outputFile = string.Empty;
+                pitches = [];
+                return;
+            }
+            inputTemp = VoicebankFiles.Inst.GetSourceTempPath(phrase.singer.Id, phone.oto, ".wav");
 
             double pitchCountMs = (phone.positionMs + phone.envelope[4].X) - (phone.positionMs - pitchLeadingMs);
             int pitchCount = (int)Math.Ceiling(MusicMath.TempoMsToTick(tempo, pitchCountMs) / 5.0);
@@ -180,6 +189,15 @@ namespace OpenUtau.Classic {
             }
         }
 
+        // Both executable wavtools share this argument layout. Formatting must not use
+        // mutable state on the wavtool instance shared between concurrent phrases.
+        internal string GetWavtoolEnvelope() {
+            var env = phone.envelope;
+            return $"{env[0].X - env[0].X} {env[1].X - env[0].X} {env[4].X - env[3].X} " +
+                $"{env[0].Y} {env[1].Y} {env[3].Y} {env[4].Y} {overlap} " +
+                $"{env[4].X - env[4].X} {env[2].X - env[1].X} {env[2].Y}";
+        }
+
         public List<Vector2> EnvelopeMsToSamples() {
             int skipOverSamples = (int)(skipOver * 44100 / 1000);
             var envelope = phone.envelope.ToList();
@@ -194,27 +212,60 @@ namespace OpenUtau.Classic {
         }
 
         public void ApplyEnvelope(float[] samples) {
-            var envelope = EnvelopeMsToSamples();
-            int nextPoint = 0;
-            for (int i = 0; i < samples.Length; ++i) {
-                while (nextPoint < envelope.Count && i > envelope[nextPoint].X) {
-                    nextPoint++;
+            ProcessEnvelope(EnvelopeMsToSamples(), samples, samples, 0, mix: false);
+        }
+
+        // A shared resample must stay immutable: apply the gain while adding the retained
+        // slice, with sample positions still relative to the untrimmed phone.
+        internal static void MixEnvelope(List<Vector2> envelope, ReadOnlySpan<float> samples,
+                Span<float> destination, int start) {
+            ProcessEnvelope(envelope, samples, destination, start, mix: true);
+        }
+
+        static void ProcessEnvelope(List<Vector2> envelope, ReadOnlySpan<float> samples,
+                Span<float> destination, int start, bool mix) {
+            int point = 0;
+            while (!samples.IsEmpty) {
+                while (point < envelope.Count && start > envelope[point].X) point++;
+                var a = envelope[Math.Max(0, point - 1)];
+                var b = point < envelope.Count ? envelope[point] : a;
+                int end = start + samples.Length;
+                if (point < envelope.Count && end - 1 > b.X) {
+                    // The old per-sample test was strictly i > X. Include an integer
+                    // breakpoint and preserve int-to-float rounding even on long recordings.
+                    end = (int)b.X + 1;
+                    while (end > start && end - 1 > b.X) end--;
+                    while (end <= b.X) end++;
                 }
-                float gain;
-                if (nextPoint == 0) {
-                    gain = envelope.First().Y;
-                } else if (nextPoint >= envelope.Count) {
-                    gain = envelope.Last().Y;
-                } else {
-                    var p0 = envelope[nextPoint - 1];
-                    var p1 = envelope[nextPoint];
-                    if (p0.X >= p1.X) {
-                        gain = p0.Y;
-                    } else {
-                        gain = p0.Y + (p1.Y - p0.Y) * (i - p0.X) / (p1.X - p0.X);
+                int count = end - start;
+                int i = 0;
+                float delta = b.Y - a.Y;
+                float width = b.X - a.X;
+                bool ramp = point > 0 && point < envelope.Count && !(a.X >= b.X) && delta != 0;
+                if (Vector.IsHardwareAccelerated && count >= Vector<float>.Count) {
+                    var gain = new Vector<float>(a.Y);
+                    var x = new Vector<float>(a.X);
+                    var dy = new Vector<float>(delta);
+                    var dx = new Vector<float>(width);
+                    for (; i <= count - Vector<float>.Count; i += Vector<float>.Count) {
+                        if (ramp) {
+                            var indices = Vector.ConvertToSingle(new Vector<int>(start + i) + Vector<int>.Indices);
+                            // Multiply before dividing, just like the scalar interpolation.
+                            gain = new Vector<float>(a.Y) + dy * (indices - x) / dx;
+                        }
+                        var block = new Vector<float>(samples[i..]) * gain;
+                        if (mix) block += new Vector<float>(destination[i..]);
+                        block.CopyTo(destination[i..]);
                     }
                 }
-                samples[i] *= gain;
+                for (; i < count; i++) {
+                    float gain = ramp ? a.Y + delta * (start + i - a.X) / width : a.Y;
+                    float sample = samples[i] * gain;
+                    destination[i] = mix ? destination[i] + sample : sample;
+                }
+                start = end;
+                samples = samples[count..];
+                destination = destination[count..];
             }
         }
     }

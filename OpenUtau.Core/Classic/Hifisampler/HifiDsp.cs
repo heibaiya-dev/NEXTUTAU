@@ -121,10 +121,11 @@ namespace OpenUtau.Classic.Hifisampler {
 
     /// <summary>The torch.stft / torch.istft subset hifisampler uses, with periodic Hann windows.</summary>
     internal static class HifiStft {
-        // 外层已按音素并行，限制单次频谱分析额外占用的线程和临时缓冲区。
-        internal static readonly ParallelOptions FrameParallelism = new() {
-            MaxDegreeOfParallelism = Math.Min(2, Environment.ProcessorCount),
-        };
+        // On the bounded phoneme scheduler the current worker owns the FFT scratch.
+        // Standalone analysis can still split a recording between two workers.
+        static readonly ParallelOptions standalone = new() { MaxDegreeOfParallelism = Math.Min(2, Environment.ProcessorCount) };
+        static readonly ParallelOptions sequential = new() { MaxDegreeOfParallelism = 1 };
+        internal static ParallelOptions FrameParallelism => TaskScheduler.Current == TaskScheduler.Default ? standalone : sequential;
 
         public static double[] HannWindow(int length) => Hnsep.PeriodicHann(length);
 

@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Input.Platform;
 using OpenUtau.App.Updates;
 using OpenUtau.App.ViewModels;
 using OpenUtau.Core;
@@ -12,9 +13,19 @@ namespace OpenUtau.App.Views {
     public partial class UpdaterDialog : Window {
         public readonly UpdaterViewModel ViewModel;
         public UpdaterDialog() : this(null) { }
-        internal UpdaterDialog(UpdateOffer? available) {
+        internal UpdaterDialog(UpdateOffer? available, HotfixService? hotfixes = null) {
             InitializeComponent();
-            DataContext = ViewModel = new UpdaterViewModel(available);
+            DataContext = ViewModel = new UpdaterViewModel(available, hotfixes);
+        }
+
+        internal void ShowHotfixes() => UpdateTabs.SelectedIndex = 1;
+
+        async void CopyDeviceCode(object? sender, Avalonia.Interactivity.RoutedEventArgs e) {
+            try {
+                if (Clipboard != null) await Clipboard.SetTextAsync(ViewModel.DeviceCode);
+            } catch (Exception error) {
+                Log.Warning(error, "Could not copy device code");
+            }
         }
 
         void OnClosing(object sender, WindowClosingEventArgs e) => ViewModel.OnClosing();

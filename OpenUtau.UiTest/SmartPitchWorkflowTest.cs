@@ -471,6 +471,39 @@ namespace OpenUtau.UiTest {
         });
 
         [Fact]
+        public void SmartPitchStartsFromLiveAndKeepsItsOwnDraft() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var project = Expr.Create();
+            var part = new UVoicePart { trackNo = 0, name = "Live 01", Duration = 1920 };
+            part.notes.Add(project.CreateNote(60, 0, 480));
+            part.notes.Add(project.CreateNote(61, 480, 480));
+            part.notes.Add(project.CreateNote(65, 960, 480));
+            project.parts.Add(part);
+            project.tracks[0].RendererSettings.Renderer = new WorldlineRenderer(10);
+            var options = new SmartPitchSettings(91, 36, 24, 18, PitchCorrection: false) { VibratoStart = 12, VibratoPeriod = 136 };
+            ClassicLivePitch.SetSettings(part, options).Execute();
+            var live = ClassicLivePitch.PreparePreview(project, part)!.Preview(options with { ReplaceExisting = true })!;
+            var dialog = new SmartPitchDialog(project, part, part.notes);
+            try {
+                dialog.Show();
+                HeadlessUi.Flush();
+                var plot = dialog.FindControl<PitchPreviewPlot>("PreviewPlot")!;
+                Assert.Equal(live.Points, plot.Preview!.Points);
+                Assert.Equal("42", dialog.FindControl<TextBox>("Seed")!.Text);
+                Assert.False(dialog.FindControl<CheckBox>("Correction")!.IsChecked);
+                Assert.Equal(12, dialog.FindControl<Slider>("VibratoStart")!.Value);
+                var period = dialog.FindControl<Slider>("VibratoPeriod")!;
+                Assert.Equal(136, period.Value);
+                HeadlessUi.SaveScreenshot(dialog, "SmartPitchFromLive");
+                period.Value = 180;
+                HeadlessUi.Flush();
+                Assert.NotEqual(live.Points, plot.Preview!.Points);
+                Assert.Equal(options, ClassicLivePitch.GetSettings(part));
+                Assert.Single(PitchTakes.List(part));
+            } finally { dialog.Close(); }
+        });
+
+        [Fact]
         public void DialogAndAgentGenerateTheSameSeededCurveAndCanUndo() => HeadlessUi.Run(() => {
             MainWindowTest.InitCore();
             var project = Expr.Create();

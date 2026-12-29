@@ -13,13 +13,12 @@ namespace OpenUtau.Core.Render {
         public const string WORLDLINE_R = "WORLDLINE-R";
         public const string WORLDLINE_R2 = "WORLDLINE-R2";
         public const string WORLDLINE_R11 = "WORLDLINE-R1.1";
-        public const string HELIOS = "HELIOS";
         public const string ENUNU = "ENUNU";
         public const string VOGEN = "VOGEN";
         public const string DIFFSINGER = "DIFFSINGER";
         public const string VOICEVOX = "VOICEVOX";
 
-        static readonly string[] classicRenderers = [WORLDLINE_R, WORLDLINE_R11, CLASSIC, HELIOS];
+        static readonly string[] classicRenderers = [WORLDLINE_R, WORLDLINE_R11, CLASSIC];
         static readonly string[] enunuRenderers = new[] { ENUNU };
         static readonly string[] vogenRenderers = new[] { VOGEN };
         static readonly string[] diffSingerRenderers = new[] { DIFFSINGER };
@@ -64,8 +63,6 @@ namespace OpenUtau.Core.Render {
         public static IRenderer CreateRenderer(string renderer) {
             if (renderer == CLASSIC) {
                 return new ClassicRenderer();
-            } else if (renderer == HELIOS) {
-                return new Classic.Helios.HeliosRenderer();
             } else if (renderer == WORLDLINE_R2) {
                 return new WorldlineRenderer(version: 20);
             } else if (renderer == WORLDLINE_R11) {

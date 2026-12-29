@@ -1,7 +1,9 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Input;
 using OpenUtau.App.Views;
 using OpenUtau.Core;
 using OpenUtau.Core.Ustx;
@@ -127,6 +129,46 @@ namespace OpenUtau.UiTest {
             Assert.False(doc.Recovered);
             Assert.Empty(Preferences.Default.RecoveryPath);
             Assert.Equal(2, Ustx.Load(path).parts.Count);
+        });
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AltF4HonorsCancelledPromptOrPendingSave(bool saving) => WithProject((doc, path) => {
+            var project = doc.Project;
+            var window = new MainWindow();
+            using var cancel = new CancellationTokenSource();
+            try {
+                window.Show();
+                window.Focus();
+                int attempts = 0;
+                window.Closing += (_, _) => attempts++;
+                var write = saving ? doc.SaveProjectAsync(path, false, cancel.Token) : null;
+                window.RaiseEvent(new KeyEventArgs {
+                    RoutedEvent = InputElement.KeyDownEvent, Key = Key.F4, KeyModifiers = KeyModifiers.Alt,
+                });
+                Assert.Equal(1, attempts);
+                Assert.True(window.IsVisible);
+                if (write != null) {
+                    cancel.Cancel();
+                    Assert.False(Finish(write));
+                } else {
+                    Assert.Single(window.OwnedWindows.OfType<MessageBox>()).Close();
+                }
+                HeadlessUi.Flush();
+                Assert.True(window.IsVisible);
+                Assert.Same(project, doc.Project);
+                Assert.False(doc.ChangesSaved);
+                Assert.False(File.Exists(path));
+                // Cancelling must also release the guard for the next close request.
+                window.Close();
+                Assert.Single(window.OwnedWindows.OfType<MessageBox>()).Close();
+                HeadlessUi.Flush();
+                Assert.True(window.IsVisible);
+            } finally {
+                window.Closing -= window.WindowClosing;
+                window.Close();
+            }
         });
 
         [Fact]

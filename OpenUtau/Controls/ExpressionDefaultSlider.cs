@@ -84,7 +84,7 @@ namespace OpenUtau.App.Controls {
             Content = root;
 
             slider.PropertyChanged += OnSliderPropertyChanged;
-            AddHandler(PointerPressedEvent, OnPointerPressed, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, true);
+            AddHandler(PointerPressedEvent, OnPointerPressed, RoutingStrategies.Tunnel);
             AddHandler(PointerReleasedEvent, OnPointerReleased, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, true);
             AddHandler(PointerCaptureLostEvent, OnCaptureLost, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, true);
             SizeChanged += (_, _) => UpdateBands();
@@ -182,6 +182,10 @@ namespace OpenUtau.App.Controls {
 
         void OnPointerPressed(object? sender, PointerPressedEventArgs e) {
             if (Item == null) {
+                return;
+            }
+            if (ParameterSliderGesture.TryZero(slider, e)) {
+                FinishEdit();
                 return;
             }
             if (e.GetCurrentPoint(this).Properties.IsRightButtonPressed) {

@@ -7,6 +7,7 @@ using System.Threading;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using OpenUtau.Core.Render;
+using OpenUtau.Core.Util;
 using Serilog;
 
 namespace OpenUtau.Core.DiffSinger {
@@ -14,13 +15,38 @@ namespace OpenUtau.Core.DiffSinger {
     internal static class DiffSingerInference {
         private static int reported;
 
+        /// <summary>按乐句内的计算规模区分音素编码、参数预测与大卷积网络。</summary>
+        internal enum Workload { Linguistic, Predictor, Render }
+
         /// <summary>分块读取模型计算原有缓存键，避免同时持有整个模型的托管和原生副本。</summary>
-        internal static InferenceSession Load(string path, out ulong hash) {
+        internal static InferenceSession Load(string path, out ulong hash,
+                Workload workload = Workload.Render, bool cpuOnly = false) {
             using var model = File.OpenRead(path);
             using var digest = new RenderHashStream();
             model.CopyTo(digest);
             hash = digest.Digest();
-            return Onnx.getInferenceSession(path);
+            if (!cpuOnly) return CreateSession(path, workload);
+            using var options = new SessionOptions();
+            Configure(options, workload);
+            return new InferenceSession(path, options);
+        }
+
+        /// <summary>音高模型没有磁盘缓存键，不为创建会话多读一遍文件。</summary>
+        internal static InferenceSession CreateSession(string path, Workload workload) =>
+            Onnx.CreateDiffSingerSession(path, options => Configure(options, workload),
+                allowAutoGpu: workload != Workload.Linguistic);
+
+        /// <summary>保留单次推理内部的自旋，结束后立刻让出核心，不与下一阶段争用。</summary>
+        private static void Configure(SessionOptions options, Workload workload) {
+            options.AddSessionConfigEntry("session.force_spinning_stop", "1");
+            int threads = PerformanceProfile.Threads(workload);
+            if (workload == Workload.Render && PerformanceProfile.Level == 1) {
+                threads = Math.Clamp(Preferences.Default.NumRenderThreads, threads, Environment.ProcessorCount);
+            }
+            options.IntraOpNumThreads = threads;
+            if (PerformanceProfile.Level == 0) {
+                options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
+            }
         }
 
         /// <summary>只认 DirectML 的实际分配错误。模型格式、形状、算子错误及其它后端继续原样报告。</summary>
@@ -31,6 +57,22 @@ namespace OpenUtau.Core.DiffSinger {
                 (Has("8007000E") || Has("E_OUTOFMEMORY") || Has("out of memory") ||
                  Has("failed to allocate memory") || Has("not enough memory") ||
                  failure.HResult == unchecked((int)0x8007000E));
+        }
+
+        /// <summary>让已过期的预渲染在算子之间退出，尽早让出歌手锁。终止标志仅属于本次调用。</summary>
+        internal static IDisposableReadOnlyCollection<DisposableNamedOnnxValue> RunModel(
+                InferenceSession model, List<NamedOnnxValue> inputs, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
+            using var gpu = PerformanceProfile.TrackInference(model);
+            if (!token.CanBeCanceled) return model.Run(inputs);
+            using var options = new RunOptions();
+            // 先注销并等待进行中的回调，再释放原生 RunOptions。
+            using var registration = token.UnsafeRegister(static state => ((RunOptions)state!).Terminate = true, options);
+            try {
+                return model.Run(inputs, model.OutputNames, options);
+            } catch (OnnxRuntimeException) when (token.IsCancellationRequested) {
+                throw new OperationCanceledException(token);
+            }
         }
 
         /// <summary>缓存命中直接使用托管张量。未命中时在释放原生结果前完成拷贝及缓存写入。</summary>
@@ -45,19 +87,25 @@ namespace OpenUtau.Core.DiffSinger {
             }
             IDisposableReadOnlyCollection<DisposableNamedOnnxValue> outputs;
             bool recovered = false;
-            lock (singer.SessionLock) {
-                token.ThrowIfCancellationRequested();
-                try {
-                    outputs = model.Run(inputs);
-                } catch (OnnxRuntimeException failure) when (IsDirectMlMemoryError(failure)) {
-                    outputs = Recover(singer, vocoder, model, inputs, frames, token, failure);
-                    recovered = true;
-                } catch (Exception error) {
-                    Log.Error(error, "DiffSinger {Stage} ONNX failed for phrase {Hash:x16}",
-                        vocoder == null ? "acoustic" : "vocoder", phrase.hash);
-                    try { cache?.Delete(); } catch (IOException) { }
-                    throw;
+            try {
+                // CPU 会话允许并发 Run；歌手的读租约保证整个过程都不会被释放。
+                // 加速器仍由外层设备锁串行保护，并在更换会话时排除音高/曲线访问。
+                if (!Onnx.NeedsProcessWideInferenceGate()) {
+                    outputs = RunModel(model, inputs, token);
+                } else {
+                    lock (singer.SessionLock) {
+                        try {
+                            outputs = RunModel(model, inputs, token);
+                        } catch (OnnxRuntimeException failure) when (IsDirectMlMemoryError(failure)) {
+                            outputs = Recover(singer, vocoder, model, inputs, frames, token, failure);
+                            recovered = true;
+                        }
+                    }
                 }
+            } catch (Exception error) when (error is not OperationCanceledException) {
+                Log.Error(error, "DiffSinger {Stage} ONNX failed for phrase {Hash:x16}",
+                    vocoder == null ? "acoustic" : "vocoder", phrase.hash);
+                throw;
             }
             using (outputs) {
                 token.ThrowIfCancellationRequested();
@@ -106,9 +154,10 @@ namespace OpenUtau.Core.DiffSinger {
                     EnableCpuMemArena = false, EnableMemoryPattern = false,
                     ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
                 };
+                Configure(options, Workload.Render);
                 cpu = new InferenceSession(path, options);
                 token.ThrowIfCancellationRequested();
-                outputs = cpu.Run(inputs);
+                outputs = RunModel(cpu, inputs, token);
                 token.ThrowIfCancellationRequested();
                 if (acoustic) singer.acousticSession = cpu;
                 else {

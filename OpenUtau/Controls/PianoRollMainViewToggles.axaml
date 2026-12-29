@@ -31,6 +31,23 @@
         </Grid>
       </Grid>
     </ToggleButton>
+    <ToggleButton Name="ClassicLivePitchToggle" Classes="sideToolbarToggle livePitchToggle" Margin="0" Padding="0"
+                  IsVisible="{Binding NotesViewModel.SupportsClassicLivePitch}"
+                  IsChecked="{Binding NotesViewModel.ClassicLivePitchEnabled, Mode=TwoWay}"
+                  AutomationProperties.Name="{DynamicResource pianoroll.toggle.livepitch.classic}">
+      <ToolTip.Tip>
+        <TextBlock Text="{DynamicResource pianoroll.toggle.livepitch.classic}" Foreground="{DynamicResource ToolTipForegroundBrush}"/>
+      </ToolTip.Tip>
+      <Grid Classes="toolbarIconHostSide">
+        <Grid Classes="toolbarIconHostSideLayout">
+          <TextBlock Classes="sideToolbarGlyph livePitchLabel" Text="Live"/>
+        </Grid>
+      </Grid>
+    </ToggleButton>
+    <!-- 横向工具栏就地展开。纵向工具栏的按钮在滚动视口外，避免被裁掉。 -->
+    <Border IsVisible="{Binding ShowInlineSettings, RelativeSource={RelativeSource AncestorType=c:PianoRollMainViewToggles}}">
+      <c:LivePitchSettingsButton/>
+    </Border>
     <ToggleButton Classes="sideToolbarToggle vibratoToggle" Margin="0" Padding="0" IsChecked="{Binding NotesViewModel.ShowVibrato}">
       <ToolTip.Tip>
         <TextBlock Text="{DynamicResource pianoroll.toggle.vibrato}" Foreground="{DynamicResource ToolTipForegroundBrush}"/>

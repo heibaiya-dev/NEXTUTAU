@@ -582,8 +582,7 @@ namespace OpenUtau.App.ViewModels {
                 prefs.DiffSingerStepsPitch = pitch;
             }
             UpdateDiffSingerPresetHighlight();
-            PlaybackManager.Inst.CancelActiveRender();
-            DocManager.Inst.ExecuteCmd(new PreRenderNotification(force: true));
+            PlaybackManager.Inst.RefreshDiffSingerQuality(force: true);
             var message = string.Format(
                 ThemeManager.GetString("progress.diffsinger.preset"),
                 label, acoustic, variance, pitch);
@@ -717,11 +716,11 @@ namespace OpenUtau.App.ViewModels {
         #region ICmdSubscriber
 
         public void OnNext(UCommand cmd, bool isUndo) {
-            if (cmd is TrackChangeSingerCommand trackChangeSinger) {
-                var part = NotesViewModel.Part;
-                if (part != null && trackChangeSinger.track.TrackNo == part.trackNo) {
-                    UpdateDiffSingerTrackVisibility();
-                }
+            if (NotesViewModel.Part is { } part &&
+                    (cmd is TrackChangeSingerCommand singer && singer.track.TrackNo == part.trackNo ||
+                     cmd is MovePartCommand move && move.part == part && move.oldTrackNo != move.newTrackNo ||
+                     cmd is ValidateProjectNotification or SingersRefreshedNotification)) {
+                UpdateDiffSingerTrackVisibility();
             }
             if (cmd is ProgressBarNotification progressBarNotification) {
                 if (UsesExpandedPianoRollLayout) {

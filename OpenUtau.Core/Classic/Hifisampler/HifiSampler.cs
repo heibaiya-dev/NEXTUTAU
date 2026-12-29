@@ -29,41 +29,95 @@ namespace OpenUtau.Classic.Hifisampler {
         const int SourceCacheEntries = 32;
         static readonly long SourceCacheBytes = (OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() ? 32L : 128L) << 20;
         static readonly object SourceCacheLock = new();
-        static readonly Dictionary<(string Path, long Length, long WriteTicks), float[]> SourceCache = new();
-        static readonly Queue<(string Path, long Length, long WriteTicks)> SourceCacheOrder = new();
+        readonly record struct SourceKey(string Path, long Length, long WriteTicks);
+        static readonly Dictionary<SourceKey, Lazy<DecodedSource>> SourceCache = new();
+        static readonly Queue<(SourceKey Key, long Bytes)> SourceCacheOrder = new();
         static long sourceCacheBytes;
 
-        /// <summary>同一音源的多个音素共享解码后的只读单声道 PCM，按字节预算淘汰。</summary>
-        static float[] GetSourceWave(string inputFile) {
-            var info = new FileInfo(inputFile);
-            var key = (info.FullName, info.Length, info.LastWriteTimeUtc.Ticks);
-            lock (SourceCacheLock) {
-                if (SourceCache.TryGetValue(key, out var cached)) {
-                    return cached;
-                }
-            }
-            float[] wave;
-            using (var waveStream = Wave.OpenFile(inputFile)) {
-                wave = Wave.GetMonoSamples(waveStream);
-            }
-            long bytes = (long)wave.Length * sizeof(float);
-            if (bytes <= SourceCacheBytes) {
-                lock (SourceCacheLock) {
-                    if (SourceCache.TryGetValue(key, out var cached)) {
-                        return cached;
-                    }
-                    SourceCache[key] = wave;
-                    SourceCacheOrder.Enqueue(key);
-                    sourceCacheBytes += bytes;
-                    while (SourceCache.Count > SourceCacheEntries || sourceCacheBytes > SourceCacheBytes) {
-                        var oldest = SourceCacheOrder.Dequeue();
-                        if (SourceCache.Remove(oldest, out var removed)) {
-                            sourceCacheBytes -= (long)removed.Length * sizeof(float);
+        sealed class DecodedSource(float[] samples) {
+            public readonly float[] Samples = samples;
+            public readonly double Peak = HifiArray.MaxAbs(samples);
+            // Reserve space under the existing byte cap, including per-row array overhead.
+            readonly long melBudget = Math.Min(samples.LongLength * 2 * sizeof(float), SourceCacheBytes / SourceCacheEntries);
+            public long Bytes => Samples.LongLength * sizeof(float) + melBudget;
+            readonly object melLock = new();
+            (int, int, int, int, double, double, int) melKey;
+            float[][]? rows;
+
+            // Neutral timbre depends on the recording and analysis geometry only, not
+            // on a note's pitch, duration or velocity. Never share the interpolated mel
+            // (it receives random noise), the vocoder output or any modified source.
+            public HifiFeatures NeutralMel(HifiSamplerConfig config, int[] frames, int frameCount) {
+                var key = (config.SampleRate, config.NFft, config.WinSize, config.OriginHopSize,
+                    config.MelFmin, config.MelFmax, config.NMels);
+                float scale = Peak >= 0.5 ? 0.5f / (float)Peak : 1f;
+                lock (melLock) {
+                    bool retain = frameCount * (config.NMels * (long)sizeof(float) + 48) <= melBudget;
+                    float[][] mel;
+                    if (retain) {
+                        if (rows == null || melKey != key) {
+                            rows = new float[frameCount][];
+                            melKey = key;
                         }
+                        mel = rows;
+                    } else {
+                        mel = new float[frameCount][];
+                    }
+                    var missing = retain ? frames.Where(i => mel[i] == null).ToArray() : frames;
+                    if (missing.Length > 0) {
+                        var analyzer = new HifiMelSpectrogram(config.SampleRate, config.NFft, config.WinSize,
+                            config.OriginHopSize, config.MelFmin, config.MelFmax, config.NMels);
+                        var fresh = analyzer.ComputeNeutral(Samples, missing, scale);
+                        HifiMelSpectrogram.LogCompress(fresh);
+                        for (int i = 0; i < missing.Length; i++) mel[missing[i]] = fresh[i];
+                    }
+                    return new HifiFeatures(mel, scale);
+                }
+            }
+        }
+
+        // Share a cold decode as well as warm hits. Never run a decoder under the
+        // dictionary lock, and remove failed loads so fixing a file can be retried.
+        static DecodedSource GetSourceWave(string inputFile) {
+            var info = new FileInfo(inputFile);
+            var key = new SourceKey(info.FullName, info.Length, info.LastWriteTimeUtc.Ticks);
+            Lazy<DecodedSource> load;
+            lock (SourceCacheLock) {
+                if (!SourceCache.TryGetValue(key, out load!)) {
+                    load = new Lazy<DecodedSource>(() => Decode(key));
+                    SourceCache.Add(key, load);
+                }
+            }
+            try {
+                return load.Value;
+            } catch {
+                lock (SourceCacheLock) {
+                    if (SourceCache.GetValueOrDefault(key) == load) SourceCache.Remove(key);
+                }
+                throw;
+            }
+        }
+
+        static DecodedSource Decode(SourceKey key) {
+            float[] samples;
+            using (var stream = Wave.OpenFile(key.Path)) {
+                samples = Wave.GetMonoSamples(stream);
+            }
+            var source = new DecodedSource(samples);
+            lock (SourceCacheLock) {
+                if (source.Bytes > SourceCacheBytes) {
+                    SourceCache.Remove(key);
+                } else {
+                    SourceCacheOrder.Enqueue((key, source.Bytes));
+                    sourceCacheBytes += source.Bytes;
+                    while (SourceCacheOrder.Count > SourceCacheEntries || sourceCacheBytes > SourceCacheBytes) {
+                        var oldest = SourceCacheOrder.Dequeue();
+                        SourceCache.Remove(oldest.Key);
+                        sourceCacheBytes -= oldest.Bytes;
                     }
                 }
             }
-            return wave;
+            return source;
         }
 
         public static float[] Resample(ResamplerItem item) {
@@ -83,10 +137,12 @@ namespace OpenUtau.Classic.Hifisampler {
                 double cutoff, double length, int volume, double tempo, int[] pitches,
                 float[]? tension, float[]? breathiness, float[]? voicing, float[]? gender, float[]? growl,
                 HifiSamplerConfig config) {
-            var vocoder = HifiVocoder.Instance;
+            using var lease = HifiVocoder.Acquire();
+            var vocoder = lease.Vocoder;
             config.Validate(vocoder.Config);
 
-            float[] wave = GetSourceWave(inputFile);
+            var source = GetSourceWave(inputFile);
+            float[] wave = source.Samples;
             if (wave.Length == 0) {
                 throw new Exception($"Empty samples in {inputFile}.");
             }
@@ -95,14 +151,20 @@ namespace OpenUtau.Classic.Hifisampler {
             int melFrames = HifiMelSpectrogram.FrameCount(wave.Length, config.OriginHopSize);
             var timing = new HifiNoteTiming(config, melFrames, velocity, offset,
                 consonant, cutoff, length, flags.Has("e"));
-            var curves = timing.SourceCurves(tension, breathiness, voicing, gender, tone, pitches, tempo, config.OriginHopSize);
             var sourceFrames = timing.UsedSourceFrames();
-            double wavMax = HifiArray.MaxAbs(wave);
-            var features = HifiFeatures.Generate(wave, curves, config,
-                x => HnsepCache.Harmonic(inputFile, x, Hnsep.Instance.Harmonic),
-                () => Worldline.SourceF0(inputFile, wave, Worldline.InitAnalysisConfig(config.SampleRate, HifiRdTension.Hop, 2048))
-                    ?? throw new Exception($"Failed to analyze the f0 of {inputFile}."),
-                sourceFrames, wavMax, melFrames);
+            double wavMax = source.Peak;
+            HifiFeatures features;
+            if (!tension.AsSpan().ContainsAnyExcept(0f) && !breathiness.AsSpan().ContainsAnyExcept(0f) &&
+                    !voicing.AsSpan().ContainsAnyExcept(100f) && !gender.AsSpan().ContainsAnyExcept(0f)) {
+                features = source.NeutralMel(config, sourceFrames, melFrames);
+            } else {
+                var curves = timing.SourceCurves(tension, breathiness, voicing, gender, tone, pitches, tempo, config.OriginHopSize);
+                features = HifiFeatures.Generate(wave, curves, config,
+                    x => HnsepCache.Harmonic(inputFile, x, Hnsep.Instance.Harmonic),
+                    () => Worldline.SourceF0(inputFile, wave, Worldline.InitAnalysisConfig(config.SampleRate, HifiRdTension.Hop, 2048))
+                        ?? throw new Exception($"Failed to analyze the f0 of {inputFile}."),
+                    sourceFrames, wavMax, melFrames);
+            }
             var melRender = timing.RenderMel(features.Mel);
             var times = timing.SourceTimes();
             var rng = new RandomNormalDistribution();
@@ -118,12 +180,9 @@ namespace OpenUtau.Classic.Hifisampler {
                 t[i] = i * timing.Thop;
             }
             var pitchRender = HifiNotePitch.Render(pitches, tone, tempo, timing.NewStart, t);
-            var f0 = pitchRender.Select(p => 440 * Math.Pow(2, (p - 69) / 12)).ToArray();
-
-            var wavCon = vocoder.Synthesize(melRender, f0);
-            int cutStart = Math.Min(wavCon.Length, (int)(timing.NewStart * config.SampleRate));
-            int cutEnd = Math.Clamp((int)(timing.NewEnd * config.SampleRate), cutStart, wavCon.Length);
-            var render = wavCon[cutStart..cutEnd];
+            var f0 = Array.ConvertAll(pitchRender, static p => (float)(440 * Math.Pow(2, (p - 69) / 12)));
+            var render = vocoder.Synthesize(melRender, f0, (int)(timing.NewStart * config.SampleRate),
+                (int)(timing.NewEnd * config.SampleRate));
 
             // Worldline's auto gain: the whole source's peak, and the voiced ratio of the kept frames
             // from the source f0 (its .frq when there is one), on Worldline's resampler frames.
@@ -214,7 +273,9 @@ namespace OpenUtau.Classic.Hifisampler {
         public double NewEnd { get; private set; }
 
         readonly int fill;
-        double[] tAreaOrigin;
+        readonly double[] tAreaOrigin;
+        readonly double[] sourceTimes;
+        readonly int[] intervals;
 
         public HifiNoteTiming(HifiSamplerConfig config, int melFrames, int velocity, double offset,
                 double consonant, double cutoff, double length, bool loop) {
@@ -263,6 +324,19 @@ namespace OpenUtau.Classic.Hifisampler {
 
             NewStart = Start * Vel - CutLeftMelFrames * Thop;
             NewEnd = (LengthReq + Con * Vel) - CutLeftMelFrames * Thop;
+
+            // All consumers use the same clipped, stretched timeline. Compute its
+            // interpolation intervals once, including the reflected part of a loop.
+            int first = (int)CutLeftMelFrames;
+            int last = (int)(StretchedNFrames - CutRightMelFrames);
+            sourceTimes = new double[Math.Max(0, last - first)];
+            intervals = new int[sourceTimes.Length];
+            for (int i = 0; i < sourceTimes.Length; i++) {
+                double t = (first + i) * Thop + Thop / 2;
+                double s = t < Vel * Con ? t / Vel : Con + (t - Vel * Con) / ScalingRatio;
+                sourceTimes[i] = Math.Clamp(s, 0, tAreaOrigin[^1]);
+                intervals[i] = HifiInterp.Interval(tAreaOrigin, sourceTimes[i]);
+            }
         }
 
         double[] FrameTimes(int frames) {
@@ -274,63 +348,41 @@ namespace OpenUtau.Classic.Hifisampler {
         }
 
         /// <summary>The analysis times (seconds) of the vocoder frames: stretch(), clipped to the source.</summary>
-        public double[] SourceTimes() {
-            int first = (int)CutLeftMelFrames;
-            int last = (int)(StretchedNFrames - CutRightMelFrames);
-            var times = new double[Math.Max(0, last - first)];
-            for (int i = 0; i < times.Length; i++) {
-                double t = (first + i) * Thop + Thop / 2;
-                double s = t < Vel * Con ? t / Vel : Con + (t - Vel * Con) / ScalingRatio;
-                times[i] = Math.Clamp(s, 0, tAreaOrigin[^1]);
-            }
-            return times;
-        }
+        public double[] SourceTimes() => sourceTimes;
 
-        /// <summary>本次渲染实际读取的源分析帧，供梅尔分析跳过多余的整段频谱。</summary>
+        /// <summary>Only the two actual interpolation endpoints are needed, even in loop mode.</summary>
         public int[] UsedSourceFrames() {
-            var used = new SortedSet<int>();
-            // RenderMel 从首行取梅尔维数，空乐句也保留该帧。
-            if (SourceFrameCount > 0) {
-                used.Add(0);
-            }
-            if (Loop) {
-                int total = ConFrame + LoopFrames + (int)PadLoopSize;
-                for (int i = 0; i < total; i++) {
-                    int frame = i < ConFrame ? i : SourceFrame(i);
-                    if ((uint)frame < (uint)SourceFrameCount) {
-                        used.Add(frame);
-                    }
-                }
-            } else {
-                int last = tAreaOrigin.Length - 1;
-                foreach (double v in SourceTimes()) {
-                    int i = HifiInterp.Interval(tAreaOrigin, v);
-                    if ((uint)i < (uint)SourceFrameCount) {
-                        used.Add(i);
-                    }
-                    if ((uint)(i + 1) < (uint)SourceFrameCount) {
-                        used.Add(i + 1);
-                    }
+            var used = new bool[SourceFrameCount];
+            int count = 0;
+            void Mark(int frame) {
+                if ((uint)frame < (uint)used.Length && !used[frame]) {
+                    used[frame] = true;
+                    count++;
                 }
             }
-            return [.. used];
+            Mark(0); // RenderMel reads the number of bins from row zero.
+            foreach (int i in intervals) {
+                Mark(SourceFrame(i));
+                Mark(SourceFrame(i + 1));
+            }
+            var result = new int[count];
+            for (int frame = 0, j = 0; frame < used.Length; frame++) {
+                if (used[frame]) result[j++] = frame;
+            }
+            return result;
         }
 
         /// <summary>The source mel (looped when <see cref="Loop"/>), interpolated at <see cref="SourceTimes"/>.</summary>
         public float[][] RenderMel(float[][] mel) {
-            if (Loop) {
-                mel = LoopMel(mel);
-            }
-            var times = SourceTimes();
             int bins = mel[0].Length;
-            var result = new float[times.Length][];
-            for (int j = 0; j < times.Length; j++) {
-                double v = times[j];
-                int i = HifiInterp.Interval(tAreaOrigin, v);
+            var result = new float[sourceTimes.Length][];
+            for (int j = 0; j < sourceTimes.Length; j++) {
+                double v = sourceTimes[j];
+                int i = intervals[j];
                 double x0 = tAreaOrigin[i];
                 double x1 = tAreaOrigin[i + 1];
-                var lo = mel[i];
-                var hi = mel[i + 1];
+                var lo = mel[SourceFrame(i)];
+                var hi = mel[SourceFrame(i + 1)];
                 var row = new float[bins];
                 for (int b = 0; b < bins; b++) {
                     double slope = (hi[b] - (double)lo[b]) / (x1 - x0);
@@ -339,19 +391,6 @@ namespace OpenUtau.Classic.Hifisampler {
                 result[j] = row;
             }
             return result;
-        }
-
-        /// <summary>Frames before the consonant end, then the consonant-to-cutoff frames reflect-padded by PadLoopSize.</summary>
-        float[][] LoopMel(float[][] mel) {
-            int total = ConFrame + LoopFrames + (int)PadLoopSize;
-            var looped = new float[total][];
-            for (int i = 0; i < ConFrame; i++) {
-                looped[i] = mel[i];
-            }
-            for (int i = ConFrame; i < total; i++) {
-                looped[i] = mel[SourceFrame(i)];
-            }
-            return looped;
         }
 
         /// <summary>The source frame of a frame of the (looped, when <see cref="Loop"/>) analysis timeline.</summary>
@@ -473,30 +512,94 @@ namespace OpenUtau.Classic.Hifisampler {
     internal sealed class HifiVocoder {
         public const string PackageId = "pc_nsf_hifigan_44.1k_hop512_128bin_2025.02";
 
-        static readonly object loadLock = new object();
+        const int IdleMs = 120_000;
+        static readonly object loadLock = new();
+        static readonly System.Threading.Timer idleTimer = new(_ => Expire());
         static HifiVocoder? instance;
+
+        readonly record struct Backend(string Runner, int Device, bool AutoGpu);
+        static Backend SelectedBackend => new(Preferences.Default.OnnxRunner, Preferences.Default.OnnxGpu,
+            PerformanceProfile.Level == 4 && Onnx.HasAutoDiffSingerGpu);
 
         public readonly DsVocoderConfig Config;
         readonly InferenceSession session;
         readonly bool isCpuRunner;
-        readonly object runLock = new object();
+        readonly object runLock = new();
+        readonly Backend backend;
+        int users;
+        long lastUse;
 
-        HifiVocoder(DsVocoderConfig config, string modelPath) {
-            Config = config;
-            session = Onnx.getInferenceSession(modelPath);
-            isCpuRunner = Onnx.IsCpuRunner();
+        static HifiVocoder() {
+            // UI 切档只唤醒回收线程，不等待建图或设备锁。
+            PerformanceProfile.Changed += _ => idleTimer.Change(0, System.Threading.Timeout.Infinite);
         }
 
-        /// <summary>The installed package's vocoder, loaded once. Throws when the package is missing.</summary>
-        public static HifiVocoder Instance {
-            get {
-                lock (loadLock) {
-                    return instance ??= Load();
+        HifiVocoder(DsVocoderConfig config, string modelPath, Backend backend) {
+            Config = config;
+            this.backend = backend;
+            session = backend.AutoGpu
+                ? Onnx.CreateDiffSingerSession(modelPath, options => options.IntraOpNumThreads = 1, allowAutoGpu: true)
+                : Onnx.getInferenceSession(modelPath);
+            isCpuRunner = !backend.AutoGpu && Onnx.IsCpuRunner();
+        }
+
+        /// <summary>从配置校验到原生推理结束，换档不能释放旧音符仍持有的会话。</summary>
+        internal readonly struct Lease(HifiVocoder vocoder) : IDisposable {
+            internal HifiVocoder Vocoder => vocoder;
+            public void Dispose() => vocoder.Release();
+        }
+
+        internal static Lease Acquire() {
+            lock (loadLock) {
+                var selected = SelectedBackend;
+                if (instance != null && instance.backend != selected) {
+                    var retired = instance;
+                    instance = null;
+                    if (retired.users == 0) retired.DisposeSession();
                 }
+                instance ??= Load(selected);
+                instance.users++;
+                return new Lease(instance);
             }
         }
 
-        static HifiVocoder Load() {
+        void Release() {
+            lock (loadLock) {
+                if (--users != 0) return;
+                if (ReferenceEquals(this, instance) && backend == SelectedBackend) {
+                    lastUse = Environment.TickCount64;
+                    idleTimer.Change(IdleMs, System.Threading.Timeout.Infinite);
+                    return;
+                }
+                if (ReferenceEquals(this, instance)) instance = null;
+            }
+            DisposeSession();
+        }
+
+        static void Expire() {
+            HifiVocoder? idle;
+            lock (loadLock) {
+                idle = instance;
+                if (idle == null || idle.users != 0) return;
+                long remaining = IdleMs - (Environment.TickCount64 - idle.lastUse);
+                if (remaining > 0 && idle.backend == SelectedBackend) {
+                    idleTimer.Change((int)remaining, System.Threading.Timeout.Infinite);
+                    return;
+                }
+                instance = null;
+            }
+            idle.DisposeSession();
+        }
+
+        void DisposeSession() {
+            try {
+                lock (Onnx.DmlLock) session.Dispose();
+            } catch (Exception error) {
+                Serilog.Log.Warning(error, "Failed to release HiFi vocoder session");
+            }
+        }
+
+        static HifiVocoder Load(Backend backend) {
             string? dir = PackageManager.Inst.GetInstalledPath(PackageId);
             string? configPath = dir == null ? null : Path.Combine(dir, "vocoder.yaml");
             if (configPath == null || !File.Exists(configPath)) {
@@ -504,10 +607,10 @@ namespace OpenUtau.Classic.Hifisampler {
             }
             var config = Yaml.DefaultDeserializer.Deserialize<DsVocoderConfig>(
                 File.ReadAllText(configPath, System.Text.Encoding.UTF8));
-            return new HifiVocoder(config, Path.Combine(dir!, config.model));
+            return new HifiVocoder(config, Path.Combine(dir!, config.model), backend);
         }
 
-        public float[] Synthesize(float[][] mel, double[] f0) {
+        public float[] Synthesize(float[][] mel, float[] f0, int cutStart, int cutEnd) {
             int frames = mel.Length;
             if (frames == 0) {
                 return new float[0];
@@ -518,23 +621,29 @@ namespace OpenUtau.Classic.Hifisampler {
             for (int i = 0; i < frames; i++) {
                 mel[i].AsSpan().CopyTo(melSpan.Slice(i * bins, bins));
             }
-            var f0Tensor = new DenseTensor<float>(f0.Select(v => (float)v).ToArray(), new[] { 1, frames });
+            var f0Tensor = new DenseTensor<float>(f0, [1, frames]);
             var inputs = new List<NamedOnnxValue> {
                 NamedOnnxValue.CreateFromTensor("mel", melTensor),
                 NamedOnnxValue.CreateFromTensor("f0", f0Tensor),
             };
-            if (isCpuRunner) {
-                return Run(inputs);
-            }
-            lock (runLock) {
-                return Run(inputs);
-            }
+            if (isCpuRunner) return Run(inputs, cutStart, cutEnd);
+            lock (runLock) return Run(inputs, cutStart, cutEnd);
         }
 
-        float[] Run(List<NamedOnnxValue> inputs) {
+        float[] Run(List<NamedOnnxValue> inputs, int cutStart, int cutEnd) {
             using var dmlScope = Onnx.EnterDmlScope();
+            using var gpu = PerformanceProfile.TrackInference(session);
             using var results = session.Run(inputs);
-            return results.First().AsTensor<float>().ToArray();
+            return CopyNote(results.First().AsTensor<float>(), cutStart, cutEnd);
+        }
+
+        // 在原生输出仍有效时只复制保留区间，后处理可独占修改这份 PCM。
+        internal static float[] CopyNote(Tensor<float> output, int cutStart, int cutEnd) {
+            int length = checked((int)output.Length);
+            int start = Math.Min(length, cutStart);
+            int end = Math.Clamp(cutEnd, start, length);
+            return output is DenseTensor<float> dense && !dense.IsReversedStride
+                ? dense.Buffer.Span[start..end].ToArray() : output.ToArray()[start..end];
         }
     }
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using OpenUtau.Classic;
 using OpenUtau.Classic.Hifisampler;
 using OpenUtau.Core.SingerHub;
@@ -39,7 +40,6 @@ namespace OpenUtau.Core.DiffSinger {
 
         Voicebank voicebank;
         List<string> errors = new List<string>();
-        Dictionary<string, string[]> table = new Dictionary<string, string[]>();
         public byte[] avatarData;
         List<USubbank> subbanks = new List<USubbank>();
         List<UOto> otos = new List<UOto>();
@@ -66,6 +66,8 @@ namespace OpenUtau.Core.DiffSinger {
         /// </summary>
         public object SessionLock { get; } = new object();
         public bool HasPitchPredictor => File.Exists(Path.Join(Location, "dspitch", "dsconfig.yaml"));
+        // 仅作为编辑器的能力提示；真正推理时仍重新检查文件。重新扫描声库时刷新。
+        internal bool PitchPredictorAtScan { get; }
         public bool HasVariancePredictor => File.Exists(Path.Join(Location,"dsvariance", "dsconfig.yaml"));
 
         /// <summary>
@@ -100,6 +102,7 @@ namespace OpenUtau.Core.DiffSinger {
 
         public DiffSingerSinger(Voicebank voicebank) {
             this.voicebank = voicebank;
+            PitchPredictorAtScan = HasPitchPredictor;
             //Load Avatar
             if (Avatar != null && File.Exists(Avatar)) {
                 try {
@@ -202,16 +205,12 @@ namespace OpenUtau.Core.DiffSinger {
         }
 
         public override Dictionary<string, UOto> GetSuggestions(string text, bool isAlias) {
-            if (text != null) {
-                text = text.ToLowerInvariant().Replace(" ", "");
-            }
-            bool all = string.IsNullOrEmpty(text);
-            return table.Keys
-                .Where(key => all || key.Contains(text))
-                .ToDictionary(
-                    key => key,
-                    key => UOto.OfDummy(key)
-                );
+            // Acoustic tokens are valid phoneme overrides, not lyric suggestions.
+            if (!isAlias) return new Dictionary<string, UOto>();
+            string query = (text ?? string.Empty).Replace(" ", "");
+            return otoMap.Where(entry => query.Length == 0 ||
+                    entry.Key.Replace(" ", "").Contains(query, StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(entry => entry.Key, entry => entry.Value);
         }
 
         public override byte[] LoadPortrait() {
@@ -266,6 +265,8 @@ namespace OpenUtau.Core.DiffSinger {
                 if (acousticSession is null) {
                     var acousticPath = Path.Combine(Location, dsConfig.acoustic);
                     acousticSession = DiffSingerInference.Load(acousticPath, out acousticHash);
+                    acousticRetake = DiffSingerAcousticRetake.Supports(acousticSession)
+                        ? RetakeSupport.Supported : RetakeSupport.Unsupported;
                 }
                 return acousticSession;
             }
@@ -283,8 +284,22 @@ namespace OpenUtau.Core.DiffSinger {
             get { lock (SessionLock) { return variancePredictor != null; } }
         }
 
-        public bool SupportsAcousticRetake =>
-            DiffSingerAcousticRetake.Supports(getAcousticSession(), dsConfig);
+        // The note menu runs on the UI thread, including during inference. Publish only
+        // the model capability, never a session that FreeMemory could dispose.
+        enum RetakeSupport { Unknown, Unsupported, Supported }
+        volatile RetakeSupport acousticRetake;
+        internal bool? KnownAcousticRetakeSupport => acousticRetake switch {
+            RetakeSupport.Unknown => null,
+            RetakeSupport.Supported => true,
+            _ => false,
+        };
+
+        public bool SupportsAcousticRetake {
+            get {
+                if (acousticRetake == RetakeSupport.Unknown) getAcousticSession();
+                return acousticRetake == RetakeSupport.Supported;
+            }
+        }
 
         public bool SupportsPhonemeBlend {
             get {
@@ -295,6 +310,20 @@ namespace OpenUtau.Core.DiffSinger {
                     return false;
                 }
             }
+        }
+
+        internal string ResolvePhonemeOverride(string alias, string original) {
+            if (TryPhonemeTokenize(alias, out _)) return alias;
+            // The editor can hide language tags. Only infer one from this exact phone,
+            // never from another language in a multilingual bank.
+            int separator = original.IndexOf('/');
+            if (separator > 0 && !alias.Contains('/')) {
+                string tagged = original[..(separator + 1)] + alias;
+                if (TryPhonemeTokenize(tagged, out _)) return tagged;
+            }
+            // A Classic override may survive a singer change. Do not hide a genuine
+            // vocabulary mismatch when the phonemizer output is also unsupported.
+            return TryPhonemeTokenize(original, out _) ? original : alias;
         }
 
         public bool TryPhonemeTokenize(string phoneme, out int token) {
@@ -396,12 +425,42 @@ namespace OpenUtau.Core.DiffSinger {
             return token;
         }
 
-        public override void FreeMemory(){
+        readonly ReaderWriterLockSlim renderLifetime = new();
+        int renderProfile = -1;
+
+        /// <summary>每句只持有歌手的读租约。换档和释放会话独占写锁，始终先于设备锁和 SessionLock。</summary>
+        internal void BeginRender(CancellationToken token) {
+            while (true) {
+                token.ThrowIfCancellationRequested();
+                if (!renderLifetime.TryEnterReadLock(50)) continue;
+                if (renderProfile == PerformanceProfile.Level) return;
+                renderLifetime.ExitReadLock();
+                if (!renderLifetime.TryEnterWriteLock(50)) continue;
+                try {
+                    int level = PerformanceProfile.Level;
+                    if (renderProfile >= 0 && renderProfile != level) ReleaseSessions();
+                    renderProfile = level;
+                } finally {
+                    renderLifetime.ExitWriteLock();
+                }
+            }
+        }
+
+        internal void EndRender() => renderLifetime.ExitReadLock();
+
+        public override void FreeMemory() {
+            renderLifetime.EnterWriteLock();
+            try {
+                ReleaseSessions();
+                renderProfile = -1;
+            } finally {
+                renderLifetime.ExitWriteLock();
+            }
+        }
+
+        void ReleaseSessions() {
             Log.Information($"Freeing memory for singer {Id}");
-            // LifecycleLock waits out any DiffSinger.Render that still holds a session reference
-            // obtained before SessionLock; DmlLock covers DirectML create/run/dispose overlap.
-            lock (DiffSingerRenderer.LifecycleLock) {
-                using var dmlScope = Onnx.EnterDmlScope();
+            using (Onnx.EnterDmlScope()) {
                 lock (SessionLock) {
                     acousticSession?.Dispose();
                     acousticSession = null;

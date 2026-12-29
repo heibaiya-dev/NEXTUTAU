@@ -12,6 +12,7 @@ namespace OpenUtau.Core.DiffSinger {
 
     public class DiffSingerCache {
         private const string FormatHeader = "TENSORCACHE";
+        private const int MaxTensorCount = 1024;
 
         private readonly ulong hash;
         private readonly string filename;
@@ -36,28 +37,24 @@ namespace OpenUtau.Core.DiffSinger {
             var cachePath = Path.Join(PathManager.Inst.CachePath, filename);
             if (!File.Exists(cachePath)) return null;
 
-            var result = new List<NamedOnnxValue>();
-            using var stream = new FileStream(cachePath, FileMode.Open, FileAccess.Read);
-            using var reader = new BinaryReader(stream);
-            // header
-            if (reader.ReadString() != FormatHeader) {
-                throw new InvalidDataException($"[TensorCache] Unexpected file header in {filename}.");
-            }
             try {
-                // count
+                using var stream = new FileStream(cachePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                using var reader = new BinaryReader(stream);
+                if (reader.ReadString() != FormatHeader) throw new InvalidDataException("Invalid tensor cache header.");
                 var count = reader.ReadInt32();
-                for (var i = 0; i < count; ++i) {
-                    // data
-                    result.Add(DeserializeNamedOnnxValue(reader));
-                }
-            } catch (Exception e) {
-                Log.Error(e,
-                    "[TensorCache] Exception encountered when deserializing cache file. Root exception message: {msg}", e.Message);
-                Delete();
+                if (count is <= 0 or > MaxTensorCount) throw new InvalidDataException("Invalid tensor count.");
+                var result = new List<NamedOnnxValue>(count);
+                for (var i = 0; i < count; ++i) result.Add(DeserializeNamedOnnxValue(reader));
+                if (stream.Position != stream.Length) throw new InvalidDataException("Unexpected trailing tensor data.");
+                return result;
+            } catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) {
+                return null;
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or
+                    ArgumentException or NotSupportedException or OverflowException or FormatException) {
+                // 别删除刚被另一句替换的文件；下一次成功推理会发布完整结果。
+                Log.Warning(e, "Ignoring invalid tensor cache {File}", filename);
                 return null;
             }
-
-            return result;
         }
 
         public void Delete() {
@@ -68,16 +65,33 @@ namespace OpenUtau.Core.DiffSinger {
         }
 
         public void Save(ICollection<NamedOnnxValue> outputs) {
+            int count = outputs.Count;
+            if (count is <= 0 or > MaxTensorCount) return;
             var cachePath = Path.Join(PathManager.Inst.CachePath, filename);
-            using var stream = new FileStream(cachePath, FileMode.Create, FileAccess.Write);
-            using var writer = new BinaryWriter(stream);
-            // header
-            writer.Write(FormatHeader);
-            // count
-            writer.Write(outputs.Count);
-            foreach (var onnxValue in outputs) {
-                // data
-                SerializeNamedOnnxValue(writer, onnxValue);
+            // 不同乐句可能具有完全相同的编码器输入。关闭同目录临时文件后再原子替换。
+            string temp = cachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            bool ownsTemp = false;
+            try {
+                Directory.CreateDirectory(PathManager.Inst.CachePath);
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+                    ownsTemp = true;
+                    using var writer = new BinaryWriter(stream);
+                    writer.Write(FormatHeader);
+                    writer.Write(count);
+                    foreach (var value in outputs) SerializeNamedOnnxValue(writer, value);
+                }
+                File.Move(temp, cachePath, overwrite: true);
+                ownsTemp = false;
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                // 缓存被清理、占用或不可写时，仍可使用已经推理出的结果。
+                Log.Warning(e, "Could not save tensor cache {File}", filename);
+            } finally {
+                if (ownsTemp) {
+                    try { File.Delete(temp); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                        Log.Debug(e, "Could not remove temporary tensor cache {File}", temp);
+                    }
+                }
             }
         }
 
@@ -190,9 +204,21 @@ namespace OpenUtau.Core.DiffSinger {
         /// <summary>连续张量直接写入缓存或缓存键，避免先复制为元素数组再复制为字节数组。</summary>
         private static void SerializeTensor<T>(BinaryWriter writer, Tensor<T> tensor) where T : unmanaged {
             WriteShape(writer, tensor);
-            ReadOnlySpan<T> data = tensor is DenseTensor<T> dense
-                ? dense.Buffer.Span[..(int)tensor.Length] : tensor.ToArray();
-            writer.Write(MemoryMarshal.AsBytes(data));
+            if (tensor is DenseTensor<T> dense) {
+                writer.Write(MemoryMarshal.AsBytes(dense.Buffer.Span[..(int)tensor.Length]));
+                return;
+            }
+            // 非连续张量也按原顺序写入，不为缓存键或文件额外展开整个张量。
+            Span<T> chunk = stackalloc T[256];
+            int used = 0;
+            foreach (var element in tensor) {
+                chunk[used++] = element;
+                if (used == chunk.Length) {
+                    writer.Write(MemoryMarshal.AsBytes(chunk));
+                    used = 0;
+                }
+            }
+            if (used > 0) writer.Write(MemoryMarshal.AsBytes(chunk[..used]));
         }
 
         private static NamedOnnxValue DeserializeNamedOnnxValue(BinaryReader reader) {
@@ -202,13 +228,20 @@ namespace OpenUtau.Core.DiffSinger {
             var dtype = (TensorElementType)reader.ReadInt32();
             // rank
             var rank = reader.ReadInt32();
-            // shape
+            if (rank is < 0 or > 64) throw new InvalidDataException("Invalid tensor rank.");
+            // 分配数据缓冲前核对形状与元素数；零阶张量恰有一个元素。
             int[] shape = new int[rank];
+            int elements = 1;
             for (var i = 0; i < rank; ++i) {
-                shape[i] = reader.ReadInt32();
+                int dimension = reader.ReadInt32();
+                if (dimension < 0) throw new InvalidDataException("Negative tensor dimension.");
+                shape[i] = dimension;
+                elements = checked(elements * dimension);
             }
-            // size
             var size = reader.ReadInt32();
+            if (size != elements || size > Array.MaxLength || size > reader.BaseStream.Length - reader.BaseStream.Position) {
+                throw new InvalidDataException("Invalid tensor length.");
+            }
             NamedOnnxValue namedOnnxValue;
             switch (dtype) {
                 case TensorElementType.Float: {
@@ -247,13 +280,11 @@ namespace OpenUtau.Core.DiffSinger {
                     break;
                 }
                 case TensorElementType.String: {
-                    // string tensor
-                    Tensor<string> tensor = new DenseTensor<string>(size);
+                    var data = new string[size];
                     for (var i = 0; i < size; ++i) {
-                        tensor[i] = reader.ReadString();
+                        data[i] = reader.ReadString();
                     }
-                    tensor = tensor.Reshape(shape);
-                    namedOnnxValue = NamedOnnxValue.CreateFromTensor(name, tensor);
+                    namedOnnxValue = NamedOnnxValue.CreateFromTensor(name, new DenseTensor<string>(data, shape));
                     break;
                 }
                 case TensorElementType.Bool: {
@@ -296,11 +327,12 @@ namespace OpenUtau.Core.DiffSinger {
             return namedOnnxValue;
         }
 
-        private static Tensor<T> DeserializeTensor<T>(BinaryReader reader, int size, int typeSize, ReadOnlySpan<int> shape) where T : unmanaged
-        {
-            if (size < 0 || (long)size * typeSize > reader.BaseStream.Length - reader.BaseStream.Position)
+        private static Tensor<T> DeserializeTensor<T>(BinaryReader reader, int size, int typeSize, ReadOnlySpan<int> shape) where T : unmanaged {
+            // AsBytes 的长度为 int。先检查字节数，再分配最终数组；短读不会发布未填充的数据。
+            if (checked(size * typeSize) > reader.BaseStream.Length - reader.BaseStream.Position) {
                 throw new InvalidDataException("Tensor cache is truncated.");
-            var data = new T[size];
+            }
+            var data = GC.AllocateUninitializedArray<T>(size);
             reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(data.AsSpan()));
             return new DenseTensor<T>(data, shape);
         }

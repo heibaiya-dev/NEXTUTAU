@@ -6,7 +6,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using NextUtau.PerformanceUI;
+using OpenUtau.App.Performance;
 using OpenUtau.Core.Assistant.Agents;
+using OpenUtau.Core.DiffSinger;
 using OpenUtau.Core.Util;
 
 namespace OpenUtau.App.Views {
@@ -14,7 +17,8 @@ namespace OpenUtau.App.Views {
         sealed record Choice(string Id, string Label) {
             public override string ToString() => Label;
         }
-        const int SetupPage = 3;
+        const int PerformancePage = 3;
+        const int SetupPage = PerformancePage + 1;
         static readonly string[] Efforts = ["low", "high", "max"];
         readonly CancellationTokenSource lifetime = new();
         int page;
@@ -31,10 +35,11 @@ namespace OpenUtau.App.Views {
             if (!resourcesOnly) Opened += StartAnimation;
             else Opened += (_, _) => ShowPage(DownloadPage);
             Closed += (_, _) => {
+                if (page == PerformancePage && PerformanceProfile.NeedsSetup) PerformanceProfile.Dismiss();
                 lifetime.Cancel();
                 lifetime.Dispose();
             };
-            foreach (var item in new Control[] { ModelLesson, PitchLesson, Setup, ResourcesPage, Actions }) {
+            foreach (var item in new Control[] { ModelLesson, PitchLesson, PerformanceStep, Setup, ResourcesPage, Actions }) {
                 FluentMotion.RevealOnToggle(item, item, 0, 9, milliseconds: 210);
             }
             LessonSlider.ValueChanged += (_, _) => UpdateEffortLesson();
@@ -86,7 +91,7 @@ namespace OpenUtau.App.Views {
         }
 
         void ShowPage(int next) {
-            if (next == SetupPage) previous = page;
+            if (next == PerformancePage && page < PerformancePage) previous = page;
             if (page == SetupPage) NextButton.IsEnabled = true;
             page = next;
             Problem.IsVisible = false;
@@ -98,22 +103,39 @@ namespace OpenUtau.App.Views {
             if (ScoreFrame.IsVisible) Score.SetExpression(page == 0 ? 64 : (int)ExpressionSlider.Value);
             ModelLesson.IsVisible = page == 1;
             PitchLesson.IsVisible = page == 2;
+            PerformanceStep.IsVisible = page == PerformancePage;
+            if (page == PerformancePage) {
+                PerformanceHost.Child ??= new PerformancePicker { Level = PerformanceProfile.Level };
+                PerformanceHint.Text = PerformanceUiText.DialogHint;
+            } else if (page == SetupPage) {
+                PerformanceHost.Child = null;
+            }
             Setup.IsVisible = page == SetupPage;
             ResourcesPage.IsVisible = page == DownloadPage;
             if (page == DownloadPage) {
                 ShowResources();
                 return;
             }
-            Section.Text = page == SetupPage ? "开始设置" : $"新手教程    {page} / 2";
+            Section.Text = page >= PerformancePage ? "开始设置" : $"新手教程    {page} / 2";
             Headline.Text = page switch {
                 1 => "选择模型和思考强度",
                 2 => "用智能音高线让旋律更自然",
+                PerformancePage => PerformanceUiText.DialogTitle,
                 _ => "配置 AI 服务",
             };
             BackButton.IsVisible = page > 0;
             SkipButton.IsVisible = page != 2;
-            SkipButton.Content = page == SetupPage ? "跳过 AI 设置" : "跳过教程，直接设置";
-            NextButton.Content = page switch { 2 => "开始设置", SetupPage => "保存并继续", _ => "下一步" };
+            SkipButton.Content = page switch {
+                PerformancePage => PerformanceUiText.Skip,
+                SetupPage => "跳过 AI 设置",
+                _ => "跳过教程，直接设置",
+            };
+            NextButton.Content = page switch {
+                2 => "开始设置",
+                PerformancePage => PerformanceUiText.Apply,
+                SetupPage => "保存并继续",
+                _ => "下一步",
+            };
             if (page == SetupPage) {
                 FillServices();
                 ServiceBox.Focus();
@@ -125,12 +147,18 @@ namespace OpenUtau.App.Views {
         void Skip(object? sender, RoutedEventArgs e) {
             if (page == DownloadPage) Close();
             else if (page == SetupPage) ShowPage(DownloadPage);
-            else ShowPage(SetupPage);
+            else if (page == PerformancePage) {
+                if (PerformanceProfile.NeedsSetup) PerformanceProfile.Dismiss();
+                ShowPage(SetupPage);
+            } else ShowPage(PerformancePage);
         }
-        void Back(object? sender, RoutedEventArgs e) => ShowPage(page == SetupPage ? previous : Math.Max(0, page - 1));
+        void Back(object? sender, RoutedEventArgs e) => ShowPage(page == PerformancePage ? previous : Math.Max(0, page - 1));
         void Next(object? sender, RoutedEventArgs e) {
             if (!Actions.IsVisible) return;
             if (page == DownloadPage) { DownloadSelected(); return; }
+            if (page == PerformancePage && PerformanceHost.Child is PerformancePicker picker) {
+                PerformancePickerCoordinator.Apply(picker);
+            }
             if (page != SetupPage) { ShowPage(page + 1); return; }
             try {
                 var draft = Selection(save: true);

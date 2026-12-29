@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reactive.Linq;
 using System.Threading.Tasks;
-using DynamicData.Binding;
 using OpenUtau.Core;
 using OpenUtau.Core.DiffSinger;
 using OpenUtau.Core.Ustx;
@@ -32,7 +31,8 @@ namespace OpenUtau.App.ViewModels {
         /// <summary>When true, suggestion list updates/applies to the blend phoneme field.</summary>
         [Reactive] public partial bool SuggestionFromBlend { get; set; }
         [Reactive] public partial SuggestionItem? SelectedSuggestion { get; set; }
-        [Reactive] public partial ObservableCollectionExtended<SuggestionItem> Suggestions { get; set; }
+        [Reactive] public partial IReadOnlyList<SuggestionItem> Suggestions { get; private set; } = [];
+        private int suggestionRequest;
 
         public bool IsAliasBox => isAliasBox.Value;
         private readonly ObservableAsPropertyHelper<bool> isAliasBox;
@@ -50,10 +50,11 @@ namespace OpenUtau.App.ViewModels {
         public LyricBoxViewModel() {
             Text = string.Empty;
             BlendText = string.Empty;
-            Suggestions = new ObservableCollectionExtended<SuggestionItem>();
-
-            this.WhenAnyValue(x => x.Text, x => x.BlendText, x => x.SuggestionFromBlend, x => x.IsVisible)
+            this.WhenAnyValue(x => x.Text, x => x.BlendText)
                 .Subscribe(_ => UpdateSuggestion());
+            // Browse the library on entry, without clearing the current alias or blend draft.
+            this.WhenAnyValue(x => x.IsVisible, x => x.SuggestionFromBlend)
+                .Subscribe(_ => UpdateSuggestion(browse: true));
             this.WhenAnyValue(x => x.SelectedSuggestion)
                 .WhereNotNull()
                 .Subscribe(ss => Serilog.Log.Information(ss.Alias));
@@ -98,56 +99,78 @@ namespace OpenUtau.App.ViewModels {
             return DiffSingerPhonemeBlend.Supports(CurrentSinger());
         }
 
-        internal void UpdateSuggestion() {
-            if (Part == null || NoteOrPhoneme == null) {
-                Suggestions.Clear();
-                return;
-            }
+        internal async void UpdateSuggestion(bool browse = false) {
+            int request = ++suggestionRequest;
+            var target = NoteOrPhoneme;
             var singer = CurrentSinger();
-            if (singer == null || !singer.Found || !singer.Loaded) {
-                Suggestions.Clear();
-                Suggestions.Add(new SuggestionItem() {
-                    Alias = "No Singer",
-                });
+            SelectedSuggestion = null;
+            if (singer is Core.Nu.NuSinger nu && target is LyricBoxPhoneme phone) {
+                var note = phone.Unwrap().Parent;
+                singer = nu.Resolve((note.Extends ?? note).lyric).Singer;
+            }
+            if (!IsVisible || target == null || singer == null || !singer.Found || !singer.Loaded) {
+                Suggestions = [];
                 return;
             }
-            string query = SuggestionFromBlend ? (BlendText ?? "") : (Text ?? "");
-            bool isPhonemeEdit = NoteOrPhoneme is LyricBoxPhoneme;
-            var scheduler = TaskScheduler.FromCurrentSynchronizationContext();
-            Task.Run(() => singer.GetSuggestions(query, IsAliasBox || SuggestionFromBlend).Select(oto => new SuggestionItem() {
-                Alias = oto.Key,
-                Source = string.IsNullOrEmpty(oto.Value.Set)
-                    ? singer.Id
-                    : oto.Key == oto.Value.Alias
-                        ? $"{oto.Value.Set}"
-                        : ThemeManager.GetString("oto.phonetic"),
-            }).Take(32).ToList()).ContinueWith(task => {
-                Suggestions.Clear();
-                // Lyrics helpers (romaji→hiragana etc.) are for note lyrics, not phoneme/alias edit.
-                if (!isPhonemeEdit
-                    && !SuggestionFromBlend
-                    && !string.IsNullOrEmpty(Text)
-                    && Core.Util.ActiveLyricsHelper.Inst.Current != null) {
-                    var helper = Core.Util.ActiveLyricsHelper.Inst.Current;
-                    try {
-                        string text = helper.Convert(Text);
-                        Suggestions.Add(new SuggestionItem { Alias = text, Source = helper.Source });
-                        if (Core.Util.Preferences.Default.LyricsHelperBrackets) {
-                            Suggestions.Add(new SuggestionItem { Alias = $"[{text}]", Source = helper.Source });
-                        }
-                    } catch (ModelAssetMissingException) {
-                        // Keep matching singer aliases available while the pronunciation model downloads.
+            bool aliases = target is LyricBoxPhoneme;
+            string query = aliases && browse ? string.Empty : (SuggestionFromBlend ? BlendText : Text) ?? string.Empty;
+            if (browse) Suggestions = [];
+            // Resolve resources on the UI thread. Publish a single list for the virtualized ListBox,
+            // even if the bank has thousands of aliases. Never let an older request replace it.
+            string phonetic = ThemeManager.GetString("oto.phonetic");
+            List<SuggestionItem> results;
+            try {
+                if (aliases && query.Length > 0) {
+                    await Task.Delay(70);
+                    if (request != suggestionRequest) return;
+                }
+                results = await Task.Run(() => FindSuggestions(singer, query, aliases, phonetic));
+            } catch (Exception ex) {
+                Serilog.Log.Warning(ex, "Could not retrieve suggestions for {Singer}", singer.Id);
+                results = [];
+            }
+            if (request != suggestionRequest || target != NoteOrPhoneme || !IsVisible) return;
+            if (!aliases && query.Length > 0 && Core.Util.ActiveLyricsHelper.Inst.Current is { } helper) {
+                try {
+                    string text = helper.Convert(query);
+                    results.Insert(0, new SuggestionItem { Alias = text, Source = helper.Source });
+                    if (Core.Util.Preferences.Default.LyricsHelperBrackets) {
+                        results.Insert(1, new SuggestionItem { Alias = $"[{text}]", Source = helper.Source });
                     }
+                    results = results.DistinctBy(item => item.Alias).ToList();
+                } catch (ModelAssetMissingException) {
+                    // Keep matching singer aliases available while the pronunciation model downloads.
                 }
-                if (!task.IsFaulted) {
-                    var seenAliases = Suggestions
-                        .Select(s => s.Alias)
-                        .ToHashSet();
-                    var uniqueResults = ((Task<List<SuggestionItem>>)task).Result
-                        .Where(s => !string.IsNullOrEmpty(s.Alias) && seenAliases.Add(s.Alias));
-                    Suggestions.AddRange(uniqueResults);
+            }
+            Suggestions = results;
+        }
+
+        static List<SuggestionItem> FindSuggestions(USinger singer, string query, bool aliases, string phonetic) {
+            var matches = singer.GetSuggestions(query, aliases);
+            // Also accept alternate romanizations (e.g. si/shi). Only offer actual aliases,
+            // preserving the singer's prefixes, suffixes, spaces and language tags.
+            if (aliases && query.Any(char.IsAsciiLetter)) {
+                string kana = WanaKanaNet.WanaKana.ToHiragana(query);
+                if (kana != query) {
+                    foreach (var match in singer.GetSuggestions(kana, true)) matches.TryAdd(match.Key, match.Value);
                 }
-            }, scheduler);
+            }
+            IEnumerable<KeyValuePair<string, UOto>> ordered = matches;
+            if (aliases && query.Length > 0) {
+                string key = query.ToLowerInvariant().Replace(" ", "");
+                ordered = matches.OrderByDescending(pair => pair.Key == query || pair.Value.SearchTerms?.Contains(key) == true)
+                    .ThenBy(pair => pair.Key.Length);
+            }
+            var items = new List<SuggestionItem>(aliases ? matches.Count : Math.Min(32, matches.Count));
+            foreach (var (alias, oto) in ordered) {
+                if (string.IsNullOrEmpty(alias)) continue;
+                items.Add(new SuggestionItem {
+                    Alias = alias,
+                    Source = string.IsNullOrEmpty(oto.Set) ? singer.Id : alias == oto.Alias ? oto.Set : phonetic,
+                });
+                if (!aliases && items.Count == 32) break;
+            }
+            return items;
         }
 
         public void ApplySuggestion(string alias) {

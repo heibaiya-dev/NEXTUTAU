@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using Serilog;
@@ -9,58 +8,19 @@ namespace OpenUtau.Core.Util {
     {
         public static string Base64EncodeInt12(int[] data)
         {
-            List<string> l = new List<string>();
-            foreach (int d in data)
+            var base64 = new StringBuilder();
+            for (int i = 0; i < data.Length;)
             {
-                l.Add(Base64EncodeInt12(d));
-            }
-
-            StringBuilder base64 = new StringBuilder();
-            string last = string.Empty;
-            int dups = 0;
-            foreach (string b in l)
-            {
-                if (last == b)
-                {
-                    dups++;
-                }
-                else if (dups == 0)
-                {
-                    base64.Append(b);
-                }
-                else
-                {
-                    base64.Append('#');
-                    base64.Append(dups);
-                    base64.Append('#');
-                    dups = 0;
-                    base64.Append(b);
-                }
-                last = b;
-            }
-            if (dups != 0)
-            {
-                base64.Append('#');
-                base64.Append(dups);
-                base64.Append('#');
+                int value = data[i++] & 0xfff;
+                base64.Append(intToBase64[value >> 6]).Append(intToBase64[value & 63]);
+                int start = i;
+                while (i < data.Length && (data[i] & 0xfff) == value) i++;
+                if (i > start) base64.Append('#').Append(i - start).Append('#');
             }
             return base64.ToString();
         }
 
         private const string intToBase64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-        private static string Base64EncodeInt12(int data)
-        {
-            if (data < 0)
-            {
-                data += 4096;
-            }
-
-            char[] base64 = new char[2];
-            base64[0] = intToBase64[(data >> 6) & 0x003F];
-            base64[1] = intToBase64[data & 0x003F];
-            return new string(base64);
-        }
 
         public static void Base64ToFile(string base64str,string filePath) {
             try {

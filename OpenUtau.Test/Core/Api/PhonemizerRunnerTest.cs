@@ -56,6 +56,22 @@ namespace OpenUtau.Core.Api {
         }
 
         [Fact]
+        public void LateResponseCannotReplacePendingPhonemesForTheCurrentNotes() {
+            var project = new UProject();
+            var part = new UVoicePart { Duration = 480 };
+            part.notes.Add(project.CreateNote(60, 0, 480));
+            part.Validate(new ValidateOptions { SkipPhoneme = true }, project, project.tracks[0]);
+            long timestamp = part.NotesTimestampForExtension;
+            Assert.True(part.SetPhonemizerResponse(new PhonemizerResponse {
+                part = part, timestamp = timestamp, noteIndexes = [0], phonemes = [[new() { phoneme = "a" }]],
+            }));
+            Assert.False(part.SetPhonemizerResponse(new PhonemizerResponse { part = part, timestamp = timestamp - 1 }));
+            part.Validate(new ValidateOptions { SkipPhonemizer = true }, project, project.tracks[0]);
+            Assert.True(part.PhonemesUpToDate);
+            Assert.Equal("a", Assert.Single(part.phonemes).rawPhoneme);
+        }
+
+        [Fact]
         public void AppliesSparseGroupsAndDeduplicatesIndexesOnlyWithinEachNote() {
             var project = new UProject();
             project.RegisterExpression(new UExpressionDescriptor("velocity", "vel", 0, 200, 100));

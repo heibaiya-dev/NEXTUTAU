@@ -6,75 +6,71 @@
         x:Class="OpenUtau.App.Views.MessageBox" x:Name="DialogRoot" SizeToContent="WidthAndHeight" CanResize="False"
         Title="MessageBox" MinWidth="300" MinHeight="150"
         WindowStartupLocation="CenterScreen">
-  <ScrollViewer MaxHeight="700"
-                Classes="workspaceScroll"
-                VerticalScrollBarVisibility="Auto"
-                HorizontalScrollBarVisibility="Disabled"
-                AllowAutoHide="False">
-    <Grid Margin="{Binding #DialogRoot.WindowDecorationMargin}">
-      <Grid.RowDefinitions>
-        <RowDefinition Height="*"/>
-        <RowDefinition Height="Auto"/>
-      </Grid.RowDefinitions>
+  <Grid Margin="{Binding #DialogRoot.WindowDecorationMargin}" RowDefinitions="*,Auto" MaxHeight="600">
+    <ScrollViewer Name="MessageScroll" Classes="workspaceScroll"
+                  VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled"
+                  AllowAutoHide="False">
+      <Grid>
+        <!-- Show simple text -->
+        <StackPanel Margin="20" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                    Name="SimpleTextPanel" MaxWidth="560" Spacing="12">
+          <TextBlock HorizontalAlignment="Center" Name="Text" TextWrapping="Wrap"/>
+          <ProgressBar Name="Progress" Minimum="0" Maximum="100" Height="8"
+                       IsVisible="False" HorizontalAlignment="Stretch"/>
+        </StackPanel>
 
-      <!-- Show simple text -->
-      <StackPanel Margin="20" Grid.Row="0" HorizontalAlignment="Stretch" VerticalAlignment="Center"
-                  Name="SimpleTextPanel" MaxWidth="560" Spacing="12">
-        <TextBlock HorizontalAlignment="Center" Name="Text" TextWrapping="Wrap"/>
-        <ProgressBar Name="Progress" Minimum="0" Maximum="100" Height="8"
-                     IsVisible="False" HorizontalAlignment="Stretch"/>
-      </StackPanel>
+        <!-- Show text with URL button -->
+        <StackPanel Margin="20" HorizontalAlignment="Center" VerticalAlignment="Center" Name="TextPanel" MaxWidth="560">
+          <StackPanel.Styles>
+            <Style Selector="TextBlock">
+              <Setter Property="TextWrapping" Value="Wrap"/>
+              <Setter Property="LineHeight" Value="22"/>
+            </Style>
+            <Style Selector="Button">
+              <Setter Property="Foreground" Value="{DynamicResource AccentBrush1}" />
+              <Setter Property="Margin" Value="0" />
+              <Setter Property="Padding" Value="0" />
+              <Setter Property="Cursor" Value="Hand" />
+              <Setter Property="BorderThickness" Value="0" />
+              <Setter Property="Background" Value="Transparent" />
+              <Setter Property="Template">
+                <ControlTemplate>
+                  <ContentPresenter Content="{TemplateBinding Content}">
+                    <ContentPresenter.Styles>
+                      <Style Selector="TextBlock">
+                        <Setter Property="Foreground" Value="{TemplateBinding Foreground}"/>
+                        <Setter Property="FontSize" Value="{TemplateBinding FontSize}"/>
+                        <Setter Property="TextDecorations" Value="Underline"/>
+                      </Style>
+                    </ContentPresenter.Styles>
+                  </ContentPresenter>
+                </ControlTemplate>
+              </Setter>
+            </Style>
+            <Style Selector="Expander">
+              <Setter Property="Margin" Value="0, 20, 0, 0" />
+              <Setter Property="MaxWidth" Value="560" />
+              <Setter Property="HorizontalAlignment" Value="Stretch" />
+            </Style>
+          </StackPanel.Styles>
+        </StackPanel>
+      </Grid>
+    </ScrollViewer>
 
-      <!-- Show text with URL button -->
-      <StackPanel Margin="20" Grid.Row="0" HorizontalAlignment="Center" VerticalAlignment="Center" Name="TextPanel" MaxWidth="560">
-        <StackPanel.Styles>
-          <Style Selector="TextBlock">
-            <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="LineHeight" Value="22"/>
-          </Style>
-          <Style Selector="Button">
-            <Setter Property="Foreground" Value="{DynamicResource AccentBrush1}" />
-            <Setter Property="Margin" Value="0" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Template">
-              <ControlTemplate>
-                <ContentPresenter Content="{TemplateBinding Content}">
-                  <ContentPresenter.Styles>
-                    <Style Selector="TextBlock">
-                      <Setter Property="Foreground" Value="{TemplateBinding Foreground}"/>
-                      <Setter Property="FontSize" Value="{TemplateBinding FontSize}"/>
-                      <Setter Property="TextDecorations" Value="Underline"/>
-                    </Style>
-                  </ContentPresenter.Styles>
-                </ContentPresenter>
-              </ControlTemplate>
-            </Setter>
-          </Style>
-          <Style Selector="Expander">
-            <Setter Property="Margin" Value="0, 20, 0, 0" />
-            <Setter Property="Width" Value="560" />
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-          </Style>
-        </StackPanel.Styles>
-      </StackPanel>
-
-      <WrapPanel Grid.Row="1" HorizontalAlignment="Center" Orientation="Horizontal" Name="Buttons"
-                 Margin="12,0,12,12" ItemSpacing="10" LineSpacing="8" MaxWidth="560">
-        <WrapPanel.Styles>
-          <Style Selector="Button">
-            <Setter Property="MinWidth" Value="80"/>
-            <Setter Property="MinHeight" Value="36"/>
-            <Setter Property="ContentTemplate">
-              <DataTemplate>
-                <TextBlock Text="{Binding}" TextAlignment="Center" TextWrapping="Wrap"/>
-              </DataTemplate>
-            </Setter>
-          </Style>
-        </WrapPanel.Styles>
-      </WrapPanel>
-    </Grid>
-  </ScrollViewer>
+    <WrapPanel Grid.Row="1" HorizontalAlignment="Center" Orientation="Horizontal" Name="Buttons"
+               Margin="12,0,12,12" ItemSpacing="10" LineSpacing="8" MaxWidth="560">
+      <WrapPanel.Styles>
+        <Style Selector="Button">
+          <Setter Property="MinWidth" Value="80"/>
+          <Setter Property="MinHeight" Value="36"/>
+          <Setter Property="ContentTemplate">
+            <DataTemplate>
+              <TextBlock Text="{Binding}" TextAlignment="Center" TextWrapping="Wrap"/>
+            </DataTemplate>
+          </Setter>
+        </Style>
+      </WrapPanel.Styles>
+    </WrapPanel>
+  </Grid>
 </Window>

@@ -124,6 +124,14 @@ namespace OpenUtau.App {
             }
         }
 
+        public void Dispose() {
+            lock (lockObj) {
+                ReleasePlayer();
+                mmEnumerator?.Dispose();
+                mmEnumerator = null;
+            }
+        }
+
         private void ReleasePlayer() {
             var output = player;
             if (output == null) {

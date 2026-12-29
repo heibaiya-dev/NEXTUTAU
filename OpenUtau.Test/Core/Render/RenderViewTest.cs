@@ -156,6 +156,55 @@ namespace OpenUtau.Core.Render {
             Assert.False(proj.Ready);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TemporaryRetakeMaskDoesNotReplaceTheCompletedWaveform(bool wholePhrase) {
+            const ulong hash = 0x711EF0;
+            const int track = 791;
+            float[] pcm = [1, 2, 3, 4];
+            float[] composed = [4, 3, 2, 1];
+            float[] completed = [5, 6, 7, 8];
+            try {
+                PhraseWaveformCache.Put(track, hash, 0, pcm, composed);
+                Assert.False(PhraseWaveformCache.Put(track, hash, 0, pcm, null));
+                Assert.True(PhraseWaveformCache.TryGet(hash, out var before));
+                Assert.Same(composed, before.WaveformSamples);
+                Assert.True(wholePhrase ? PhraseWaveformCache.ClearDisplayAll(hash)
+                    : PhraseWaveformCache.ClearDisplayRanges(hash, [(0d, 0.01d)]));
+                Assert.True(PhraseWaveformCache.TryGet(hash, out var masked));
+                Assert.Equal(0f, masked.WaveformSamples[0]);
+                Assert.Equal(1f, masked.Samples[0]);
+                Assert.Equal(4f, before.WaveformSamples[0]);
+                Assert.True(PhraseWaveformCache.Put(track, hash, 0, completed, null));
+                Assert.True(PhraseWaveformCache.TryGet(hash, out var after));
+                Assert.Same(completed, after.WaveformSamples);
+            } finally {
+                PhraseWaveformCache.Remove(hash);
+            }
+        }
+
+        [Fact]
+        public void RebuiltProjectionFollowsPcmReplacementEvictionAndMovement() {
+            const ulong hash = 42;
+            RenderProjection Snapshot(long revision, double start, bool ready) => new(part, revision,
+                [new PhraseView(hash, new PhraseLayout(start, start + 10, 0, 10), ready)], ready);
+            float[] Mix(RenderProjection snapshot) {
+                var samples = new float[2];
+                Assert.True(planner.TryMixProjection(snapshot, 0, samples, samples.Length));
+                return samples;
+            }
+            planner.RegisterPcm(part, hash, 0, 10, 1, [1]);
+            Assert.Equal(new float[] { 1, 1 }, Mix(Snapshot(1, 0, true)));
+            Assert.Equal(new float[] { 1, 1 }, Mix(Snapshot(2, 0, false)));
+            planner.RegisterPcm(part, hash, 0, 10, 1, [2]);
+            Assert.Equal(new float[] { 2, 2 }, Mix(Snapshot(3, 0, true)));
+            Assert.Equal(new float[] { 0, 0 }, Mix(Snapshot(4, 10, true)));
+            planner.MarkFailed(part, hash);
+            Assert.False(planner.TryMixProjection(Snapshot(5, 10, true), 0, new float[2], 2));
+            Assert.False(planner.TryMixProjection(Snapshot(6, 10, false), 0, new float[2], 2));
+        }
+
         [Fact]
         public void ObserveCoalescesDeliveries() {
             var seen = 0;

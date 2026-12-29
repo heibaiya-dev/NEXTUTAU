@@ -47,7 +47,7 @@ namespace OpenUtau.Core.Render {
         sealed class RenderingEntry {
             public int TrackNo;
             public ulong PhraseHash;
-            public List<(double startMs, double endMs)> Ranges = new();
+            public required List<(double startMs, double endMs)> Ranges;
         }
 
         internal sealed class CacheEntry {
@@ -55,6 +55,7 @@ namespace OpenUtau.Core.Render {
             public double PosMs;
             public float[] Samples = Array.Empty<float>();
             public volatile float[]? WaveformSamples;
+            public bool DisplayMasked;
             public DateTime RenderTime;
             private long fadeTicks;
             public DateTime? FadeOutSince {
@@ -99,10 +100,13 @@ namespace OpenUtau.Core.Render {
         }
 
         public static bool Remove(ulong phraseHash) {
-            bool removed;
-            lock (positions) removed = RemoveEntry(phraseHash);
-            bool cleared = ClearRendering(phraseHash);
-            return removed || cleared;
+            bool changed;
+            lock (positions) {
+                changed = RemoveEntry(phraseHash);
+                changed |= rendering.TryRemove(phraseHash, out _);
+            }
+            if (changed) Changed?.Invoke();
+            return changed;
         }
 
         /// <summary>
@@ -187,27 +191,25 @@ namespace OpenUtau.Core.Render {
         static List<(double startMs, double endMs)> MergeRanges(
             IEnumerable<(double startMs, double endMs)> absoluteRanges) {
             const double gapMs = 1.0;
-            var sorted = absoluteRanges
-                .Where(r => r.endMs > r.startMs)
-                .OrderBy(r => r.startMs)
-                .ToList();
-            if (sorted.Count == 0) {
-                return sorted;
+            // MarkRendering normally supplies one phrase. Only retake holes need sorting.
+            var ranges = new List<(double startMs, double endMs)>(1);
+            foreach (var range in absoluteRanges) {
+                if (range.endMs > range.startMs) ranges.Add(range);
             }
-            var merged = new List<(double startMs, double endMs)>(sorted.Count);
-            double start = sorted[0].startMs;
-            double end = sorted[0].endMs;
-            for (int i = 1; i < sorted.Count; i++) {
-                if (sorted[i].startMs <= end + gapMs) {
-                    end = Math.Max(end, sorted[i].endMs);
+            if (ranges.Count <= 1) return ranges;
+            ranges.Sort(static (a, b) => a.startMs.CompareTo(b.startMs));
+            int last = 0;
+            for (int i = 1; i < ranges.Count; i++) {
+                var current = ranges[last];
+                var next = ranges[i];
+                if (next.startMs <= current.endMs + gapMs) {
+                    ranges[last] = (current.startMs, Math.Max(current.endMs, next.endMs));
                 } else {
-                    merged.Add((start, end));
-                    start = sorted[i].startMs;
-                    end = sorted[i].endMs;
+                    ranges[++last] = next;
                 }
             }
-            merged.Add((start, end));
-            return merged;
+            ranges.RemoveRange(last + 1, ranges.Count - last - 1);
+            return ranges;
         }
 
         static IReadOnlyList<RenderingRange> MergeRenderingRanges(
@@ -216,10 +218,11 @@ namespace OpenUtau.Core.Render {
                 return ranges;
             }
             const double gapMs = 1.0;
-            var sorted = ranges.OrderBy(r => r.StartMs).ToList();
-            var merged = new List<RenderingRange>(sorted.Count);
+            // Keep the first phrase hash for equal starts; reuse the private result list.
+            var sorted = ranges.OrderBy(r => r.StartMs).ToArray();
+            ranges.Clear();
             var cur = sorted[0];
-            for (int i = 1; i < sorted.Count; i++) {
+            for (int i = 1; i < sorted.Length; i++) {
                 var next = sorted[i];
                 if (next.StartMs <= cur.EndMs + gapMs) {
                     cur = new RenderingRange(
@@ -228,12 +231,12 @@ namespace OpenUtau.Core.Render {
                         cur.StartMs,
                         Math.Max(cur.EndMs, next.EndMs));
                 } else {
-                    merged.Add(cur);
+                    ranges.Add(cur);
                     cur = next;
                 }
             }
-            merged.Add(cur);
-            return merged;
+            ranges.Add(cur);
+            return ranges;
         }
 
         /// <summary>
@@ -244,45 +247,51 @@ namespace OpenUtau.Core.Render {
         public static bool ClearDisplayRanges(
             ulong phraseHash,
             IEnumerable<(double startMs, double endMs)> absoluteRanges) {
-            if (!entries.TryGetValue(phraseHash, out var entry)) {
-                return false;
-            }
-            float[] source = entry.WaveformSamples ?? entry.Samples;
-            if (source.Length == 0) {
-                return false;
-            }
-            float[]? display = null;
-            foreach (var (startMs, endMs) in absoluteRanges) {
-                if (!(endMs > startMs)) {
-                    continue;
+            lock (positions) {
+                if (!entries.TryGetValue(phraseHash, out var entry)) {
+                    return false;
                 }
-                int start = (int)Math.Floor((startMs - entry.PosMs) * 44100.0 / 1000.0);
-                int end = (int)Math.Ceiling((endMs - entry.PosMs) * 44100.0 / 1000.0);
-                start = Math.Clamp(start, 0, source.Length);
-                end = Math.Clamp(end, 0, source.Length);
-                if (end > start) {
-                    display ??= (float[])source.Clone();
-                    Array.Clear(display, start, end - start);
+                float[] source = entry.WaveformSamples ?? entry.Samples;
+                if (source.Length == 0) {
+                    return false;
                 }
+                float[]? display = null;
+                foreach (var (startMs, endMs) in absoluteRanges) {
+                    if (!(endMs > startMs)) {
+                        continue;
+                    }
+                    int start = (int)Math.Floor((startMs - entry.PosMs) * 44100.0 / 1000.0);
+                    int end = (int)Math.Ceiling((endMs - entry.PosMs) * 44100.0 / 1000.0);
+                    start = Math.Clamp(start, 0, source.Length);
+                    end = Math.Clamp(end, 0, source.Length);
+                    if (end > start) {
+                        display ??= (float[])source.Clone();
+                        Array.Clear(display, start, end - start);
+                    }
+                }
+                if (display == null) {
+                    return false;
+                }
+                entry.WaveformSamples = display;
+                entry.DisplayMasked = true;
             }
-            if (display == null) {
-                return false;
-            }
-            entry.WaveformSamples = display;
             Changed?.Invoke();
             return true;
         }
 
         /// <summary>Zero the entire piano-roll display buffer for a phrase.</summary>
         public static bool ClearDisplayAll(ulong phraseHash) {
-            if (!entries.TryGetValue(phraseHash, out var entry)) {
-                return false;
+            lock (positions) {
+                if (!entries.TryGetValue(phraseHash, out var entry)) {
+                    return false;
+                }
+                float[] source = entry.WaveformSamples ?? entry.Samples;
+                if (source.Length == 0) {
+                    return false;
+                }
+                entry.WaveformSamples = new float[source.Length];
+                entry.DisplayMasked = true;
             }
-            float[] source = entry.WaveformSamples ?? entry.Samples;
-            if (source.Length == 0) {
-                return false;
-            }
-            entry.WaveformSamples = new float[source.Length];
             Changed?.Invoke();
             return true;
         }
@@ -365,7 +374,7 @@ namespace OpenUtau.Core.Render {
             DateTime now = DateTime.Now;
             DateTime renderTime = now;
             bool continuity = false;
-            float[]? previousDedicatedWave = null;
+            CacheEntry? replay = null;
             long bucket = Bucket(posMs);
             for (int offset = -1; offset <= 1; offset++) {
                 if (!positions.TryGetValue((trackNo, bucket + offset), out var keys)) continue;
@@ -374,7 +383,8 @@ namespace OpenUtau.Core.Render {
                         Math.Abs(entry.PosMs - posMs) > SameSlotPosEpsilonMs) continue;
                     if (entry.Samples.Length == samples.Length) {
                         continuity = true;
-                        previousDedicatedWave = entry.WaveformSamples;
+                        // A matching slot preserves the fade, but only the same unmasked phrase can replay its display.
+                        if (other == key && !entry.DisplayMasked) replay = entry;
                         renderTime = (now - entry.RenderTime).TotalMilliseconds >= FadeDurationMs
                             ? now.AddMilliseconds(-FadeDurationMs - 1)
                             : entry.RenderTime;
@@ -392,15 +402,14 @@ namespace OpenUtau.Core.Render {
                 storedWave = waveformSamples;
                 visualChanged = true;
             } else if (waveformSamples == null &&
-                       continuity &&
-                       previousDedicatedWave != null &&
-                       previousDedicatedWave.Length == samples.Length) {
+                       replay?.WaveformSamples is { } composed && composed.Length == samples.Length) {
                 // Replay / wav-cache hit: keep the composed display so the wave doesn't flash again.
-                storedWave = previousDedicatedWave;
+                storedWave = composed;
                 visualChanged = false;
             } else {
+                // A temporary retake mask must not survive a completed full render.
                 storedWave = null;
-                visualChanged = !continuity || previousDedicatedWave != null;
+                visualChanged = replay == null || replay.WaveformSamples != null;
             }
 
             var bin = (trackNo, bucket);
@@ -414,6 +423,7 @@ namespace OpenUtau.Core.Render {
                 PosMs = posMs,
                 Samples = samples,
                 WaveformSamples = storedWave,
+                DisplayMasked = false,
                 RenderTime = continuity ? renderTime : now,
                 FadeOutSince = null,
             };

@@ -1,7 +1,6 @@
 using System;
 using System.Linq;
 using System.Reflection;
-using System.Text.RegularExpressions;
 
 namespace OpenUtau.App {
     public static class AppReleaseVersion {
@@ -13,6 +12,6 @@ namespace OpenUtau.App {
         public static string DisplayName { get; } = Assembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product ?? "NEXTUTAU";
         public static bool IsAuroraBuild { get; } = Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Any(metadata =>
             metadata.Key == "NextUtauBuildName" && string.Equals(metadata.Value, "Aurora", StringComparison.OrdinalIgnoreCase));
-        public static bool IsPrerelease { get; } = Regex.IsMatch(Label, @"-(?:Alpha|Beta|Canary|Snapshot)V[0-9]+(?:\.[0-9]+)?\z", RegexOptions.CultureInvariant);
+        public static bool IsPrerelease { get; } = PackageVersion.Contains('-');
     }
 }

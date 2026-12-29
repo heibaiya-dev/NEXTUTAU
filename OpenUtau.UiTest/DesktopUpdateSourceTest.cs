@@ -28,6 +28,13 @@ namespace OpenUtau.UiTest {
         [InlineData("26.1", true, "26.1.0")]
         [InlineData("26.1-AlphaV9", true, "26.1.0-alpha.9")]
         [InlineData("26.1-Aurora-CanaryV04", true, null)]
+        [InlineData("26.1-Aurora-CanaryV5.1Flash", true, "26.1.0-canary.5.aurora.1.flash")]
+        [InlineData("26.1-Aurora-CanaryV5.3-Fast", true, "26.1.0-canary.5.aurora.3.fast")]
+        [InlineData("26.1-Aurora-CanaryV5.3-Flash", true, "26.1.0-canary.5.aurora.3.flash")]
+        [InlineData("26.1-Aurora-CanaryV5.3-Flash", false, null)]
+        [InlineData("26.1-Aurora-CanaryV5.5-LTSC", true, "26.1.0-canary.5.aurora.5.ltsc")]
+        [InlineData("26.1-Aurora-CanaryV5.5LTSC", true, "26.1.0-canary.5.aurora.5.ltsc")]
+        [InlineData("26.1-Aurora-CanaryV5.5-LTSC", false, null)]
         public void RecognizesOnlyEligibleSetups(string label, bool preview, string? expected) {
             string file = $"NEXTUTAU-{label}-win-x64-Setup.exe";
             Assert.Equal(expected, DesktopUpdateSource.SetupVersion(file, "win-x64", preview)?.ToString());

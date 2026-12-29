@@ -11,14 +11,10 @@ using Xunit;
 namespace OpenUtau.Core.G2p {
     public class ExternalModelTest {
         [Fact]
-        public void CoreEmbedsTextDictionariesAndOnlyTheBundledHeliosJoinModel() {
+        public void CoreEmbedsTextDictionariesAndNoBundledOnnxModels() {
             var assembly = typeof(G2pPack).Assembly;
             var names = assembly.GetManifestResourceNames();
-            var model = Assert.Single(names, name => name.EndsWith(".onnx", StringComparison.OrdinalIgnoreCase));
-            Assert.Equal("Helios.Join.onnx", model);
-            using var embedded = assembly.GetManifestResourceStream(model);
-            Assert.NotNull(embedded);
-            Assert.True(embedded.Length > 0);
+            Assert.DoesNotContain(names, name => name.EndsWith(".onnx", StringComparison.OrdinalIgnoreCase));
             Assert.DoesNotContain("OpenUtau.Core.Analysis.Crepe.Resources.resources", names);
             Assert.DoesNotContain("OpenUtau.Core.Classic.Data.Resources.resources", names);
             Assert.DoesNotContain("OpenUtau.Core.G2p.Data.Resources.resources", names);

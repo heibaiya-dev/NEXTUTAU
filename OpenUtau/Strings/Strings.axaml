@@ -213,6 +213,14 @@ OpenUtau aims to be an open source editing environment for UTAU community, with 
   <system:String x:Key="dialogs.messagebox.copy">Copy error to clipboard</system:String>
   <system:String x:Key="dialogs.noresampler.caption">No resampler</system:String>
   <system:String x:Key="dialogs.noresampler.message">No resampler! Put your favourite resampler exe or dll in the Resamplers folder and choose it in Preferences!</system:String>
+  <system:String x:Key="dialogs.recent.caption">Project unavailable</system:String>
+  <system:String x:Key="dialogs.recent.message">Cannot access the project file:
+{0}
+
+Reconnect the drive or network and try again, or locate the file if it was moved or renamed. Choose Cancel to keep this entry.</system:String>
+  <system:String x:Key="dialogs.recent.retry">The project file is unavailable. Check the file location and drive connection, then try again. The original entry was kept.</system:String>
+  <system:String x:Key="dialogs.recent.locate">Locate project…</system:String>
+  <system:String x:Key="dialogs.recent.remove">Remove from recent projects</system:String>
   <system:String x:Key="dialogs.recovery">Previously, OpenUtau terminated abnormally. Click here to recover.</system:String>
   <system:String x:Key="dialogs.recovery.caption">Recovery project</system:String>
   <system:String x:Key="dialogs.remaptimeaxis.message">This tool will change the tempo of the project without changing the actual positions and durations (in seconds) of notes.
@@ -289,8 +297,6 @@ Do you want to continue by splitting at the nearest position after current playh
   <system:String x:Key="errors.failed.synth.cutoffbeforeoffset">Oto error: cutoff before offset</system:String>
   <system:String x:Key="errors.failed.synth.cutoffexceedduration">Oto error: cutoff exceeds audio duration</system:String>
   <system:String x:Key="errors.diffsinger.dmlmemory">DiffSinger ran out of DirectML memory. The affected model is now running on CPU. Other models keep their current settings.</system:String>
-  <system:String x:Key="errors.helios.cpu">Helios is using the same models on the backup CPU runtime. Rendering may take longer.</system:String>
-  <system:String x:Key="errors.helios.worldline">Helios could not load ONNX Runtime. Uncached phrases will use WORLDLINE-R for playback and export, so the sound may change. Repair the Microsoft Visual C++ v14 runtime on Windows and restart NEXTUTAU.</system:String>
   <system:String x:Key="errors.failed.transcribe.rmvpe">Error loading RMVPE ONNX model. Install it from the Package Manager, or put rmvpe.onnx in {0}</system:String>
   <system:String x:Key="errors.failed.transcribe.some">Error loading SOME. Please download SOME from {0}</system:String>
   <system:String x:Key="errors.install.cpp">Try installing the latest Visual C++ Redistributable. https://learn.microsoft.com/en-US/cpp/windows/latest-supported-vc-redist?view=msvc-170</system:String>
@@ -741,6 +747,9 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="pianoroll.toggle.tone">Toggle Note Tone (Y)</system:String>
   <system:String x:Key="pianoroll.toggle.vibrato">View Vibrato (U)</system:String>
   <system:String x:Key="pianoroll.toggle.waveform">View Waveform (W)</system:String>
+  <system:String x:Key="pianoroll.tool.curve.anchor">Curve anchors
+    Click to add a point, drag to move it
+    Right-click a point to remove it</system:String>
   <system:String x:Key="pianoroll.tool.curve.cursor">Cursor Tool
     Left click to select</system:String>
   <system:String x:Key="pianoroll.tool.curve.pen">Pen Tool
@@ -910,10 +919,23 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="smartpitch.take.new">Create take</system:String>
   <system:String x:Key="smartpitch.take.retake">Retake selection</system:String>
   <system:String x:Key="smartpitch.take.stale">Takes changed. Reopen Smart Pitch to refresh the list.</system:String>
+  <system:String x:Key="livepitch.settings">Auto pitch settings</system:String>
+  <system:String x:Key="smartpitch.model.mix">DiffSinger pitch reference</system:String>
+  <system:String x:Key="smartpitch.model.hint">Source: {0}. Blend from local phrasing (0%) to predicted pitch (100%). Custom bends and vibrato take priority.</system:String>
+  <system:String x:Key="smartpitch.model.wait">Predicting this phrase…</system:String>
+  <system:String x:Key="smartpitch.model.local">Using local phrasing for this note</system:String>
+  <system:String x:Key="smartpitch.model.setup">Using local phrasing. Choose a pitch source voicebank in Preferences → DiffSinger.</system:String>
+  <system:String x:Key="smartpitch.live.hint">Using Live settings. Creating a take leaves Live settings and hand-drawn pitch intact.</system:String>
+  <system:String x:Key="livepitch.hint">Applies to this part. Active takes take priority. Hand-drawn pitch stays intact and no new take is created.</system:String>
+  <system:String x:Key="livepitch.vibrato.start">Vibrato start</system:String>
+  <system:String x:Key="livepitch.vibrato.period">Vibrato period</system:String>
+  <system:String x:Key="livepitch.vibrato.hint">A lower start value brings vibrato in earlier. Shorter periods sound faster. Set the start to 100% to turn off automatic vibrato.</system:String>
+  <system:String x:Key="livepitch.preview.empty">No notes to preview. Notes covered by active takes are skipped.</system:String>
   <system:String x:Key="smartpitch.expression">Expression</system:String>
-  <system:String x:Key="smartpitch.vibrato1">Tail vibrato</system:String>
+  <system:String x:Key="smartpitch.vibrato1">Vibrato depth</system:String>
   <system:String x:Key="smartpitch.vibrato2">Tail boost</system:String>
-  <system:String x:Key="smartpitch.vibrato.hint">Repeated notes share a contour. Only long notes get tail vibrato. Set both sliders to −100 to turn it off.</system:String>
+  <system:String x:Key="smartpitch.vibrato.hint">Vibrato needs room for a full cycle and continues across ties. Set both vibrato sliders to −100 to turn it off.</system:String>
+  <system:String x:Key="livepitch.preview.note">Note {0} · Live pitch offset</system:String>
   <system:String x:Key="smartpitch.transition">Transition speed</system:String>
   <system:String x:Key="smartpitch.transition.hint">Drag right for faster transitions between adjacent notes. Custom bends keep their timing.</system:String>
   <system:String x:Key="smartpitch.seed">Random seed</system:String>
@@ -933,6 +955,7 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="prefs.appearance.notehoverglow">Note hover glow</system:String>
   <system:String x:Key="prefs.appearance.playbacknotehighlight">Highlight notes on playback</system:String>
   <system:String x:Key="prefs.appearance.playbacknotebounce">Bounce notes on playback</system:String>
+  <system:String x:Key="prefs.appearance.playbackpitchtrail">Pitch trail during playback</system:String>
   <system:String x:Key="prefs.appearance.detachpianoroll">Show piano roll in separate window</system:String>
   <system:String x:Key="prefs.appearance.showicon">Show icon on piano roll</system:String>
   <system:String x:Key="prefs.appearance.showportrait">Show portrait on piano roll</system:String>
@@ -984,6 +1007,7 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="prefs.rendering.defaultrenderer">Default renderer (for classic voicebanks)</system:String>
   <system:String x:Key="prefs.rendering.diffsingerdepth">DiffSinger Render Depth</system:String>
   <system:String x:Key="prefs.rendering.diffsingersteps">DiffSinger Render Steps for Acoustic</system:String>
+  <system:String x:Key="prefs.rendering.steps.hint">Up to 2500 steps for continuous sampling. Legacy models retain their own limit. More steps take longer.</system:String>
   <system:String x:Key="prefs.rendering.diffsingerstepspitch">DiffSinger Render Steps for Pitch</system:String>
   <system:String x:Key="prefs.rendering.diffsingerstepsvariance">DiffSinger Render Steps for Variance</system:String>
   <system:String x:Key="prefs.rendering.diffsingervariancelocalpitchpatch">DiffSinger Local Variance Update for Pitch Edits</system:String>
@@ -1129,6 +1153,8 @@ The voicebank may not work on another OS.</system:String>
   <system:String x:Key="themeeditor.title">Theme Editor</system:String>
 
   <system:String x:Key="tip.aliasbox">Override Alias</system:String>
+  <system:String x:Key="tip.aliasbox.browse">Show all</system:String>
+  <system:String x:Key="tip.aliasbox.search">Type to filter voicebank aliases. Use romaji to find Japanese kana.</system:String>
   <system:String x:Key="phoneme.show.error">Alt + Click to view the full error</system:String>
   <system:String x:Key="tip.exps">Numerical,Options Type
     Left Button Draw: Set expressions

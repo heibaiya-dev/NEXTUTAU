@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using Avalonia;
 using Avalonia.Controls;
@@ -8,11 +9,14 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Controls.Shapes;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
 using OpenUtau.App.Controls;
 using OpenUtau.App.ViewModels;
 using OpenUtau.App.Views;
 using OpenUtau.Core;
 using OpenUtau.Core.Ustx;
+using OpenUtau.Core.Util;
 using Xunit;
 
 namespace OpenUtau.UiTest {
@@ -127,7 +131,7 @@ namespace OpenUtau.UiTest {
         [Fact]
         public void DetachedPianoRollUsesSharedCaptionAndOpaqueTheme() => HeadlessUi.Run(() => {
             MainWindowTest.InitCore();
-            var roll = new PianoRoll(new PianoRollViewModel { PlaybackViewModel = new PlaybackViewModel() });
+            using var roll = new PianoRoll(new PianoRollViewModel { PlaybackViewModel = new PlaybackViewModel() });
             var window = new PianoRollDetachedWindow(roll) { Width = 480, Height = 620, WindowState = WindowState.Normal };
             window.SetRenderScaling(1.5);
             try {
@@ -157,6 +161,62 @@ namespace OpenUtau.UiTest {
                 Assert.False(window.IsVisible);
                 Assert.Same(roll, container.Content);
             } finally { window.ForceClose(); }
+        });
+
+        [Theory]
+        [InlineData(600, 1200, false)]
+        [InlineData(1800, 600, true)]
+        public void PianoRollPortraitFitsOnlyTheNotesAreaAfterResize(int width, int height, bool detachedPhonemes) => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var previous = Preferences.Default;
+            try {
+                Preferences.Default = new Preferences.SerializablePreferences {
+                    ShowPortrait = true, ShowExpressions = true, ShowPhoneme = true, ShowNoteParams = false,
+                    DiffSingerPhonemePanelAuto = false, DiffSingerPhonemePanelMode = detachedPhonemes,
+                };
+                using var roll = new PianoRoll(new PianoRollViewModel { PlaybackViewModel = new PlaybackViewModel() });
+                var window = new Window { Width = 1200, Height = 800, Content = roll };
+                window.SetRenderScaling(1.5);
+                try {
+                    window.Show();
+                    HeadlessUi.Flush();
+                    var notes = roll.ViewModel.NotesViewModel;
+                    var canvas = roll.FindControl<Control>("NotesCanvas")!;
+                    notes.PortraitMask = new SolidColorBrush(Avalonia.Media.Colors.White, 0.6);
+                    notes.Portrait = new RenderTargetBitmap(new PixelSize(width, height));
+                    HeadlessUi.Flush();
+                    var image = Assert.Single(roll.GetVisualDescendants().OfType<Image>(), i => i.Source == notes.Portrait);
+                    Assert.Same(notes.PortraitMask, image.OpacityMask);
+                    Assert.Equal(Stretch.Uniform, image.Stretch);
+                    Assert.Equal(detachedPhonemes, notes.PhonemePanelDetached);
+                    Assert.True(notes.ExpPanelVisible);
+
+                    void CheckFit() {
+                        Assert.True(image.IsEffectivelyVisible);
+                        var origin = image.TranslatePoint(default, canvas)!.Value;
+                        double availableHeight = canvas.Bounds.Height - (notes.ShowEmbeddedPhoneme ? notes.PhonemeEmbeddedHeight : 0);
+                        double scale = Math.Min(canvas.Bounds.Width / width, availableHeight / height);
+                        Assert.Equal(width * scale, image.Bounds.Width, 1.0);
+                        Assert.Equal(height * scale, image.Bounds.Height, 1.0);
+                        Assert.Equal(Math.Max(0, canvas.Bounds.Width - width * scale - 100), origin.X, 1.0);
+                        Assert.InRange(origin.Y, -1, availableHeight - image.Bounds.Height + 1);
+                    }
+
+                    CheckFit();
+                    double originalWidth = image.Bounds.Width;
+                    window.Width = 620;
+                    window.Height = 600;
+                    HeadlessUi.Flush();
+                    CheckFit();
+                    Assert.True(image.Bounds.Width < originalWidth);
+                    notes.ShowExpressions = false;
+                    HeadlessUi.Flush();
+                    CheckFit();
+                } finally { window.Close(); }
+            } finally {
+                Preferences.Default = previous;
+                Preferences.Save();
+            }
         });
 
         [Theory]
@@ -213,10 +273,17 @@ namespace OpenUtau.UiTest {
                 Assert.True(window.IsVisible);
             } finally {
                 playback.CancelActiveRender();
-                if (window is PianoRollDetachedWindow editor) editor.ForceClose();
-                else window.Close();
+                if (window is PianoRollDetachedWindow editor) {
+                    editor.ForceClose();
+                    roll?.Dispose();
+                } else if (window is MainWindow main) {
+                    // The test added an unsaved part. Don't leave a prompt and a live subscriber in the shared session.
+                    main.Closing -= main.WindowClosing;
+                    main.Close();
+                }
                 doc.ExecuteCmd(new LoadProjectNotification(previous ?? Core.Format.Ustx.Create()));
             }
+            Assert.False(window.IsVisible);
         });
 
         private static void AssertOpaque(IBrush? background) {

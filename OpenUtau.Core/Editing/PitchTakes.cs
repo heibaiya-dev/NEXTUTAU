@@ -76,6 +76,10 @@ namespace OpenUtau.Core.Editing {
         public static List<UMaskedCurve> SplitMasks(UVoicePart part, int at, bool right) {
             List<UMaskedCurve> masks = [];
             foreach (var curve in part.maskedCurves) {
+                if (ClassicLivePitch.IsControl(curve)) {
+                    masks.Add(curve.Clone());
+                    continue;
+                }
                 var slice = new UMaskedCurve(curve.abbr);
                 foreach (var run in curve.runs) {
                     if (run.ys.Length == 0 || (right ? run.End < at : run.x >= at)) continue;

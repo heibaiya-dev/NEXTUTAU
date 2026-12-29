@@ -47,8 +47,16 @@ namespace OpenUtau.App.ViewModels {
             PathName = path;
             Name = Path.GetFileName(path);
             Directory = Path.GetDirectoryName(path) ?? string.Empty;
-            LastWriteTime = File.GetLastWriteTime(path);
-            LastWriteTimeStr = LastWriteTime.ToFileTime() == 0 ? string.Empty : LastWriteTime.ToString("yyyy-MM-dd HH:mm");
+            LastWriteTimeStr = string.Empty;
+            try {
+                var info = new FileInfo(path);
+                if (info.Exists) {
+                    LastWriteTime = info.LastWriteTime;
+                    LastWriteTimeStr = LastWriteTime.ToString("yyyy-MM-dd HH:mm");
+                }
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
+                // A stale entry must still be selectable even if its metadata is unavailable.
+            }
         }
     }
 
@@ -72,9 +80,10 @@ namespace OpenUtau.App.ViewModels {
         double progressTarget;
         (string? path, bool changesSaved)? lastTitleState;
 
+        internal bool CompactTitle { get; set; }
         public string Title => !ProjectSaved
-            ? $"{AppVersion}"
-            : $"{(DocManager.Inst.ChangesSaved ? "" : "*")}{AppVersion} [{DocManager.Inst.Project.FilePath}]";
+            ? AppVersion
+            : $"{(DocManager.Inst.ChangesSaved ? "" : "*")}{AppVersion} [{(CompactTitle ? Path.GetFileName(DocManager.Inst.Project.FilePath) : DocManager.Inst.Project.FilePath)}]";
         public double Width => Preferences.Default.MainWindowSize.Width;
         public double Height => Preferences.Default.MainWindowSize.Height;
 
@@ -135,6 +144,7 @@ namespace OpenUtau.App.ViewModels {
         // view will set this to the real AskIfSaveAndContinue implementation
         public Func<Task<bool>>? AskIfSaveAndContinue { get; set; }
         internal Func<Core.Format.ProjectVersionTooNewException, Task<bool>>? ConfirmOpenNewer { get; set; }
+        internal Func<string, Task<(bool Remove, string? Replacement)>>? ResolveMissingRecent { get; set; }
         internal int OpenRequest { get; private set; }
         string? openingPath;
         bool saving;
@@ -146,22 +156,12 @@ namespace OpenUtau.App.ViewModels {
             ClearCacheHeader = string.Empty;
             ProgressText = string.Empty;
             ShowPianoRoll = false;
-            RecentFiles.Clear();
-            RecentFiles.AddRange(Preferences.Default.RecentFiles
-                .Select(file => new RecentFileInfo(file))
-                .OrderByDescending(f => f.LastWriteTime));
+            OpenRecentCommand = ReactiveCommand.CreateFromTask<string>(OpenRecent);
+            RefreshRecentFiles();
             TemplateFiles.Clear();
             Directory.CreateDirectory(PathManager.Inst.TemplatesPath);
             TemplateFiles.AddRange(Directory.GetFiles(PathManager.Inst.TemplatesPath, "*.ustx")
                 .Select(file => new RecentFileInfo(file)));
-
-            // create async commands that consult the view's save prompt
-            OpenRecentCommand = ReactiveCommand.CreateFromTask<string>(async file => {
-                if (!DocManager.Inst.ChangesSaved && AskIfSaveAndContinue != null) {
-                    if (!await AskIfSaveAndContinue()) return;
-                }
-                await OpenRecent(file);
-            });
 
             OpenTemplateCommand = ReactiveCommand.CreateFromTask<string>(async file => {
                 if (!DocManager.Inst.ChangesSaved && AskIfSaveAndContinue != null) {
@@ -208,6 +208,7 @@ namespace OpenUtau.App.ViewModels {
             OpenRequest++;
             openingPath = null;
             ConfirmOpenNewer = null;
+            ResolveMissingRecent = null;
             AskIfSaveAndContinue = null;
             DocManager.Inst.RemoveSubscriber(this);
             DocManager.Inst.RemoveSubscriber(PlaybackViewModel);
@@ -339,7 +340,7 @@ namespace OpenUtau.App.ViewModels {
         }
 
         public async Task<bool> OpenProject(string[] files, Core.Format.ProjectImportOptions? importOptions = null,
-                bool forceOpenNewer = false) {
+                bool forceOpenNewer = false, string? recentFile = null) {
             var doc = DocManager.Inst;
             if (files == null || files.Length == 0 || doc.HasOpenUndoGroup || saving) return false;
             int request = ++OpenRequest;
@@ -384,6 +385,14 @@ namespace OpenUtau.App.ViewModels {
                 }
 
                 if (project == null || !Current()) return false;
+                if (recentFile != null) {
+                    if (!File.Exists(files[0])) throw new FileNotFoundException(null, files[0]);
+                    // The load notification inserts the new path. Free the old slot only
+                    // after a successful read, before the 16-entry limit is applied.
+                    if (recentFile != files[0] && Preferences.CanRememberRecentFile(project.FilePath)) {
+                        Preferences.Default.RecentFiles.RemoveAll(f => f == recentFile);
+                    }
+                }
                 doc.ExecuteCmd(new LoadProjectNotification(project));
                 doc.Recovered = false;
                 doc.ExecuteCmd(new VoiceColorRemappingNotification(-1, true));
@@ -396,11 +405,57 @@ namespace OpenUtau.App.ViewModels {
         }
 
         public async Task OpenRecent(string file) {
+            if (string.IsNullOrWhiteSpace(file)) return;
+            var doc = DocManager.Inst;
+            string path = file;
+            bool saveConfirmed = false;
+            bool relocating = false;
             try {
-                if (await OpenProject(new[] { file })) Page = 1;
+                while (true) {
+                    // Probing a disconnected share can take time. A later open or edit wins.
+                    int request = ++OpenRequest;
+                    openingPath = null;
+                    bool available = await Task.Run(() => File.Exists(path));
+                    if (request != OpenRequest) return;
+                    if (available) {
+                        if (!saveConfirmed && !doc.ChangesSaved && AskIfSaveAndContinue != null
+                                && !await AskIfSaveAndContinue()) return;
+                        saveConfirmed = true;
+                        try {
+                            if (await OpenProject([path], recentFile: file)) {
+                                Page = 1;
+                                if (relocating) RefreshRecentFiles();
+                            }
+                            return;
+                        } catch (Exception e) when ((e is IOException or UnauthorizedAccessException) && !File.Exists(path)) {
+                            // The project itself disappeared during the prompt or read.
+                            // Missing dependencies of an existing project are different errors.
+                        }
+                    }
+
+                    // A failed replacement isn't the recent entry. Never offer to remove it.
+                    if (relocating || ResolveMissingRecent == null) {
+                        doc.ExecuteCmd(new ToastNotification("MainWindow", $"Project unavailable: {path}",
+                            "dialogs.recent.retry") { title = path });
+                        return;
+                    }
+                    request = OpenRequest;
+                    var choice = await ResolveMissingRecent(path);
+                    if (request != OpenRequest) return;
+                    if (choice.Remove) {
+                        Preferences.Default.RecentFiles.RemoveAll(f => f == file);
+                        Preferences.Save();
+                        RefreshRecentFiles();
+                        return;
+                    }
+                    if (string.IsNullOrWhiteSpace(choice.Replacement)) return;
+                    path = choice.Replacement;
+                    relocating = true;
+                }
             } catch (Exception e) {
-                var customEx = new MessageCustomizableException("Failed to open recent", "<translate:errors.failed.openfile>: recent project", e);
-                DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(customEx));
+                var customEx = new MessageCustomizableException($"Failed to open {path}",
+                    "<translate:errors.failed.openfile>: {0}", e, replaces: [path]);
+                doc.ExecuteCmd(new ErrorMessageNotification(customEx));
             }
         }
 
@@ -482,9 +537,18 @@ namespace OpenUtau.App.ViewModels {
             DocManager.Inst.EndUndoGroup();
         }
 
+        static IEnumerable<string> RecentPaths => Preferences.Default.RecentFiles.Where(f => !string.IsNullOrWhiteSpace(f));
+
+        void RefreshRecentFiles() {
+            RecentFiles.Clear();
+            RecentFiles.AddRange(RecentPaths.Select(file => new RecentFileInfo(file))
+                .OrderByDescending(f => f.LastWriteTime));
+            RefreshOpenRecent();
+        }
+
         public void RefreshOpenRecent() {
             openRecentMenuItems.Clear();
-            openRecentMenuItems.AddRange(Preferences.Default.RecentFiles.Select(file => new MenuItemViewModel() {
+            openRecentMenuItems.AddRange(RecentPaths.Select(file => new MenuItemViewModel() {
                 Header = file,
                 Command = OpenRecentCommand,
                 CommandParameter = file,

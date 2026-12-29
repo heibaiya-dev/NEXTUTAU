@@ -59,7 +59,7 @@ namespace OpenUtau.Core.Render {
                 if (totalSamples <= 0 || cancellation.IsCancellationRequested) {
                     return result;
                 }
-                result.samples = Synthesize(phrase, result, totalSamples);
+                result.samples = Synthesize(phrase, result, totalSamples, cancellation.Token);
                 progress.Complete(phrase.phones.Length, progressInfo);
                 Renderers.ApplyDynamics(phrase, result);
                 DocManager.Inst.ExecuteCmd(new WaveformReadyNotification());
@@ -67,7 +67,7 @@ namespace OpenUtau.Core.Render {
             });
         }
 
-        internal float[] Synthesize(RenderPhrase phrase, RenderResult result, int totalSamples) {
+        internal float[] Synthesize(RenderPhrase phrase, RenderResult result, int totalSamples, CancellationToken token = default) {
             var samples = new float[totalSamples];
             double startMs = result.positionMs - result.leadingMs;
             int pitchStartTick = phrase.position - phrase.leading;
@@ -81,14 +81,39 @@ namespace OpenUtau.Core.Render {
             }
             double attackSamples = Math.Max(1.0, AttackMs / 1000.0 * SampleRate);
             double releaseSamples = Math.Max(attackSamples, Math.Min(ReleaseMs / 1000.0 * SampleRate, totalSamples * MaxReleaseRatio));
+            // 频率在每帧内线性变化。相位和相位增量分别用复数旋转递推，帧边界用解析和重新校准。
+            const double radians = 2 * Math.PI / SampleRate;
             double phase = 0;
-            for (int i = 0; i < totalSamples; ++i) {
-                double t = (double)i / FrameSize;
-                int k = Math.Min((int)t, frameCount - 2);
-                double f = freq[k] + (freq[k + 1] - freq[k]) * (t - k);
-                phase += 2 * Math.PI * f / SampleRate;
-                double fade = Math.Clamp(Math.Min(i / attackSamples, (totalSamples - i) / releaseSamples), 0.0, 1.0);
-                samples[i] = (float)(Math.Sin(phase) * Amplitude * fade);
+            for (int start = 0, k = 0; start < totalSamples; start += FrameSize, k++) {
+                token.ThrowIfCancellationRequested();
+                int count = Math.Min(FrameSize, totalSamples - start);
+                double step = radians * freq[k];
+                double delta = radians * (freq[k + 1] - freq[k]) / FrameSize;
+                var (sin, cos) = Math.SinCos(phase);
+                var (ds, dc) = Math.SinCos(step);
+                if (delta == 0) {
+                    for (int i = start; i < start + count; i++) {
+                        (sin, cos) = (sin * dc + cos * ds, cos * dc - sin * ds);
+                        samples[i] = (float)(sin * Amplitude);
+                    }
+                } else {
+                    var (dds, ddc) = Math.SinCos(delta);
+                    for (int i = start; i < start + count; i++) {
+                        (sin, cos) = (sin * dc + cos * ds, cos * dc - sin * ds);
+                        (ds, dc) = (ds * ddc + dc * dds, dc * ddc - ds * dds);
+                        samples[i] = (float)(sin * Amplitude);
+                    }
+                }
+                phase += count * (step + (count - 1) * 0.5 * delta);
+                phase %= 2 * Math.PI;
+            }
+            // 仅首尾需要包络；极短音符的两段重叠时仍取较小值。
+            int attackEnd = Math.Min(totalSamples, (int)Math.Ceiling(attackSamples));
+            for (int i = 0; i < attackEnd; i++) {
+                samples[i] *= (float)Math.Min(i / attackSamples, (totalSamples - i) / releaseSamples);
+            }
+            for (int i = Math.Max(attackEnd, totalSamples - (int)Math.Ceiling(releaseSamples)); i < totalSamples; i++) {
+                samples[i] *= (float)Math.Min(1, (totalSamples - i) / releaseSamples);
             }
             return samples;
         }

@@ -30,6 +30,7 @@ namespace OpenUtau.App.ViewModels {
             get => Preferences.Default.CheckForUpdatesOnStartup;
             set {
                 if (value == AutoCheck) return;
+                Preferences.Default.HotfixesEnabled ??= HotfixService.Settings.Enabled;
                 Preferences.Default.CheckForUpdatesOnStartup = value;
                 Preferences.Save();
             }
@@ -41,7 +42,11 @@ namespace OpenUtau.App.ViewModels {
         bool finished;
 
         public UpdaterViewModel() : this(null) { }
-        internal UpdaterViewModel(UpdateOffer? ready) {
+        internal UpdaterViewModel(UpdateOffer? ready, HotfixService? service = null) {
+            hotfixes = service ?? new HotfixService();
+            ownsHotfixes = service == null;
+            hotfixes.Changed += RefreshHotfixStatus;
+            RefreshHotfixStatus();
             UpdaterStatus = ThemeManager.GetString("updater.status.checking");
             if (ready != null) ShowOffer(ready);
             else _ = InitAsync();
@@ -87,22 +92,35 @@ namespace OpenUtau.App.ViewModels {
         }
 
         public async void OnUpdate() {
-            if (offer == null || !UpdateAvailable || downloading || lifetime.IsCancellationRequested) return;
-            if (!DocManager.Inst.ChangesSaved && offer.Installer == null) {
-                UpdaterStatus = ThemeManager.GetString("updater.savefirst");
+            if (offer != null && UpdateAvailable) await InstallAsync(offer, null);
+        }
+
+        async Task InstallAsync(UpdateOffer selected, HotfixPatch? patch) {
+            if (downloading || finished || lifetime.IsCancellationRequested) return;
+            void Status(string text) {
+                if (patch == null) UpdaterStatus = text;
+                else HotfixStatus = text;
+            }
+            if (!DocManager.Inst.ChangesSaved && selected.Installer == null) {
+                Status(ThemeManager.GetString("updater.savefirst"));
                 return;
             }
+            bool restore = UpdateAvailable;
             UpdateAvailable = false;
             downloading = true;
-            UpdaterStatus = ThemeManager.GetString("updater.probing");
+            CanInstallHotfix = CanCheckHotfix = false;
+            Status(ThemeManager.GetString("updater.probing"));
             var token = lifetime.Token;
             try {
-                var folder = await offer.DownloadAsync(percent => Dispatcher.UIThread.Post(() => {
-                    if (downloading && !token.IsCancellationRequested && percent > 0) UpdaterStatus = $"{percent}%";
+                if (patch != null && !await hotfixes.ConfirmEligibilityAsync(patch, token)) {
+                    Status(ThemeManager.GetString("hotfix.withdrawn"));
+                    return;
+                }
+                var folder = await selected.DownloadAsync(percent => Dispatcher.UIThread.Post(() => {
+                    if (downloading && !token.IsCancellationRequested && percent > 0) Status($"{percent}%");
                 }), host => Dispatcher.UIThread.Post(() => {
                     if (!token.IsCancellationRequested) Mirror = string.Format(ThemeManager.GetString("updater.source"), host);
                 }), token);
-                downloading = false;
                 token.ThrowIfCancellationRequested();
                 if (folder != null) {
                     // A legacy Setup may install into a different location than portable mode.
@@ -111,27 +129,36 @@ namespace OpenUtau.App.ViewModels {
                     UpdaterStatus = ThemeManager.GetString("updater.downloaded");
                     return;
                 }
-                if (!DocManager.Inst.ChangesSaved) {
-                    UpdaterStatus = ThemeManager.GetString("updater.savefirst");
-                    UpdateAvailable = true;
+                if (patch != null && !await hotfixes.ConfirmEligibilityAsync(patch, token)) {
+                    Status(ThemeManager.GetString("hotfix.withdrawn"));
                     return;
                 }
-                UpdaterStatus = ThemeManager.GetString("updater.status.installing");
-                offer.Manager!.WaitExitThenApplyUpdates(offer.Info!.TargetFullRelease, silent: false, restart: true);
+                token.ThrowIfCancellationRequested();
+                if (!DocManager.Inst.ChangesSaved) {
+                    Status(ThemeManager.GetString("updater.savefirst"));
+                    return;
+                }
+                Status(ThemeManager.GetString("updater.status.installing"));
+                selected.Manager!.WaitExitThenApplyUpdates(selected.Info!.TargetFullRelease, silent: false, restart: true);
                 finished = true;
                 CloseApplication?.Invoke();
             } catch (Exception e) {
                 if (token.IsCancellationRequested) return;
                 Log.Warning(e, "Update download failed");
-                UpdateAvailable = true;
                 Mirror = string.Empty;
-                UpdaterStatus = ThemeManager.GetString("updater.failed");
+                Status(ThemeManager.GetString("updater.failed"));
             } finally {
                 downloading = false;
+                if (!finished && !token.IsCancellationRequested) {
+                    UpdateAvailable |= restore;
+                    UpdateHotfixButtons();
+                }
             }
         }
 
         public void OnClosing() {
+            hotfixes.Changed -= RefreshHotfixStatus;
+            if (ownsHotfixes) hotfixes.Dispose();
             lifetime.Cancel();
             if (finished || offer == null) return;
             string version = offer.Version.ToString();

@@ -264,17 +264,17 @@ namespace OpenUtau.Core.Editing {
             if(selectedNotes.Count == 0){
                 return;
             }
-            var startPos = selectedNotes.First().position;
-            Queue<string> lyricsQueue = new Queue<string>();
-            docManager.StartUndoGroup("command.batch.lyric", true);
-            foreach(var note in part.notes.Where(n => n.position >= startPos)){
-                lyricsQueue.Enqueue(note.lyric);
-                if(selectedNotes.Contains(note)){
-                    docManager.ExecuteCmd(new ChangeNoteLyricCommand(part, note, "+~"));
-                } else {
-                    docManager.ExecuteCmd(new ChangeNoteLyricCommand(part, note, lyricsQueue.Dequeue()));
-                }
+            var selected = selectedNotes.ToHashSet();
+            int startPos = selectedNotes.Min(note => note.position);
+            var notes = part.notes.Where(note => note.position >= startPos).ToArray();
+            var lyrics = new string[notes.Length];
+            // A slur consumes no lyric. Read the unmodified sequence and publish one
+            // edit so keeping phoneme timing doesn't re-pin the whole part per note.
+            for (int i = 0, source = 0; i < notes.Length; i++) {
+                lyrics[i] = selected.Contains(notes[i]) ? "+~" : notes[source++].lyric;
             }
+            docManager.StartUndoGroup("command.batch.lyric", true);
+            docManager.ExecuteCmd(new ChangeNoteLyricCommand(part, notes, lyrics));
             docManager.EndUndoGroup();
         }
     }

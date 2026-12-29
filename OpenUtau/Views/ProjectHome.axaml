@@ -72,12 +72,14 @@
             <TextBlock Classes="pageHeading" Text="{DynamicResource lunai.caption}" IsVisible="{Binding #HubNav.IsSelected}"/>
             <Border Grid.Column="1" Classes="libraryCount" VerticalAlignment="Center" Margin="10,2,0,0" IsVisible="{Binding !#HubNav.IsSelected}">
               <Grid>
-                <TextBlock Text="{Binding RecentFiles.Count}" IsVisible="{Binding #RecentNav.IsSelected}"/>
+                <TextBlock Text="{Binding #RecentList.ItemCount}" IsVisible="{Binding #RecentNav.IsSelected}"/>
                 <TextBlock Text="{Binding TemplateFiles.Count}" IsVisible="{Binding #TemplateNav.IsSelected}"/>
               </Grid>
             </Border>
           </Grid>
           <TextBlock Classes="secondary" Text="{DynamicResource welcome.singerhub.description}" IsVisible="{Binding #HubNav.IsSelected}" TextWrapping="Wrap"/>
+          <TextBox x:Name="RecentSearch" IsVisible="False" Height="34" Margin="0,8,0,0" CornerRadius="8"
+                   PlaceholderText="{DynamicResource hotfix.recent.search}" AutomationProperties.Name="{DynamicResource hotfix.recent.search}"/>
         </StackPanel>
         <Grid Grid.Row="2" IsVisible="{Binding !#HubNav.IsSelected}" RowDefinitions="Auto,*">
           <Border Classes="libraryColumns" Padding="13,7,32,7" CornerRadius="8" Background="{DynamicResource WorkspaceCanvasBrush}" Margin="0,0,0,4">
@@ -87,8 +89,10 @@
             </Grid>
           </Border>
           <ScrollViewer Grid.Row="1" Classes="workspaceScroll" IsVisible="{Binding #RecentNav.IsSelected}" HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl ItemsSource="{Binding RecentFiles}" Tag="{Binding OpenRecentCommand}" ItemTemplate="{StaticResource FileRow}"/>
+            <ItemsControl x:Name="RecentList" Tag="{Binding OpenRecentCommand}" ItemTemplate="{StaticResource FileRow}"/>
           </ScrollViewer>
+          <TextBlock x:Name="RecentSearchEmpty" Grid.Row="1" Classes="emptyText" IsVisible="False" VerticalAlignment="Center"
+                     Text="{DynamicResource hotfix.recent.empty}"/>
           <ScrollViewer Grid.Row="1" Classes="workspaceScroll" IsVisible="{Binding #TemplateNav.IsSelected}" HorizontalScrollBarVisibility="Disabled">
             <ItemsControl ItemsSource="{Binding TemplateFiles}" Tag="{Binding OpenTemplateCommand}" ItemTemplate="{StaticResource FileRow}"/>
           </ScrollViewer>

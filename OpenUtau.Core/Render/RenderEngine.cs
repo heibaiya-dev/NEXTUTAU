@@ -132,9 +132,8 @@ namespace OpenUtau.Core.Render {
         /// clobber the live playback session.
         /// <paramref name="applyMixFx"/> is explicit: the export dialog passes false to keep dry stems.
         /// </summary>
-        public Tuple<WaveMix, List<Fader>> RenderMixdown(
-                TaskScheduler uiScheduler, ref RenderCancellation? cancellation, bool wait, bool applyMixFx, MixPlanner planner) {
-            var render = RenderCancellation.Replace(ref cancellation);
+        public (WaveMix Mix, List<Fader> Faders, Task Rendering) RenderMixdown(
+                RenderCancellation render, bool wait, bool applyMixFx, MixPlanner planner) {
             var newCancellation = render.Source;
             bool workerStarted = false;
             try {
@@ -185,37 +184,14 @@ namespace OpenUtau.Core.Render {
                         : MixFxSource.WrapLive(fader, track);
                     trackOutputs.Add(trackOut);
                 }
-                var task = Task.Run(() => {
+                var task = Task.Run(async () => {
                     using (render) {
-                        RenderRequests(requests, newCancellation, playing: !wait, planner);
+                        await RenderRequests(requests, newCancellation, playing: !wait, planner).ConfigureAwait(false);
                     }
                 });
                 workerStarted = true;
-                task.ContinueWith(task => {
-                    if (task.IsFaulted && !wait) {
-                        var flatEx = task.Exception!.Flatten();
-                        var innerEx = flatEx.InnerExceptions.ToList();
-                        // A newer edit/prerender cancels this pass via Parallel.ForEach —
-                        // that is normal, not a user-facing render failure.
-                        if (innerEx.Count > 0 && innerEx.All(e => e is OperationCanceledException)) {
-                            return;
-                        }
-                        Log.Error(flatEx, "Failed to render.");
-                        PlaybackManager.Inst.StopPlayback();
-                        if (innerEx.Count == 1 && innerEx[0] is MessageCustomizableException mce) {
-                            DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(mce));
-                        } else if (innerEx.Any(e => e is DllNotFoundException)) {
-                            DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(
-                                new MessageCustomizableException("Failed to render.", "<translate:errors.failed.render>: <translate:errors.install.cpp>", flatEx)));
-                        } else if (innerEx.Any(e => e is ResamplerFailedException)) {
-                            DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(
-                                new MessageCustomizableException("Failed to render.", "<translate:errors.resampler.failed.message>", flatEx)));
-                        } else {
-                            DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(
-                                new MessageCustomizableException("Failed to render.", "<translate:errors.failed.render>", flatEx)));
-                        }
-                    }
-                }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, uiScheduler);
+                // Playback owns the device and observes completion off the UI thread.
+                // Export still waits for all slots before writing the output file.
                 if (wait) {
                     task.Wait();
                 }
@@ -223,7 +199,7 @@ namespace OpenUtau.Core.Render {
                 // a single WaveMix.  Bypass-as-pointer-identity in WrapWith keeps
                 // disabled tracks zero-cost on export.
                 var resultMix = new WaveMix(trackOutputs);
-                return Tuple.Create(resultMix, faders);
+                return (resultMix, faders, task);
             } finally {
                 if (!workerStarted) render.Dispose();
             }
@@ -247,18 +223,12 @@ namespace OpenUtau.Core.Render {
                 }
             }
             planner.BeginSession(specs);
-            // 分轨导出只按轨号分组一次。保留空轨占位和各轨内原有的请求顺序。
-            var byTrack = requests.ToLookup(request => request.trackNo);
-            int lastTrack = requests.Max(request => request.trackNo);
-            for (int number = 0; number <= lastTrack; number++)
-            {
-                if (!byTrack.Contains(number))
-                {
-                    trackMixes.Add(null);
-                    continue;
-                }
-                RenderRequests([.. byTrack[number]], newCancellation, false, planner);
-                trackMixes.Add(planner.GetTrackSource(number));
+            // 所有轨道共用一次有界调度，单乐句轨道不再让其余核心空等。输出仍按原轨号留空占位。
+            RenderRequests(requests, newCancellation, false, planner).GetAwaiter().GetResult();
+            var renderedTracks = requests.Select(r => r.trackNo).ToHashSet();
+            int lastTrack = renderedTracks.Max();
+            for (int number = 0; number <= lastTrack; number++) {
+                trackMixes.Add(renderedTracks.Contains(number) ? planner.GetTrackSource(number) : null);
             }
             return trackMixes;
         }
@@ -271,7 +241,7 @@ namespace OpenUtau.Core.Render {
                 using var lifetime = render;
                 try {
                     await Task.Delay(200, newCancellation.Token).ConfigureAwait(false);
-                    RenderRequests(PrepareRequests(), newCancellation, false, planner);
+                    await RenderRequests(PrepareRequests(), newCancellation, false, planner).ConfigureAwait(false);
                 } catch (OperationCanceledException) when (newCancellation.IsCancellationRequested) {
                     // 连续编辑只处理最后一次请求，不让等待中的任务阻塞线程池。
                 } catch (Exception e) {
@@ -319,7 +289,7 @@ namespace OpenUtau.Core.Render {
             return requests;
         }
 
-        private void RenderRequests(
+        private async Task RenderRequests(
             RenderPartRequest[] requests,
             CancellationTokenSource cancellation,
             bool playing,
@@ -327,6 +297,7 @@ namespace OpenUtau.Core.Render {
             if (requests.Length == 0 || cancellation.IsCancellationRequested) {
                 return;
             }
+            using var renderScope = new DiffSinger.PerformanceProfile.RenderScope();
             var keepSlotsByTrack = requests
                 .GroupBy(request => request.trackNo)
                 .ToDictionary(
@@ -364,74 +335,59 @@ namespace OpenUtau.Core.Render {
                 tupleArray = OrderForPreRender(tupleArray);
             }
             var progress = new Progress(tupleArray.Sum(t => t.phrase.phones.Length));
-            // Small parallel degree: Classic/multi-phrase prerender; DiffSinger still
-            // serializes on LifecycleLock/DML, but Classic phrases overlap usefully.
-            int maxParallel = Math.Clamp(Preferences.Default.NumRenderThreads, 1, 2);
-            Parallel.ForEach(
-                tupleArray,
-                new ParallelOptions {
-                    MaxDegreeOfParallelism = maxParallel,
-                    CancellationToken = cancellation.Token,
-                },
-                tuple => {
-                if (cancellation.IsCancellationRequested) {
-                    return;
-                }
+            int parallel = RenderWork.PhraseLimit(
+                tupleArray.All(t => t.phrase.renderer is DiffSinger.DiffSingerRenderer),
+                tupleArray.All(t => t.phrase.renderer is SineRenderer));
+            // 按播放/编辑优先级取下一句。等待渲染器和远端服务时不占用线程池工作线程。
+            await Parallel.ForEachAsync(tupleArray, new ParallelOptions {
+                MaxDegreeOfParallelism = Math.Min(parallel, tupleArray.Length),
+                CancellationToken = cancellation.Token,
+                TaskScheduler = TaskScheduler.Default,
+            }, async (tuple, token) => {
+                token.ThrowIfCancellationRequested();
                 var phrase = tuple.phrase;
                 var request = tuple.request;
-                // BeginSession already seeded Ready slots from the MixPlanner cache.
-                // Re-rendering + RegisterPcm would only RebuildAll under the playhead
-                // (extra load / crackle) while the PCM is already playable.
+                // BeginSession 已经把命中的 PCM 放入播放槽，不要在播放头下再次提交。
                 if (planner.TryGetPhrasePcm(request.part, phrase.hash, out _)) {
                     progress.Complete(phrase.phones.Length, string.Empty);
                     DocManager.Inst.ExecuteCmd(new PhraseRenderStateNotification(request.part, phrase, true));
-                    if (Interlocked.Increment(ref request.completedPhrases) == request.phrases.Length &&
-                            planner.TryCompleteRender(request.part, request.phrases.Select(p => p.hash), cancellation.Token)) {
-                        request.part.SetRenderMixComplete(true);
-                        DocManager.Inst.ExecuteCmd(new PartRenderedNotification(request.part));
-                    }
-                    return;
-                }
-                bool realCurvesPublished = false;
-                var renderEvents = phrase.renderer.SupportsRealCurve
-                    ? new RenderPhraseEvents(realCurves => {
-                        realCurvesPublished = PublishRealCurveUpdates(request.part, phrase, realCurves);
-                    })
-                    : null;
-                RenderResult result;
-                PhraseWaveformCache.MarkRendering(
-                    request.trackNo, phrase.hash, new[] { phrase.Layout.Range });
-                try {
-                result = RenderPhraseAudio(phrase, project.timeAxis, progress, request.trackNo, cancellation, renderEvents)
-                    .GetAwaiter().GetResult();
-                planner.PublishRenderedPcm(request.part, phrase.hash, tuple.offsetMs, tuple.estimatedLengthMs, 1, result.samples, cancellation.Token);
-                if (result.samples != null) {
-                    PhraseWaveformCache.Put(
-                        request.trackNo,
-                        phrase.hash,
-                        tuple.offsetMs,
-                        result.samples,
-                        result.waveformSamples);
                 } else {
-                    PhraseWaveformCache.ClearRendering(phrase.hash);
-                }
-                } catch {
-                    PhraseWaveformCache.ClearRendering(phrase.hash);
-                    throw;
-                }
-                // Progressive waveform: coalesced to a ~10 Hz repaint rate.
-                WaveformRefresh.Request();
-                DocManager.Inst.ExecuteCmd(new PhraseRenderedNotification(request.part, phrase, result, request.trackNo));
-                DocManager.Inst.ExecuteCmd(new PhraseRenderStateNotification(request.part, phrase, true));
-                if (!realCurvesPublished) {
-                    PublishRealCurveUpdates(request.part, phrase);
+                    bool realCurvesPublished = false;
+                    var renderEvents = phrase.renderer.SupportsRealCurve
+                        ? new RenderPhraseEvents(realCurves => {
+                            if (!token.IsCancellationRequested) {
+                                realCurvesPublished = PublishRealCurveUpdates(request.part, phrase, realCurves);
+                            }
+                        }) : null;
+                    RenderResult result;
+                    PhraseWaveformCache.MarkRendering(request.trackNo, phrase.hash, [phrase.Layout.Range]);
+                    try {
+                        result = await RenderPhraseAudio(phrase, project.timeAxis, progress, request.trackNo,
+                            cancellation, renderEvents).ConfigureAwait(false);
+                        token.ThrowIfCancellationRequested();
+                        planner.PublishRenderedPcm(request.part, phrase.hash, tuple.offsetMs, tuple.estimatedLengthMs,
+                            1, result.samples, cancellation.Token);
+                        if (result.samples != null) {
+                            PhraseWaveformCache.Put(request.trackNo, phrase.hash, tuple.offsetMs,
+                                result.samples, result.waveformSamples);
+                        } else {
+                            PhraseWaveformCache.ClearRendering(phrase.hash);
+                        }
+                    } catch {
+                        PhraseWaveformCache.ClearRendering(phrase.hash);
+                        throw;
+                    }
+                    WaveformRefresh.Request();
+                    DocManager.Inst.ExecuteCmd(new PhraseRenderedNotification(request.part, phrase, result, request.trackNo));
+                    DocManager.Inst.ExecuteCmd(new PhraseRenderStateNotification(request.part, phrase, true));
+                    if (!realCurvesPublished) PublishRealCurveUpdates(request.part, phrase);
                 }
                 if (Interlocked.Increment(ref request.completedPhrases) == request.phrases.Length &&
                         planner.TryCompleteRender(request.part, request.phrases.Select(p => p.hash), cancellation.Token)) {
                     request.part.SetRenderMixComplete(true);
                     DocManager.Inst.ExecuteCmd(new PartRenderedNotification(request.part));
                 }
-            });
+            }).ConfigureAwait(false);
             progress.Clear();
             // Immediate final refresh once the pass is done.
             DocManager.Inst.ExecuteCmd(new WaveformReadyNotification());
@@ -442,6 +398,10 @@ namespace OpenUtau.Core.Render {
                 int trackNo, CancellationTokenSource cancellation, RenderPhraseEvents? events = null) {
             bool useXsy = phrase.xsy != null && phrase.xsy.Any(x => x > 0);
             string? key = useXsy ? $"{phrase.hash:x16}|" + string.Join(",", phrase.phones.Select(p => $"{p.oto2?.Set}:{p.oto2?.Alias}")) : null;
+            if (key != null && phrase.renderer is DiffSinger.DiffSingerRenderer) {
+                var prefs = Util.Preferences.Default;
+                key += $"|{prefs.DiffSingerSteps}|{prefs.DiffSingerStepsVariance}|{prefs.DiffSingerDepth:R}";
+            }
             cancellation.Token.ThrowIfCancellationRequested();
             if (key != null && XsyBlendCache.TryGetValue(key, out var cached)) return new RenderResult { samples = cached };
             var primary = await phrase.renderer.Render(phrase, progress, trackNo, cancellation, true, events).ConfigureAwait(false);

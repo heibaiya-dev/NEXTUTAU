@@ -162,8 +162,11 @@
   <system:String x:Key="pianoroll.toggle.finalpitch">显示最终渲染音高</system:String>
   <system:String x:Key="pianoroll.toggle.fullscreen">在窗口中展开钢琴卷轴</system:String>
   <system:String x:Key="pianoroll.toggle.keyscale">显示调性音阶</system:String>
-  <system:String x:Key="pianoroll.toggle.livepitch">实时音高 · Classic 只读预览，DiffSinger 自动生成</system:String>
-  <system:String x:Key="pianoroll.toggle.livepitch.fast">实时音高 · Classic 只读预览，DiffSinger 快速生成</system:String>
+  <system:String x:Key="pianoroll.toggle.livepitch">实时音高（DiffSinger）</system:String>
+  <system:String x:Key="pianoroll.toggle.livepitch.classic">实时音高（UTAU Classic）
+    当前片段的音高随音符变化自动生成。
+    保留手绘音高，优先使用指定的音高版本。</system:String>
+  <system:String x:Key="pianoroll.toggle.livepitch.fast">实时音高加速（DiffSinger）</system:String>
   <system:String x:Key="pianoroll.toggle.noteparams">显示音符参数</system:String>
   <system:String x:Key="pianoroll.toggle.phoneme">显示音素</system:String>
   <system:String x:Key="pianoroll.toggle.pitch">显示弯音</system:String>
@@ -427,6 +430,32 @@
   <system:String x:Key="context.part.openpianorollwindow">在钢琴卷帘窗口中打开</system:String>
   <system:String x:Key="updater.desktop.description">NEXTUTAU 会自动选择下载最快的可用镜像，并在安装前校验文件。</system:String>
   <system:String x:Key="updater.auto">启动时自动检查更新</system:String>
+  <system:String x:Key="hotfix.caption">热更新</system:String>
+  <system:String x:Key="hotfix.auto">每 10 分钟检查并应用热更新补丁</system:String>
+  <system:String x:Key="hotfix.features">静默启用新功能</system:String>
+  <system:String x:Key="hotfix.beta">参加符合条件的功能内测</system:String>
+  <system:String x:Key="hotfix.explain">在线修复立即生效。需要替换程序代码的更新，会在你确认后安装并重启。</system:String>
+  <system:String x:Key="hotfix.device">设备码</system:String>
+  <system:String x:Key="hotfix.copy">复制</system:String>
+  <system:String x:Key="hotfix.privacy">仅向可信维护者提供设备码。地区灰测按需通过 IP.SB 或 IPWho.is 查询公网出口，不发送设备码。</system:String>
+  <system:String x:Key="hotfix.check">立即检查补丁</system:String>
+  <system:String x:Key="hotfix.checking">正在检查适用补丁…</system:String>
+  <system:String x:Key="hotfix.disabled">热更新已关闭</system:String>
+  <system:String x:Key="hotfix.idle">尚未检查补丁</system:String>
+  <system:String x:Key="hotfix.active">已生效 {0} 个补丁 · 清单版本 {1}</system:String>
+  <system:String x:Key="hotfix.failed">同步未完成，当前有 {0} 个已验证补丁生效。稍后将重试。</system:String>
+  <system:String x:Key="hotfix.available">有新补丁，点击查看</system:String>
+  <system:String x:Key="hotfix.minimum">{0}：最低版本为 {1}</system:String>
+  <system:String x:Key="hotfix.requires">{0}：还需安装 {1}</system:String>
+  <system:String x:Key="hotfix.package">{0} · 更新至 {1}，需重启</system:String>
+  <system:String x:Key="hotfix.unsupported">当前安装方式不支持安装「{0}」({1})</system:String>
+  <system:String x:Key="hotfix.withdrawn">参与资格已变更，请重新检查补丁。</system:String>
+  <system:String x:Key="hotfix.syncing">正在同步补丁</system:String>
+  <system:String x:Key="hotfix.background">关闭窗口后会继续在后台同步，不影响编辑。</system:String>
+  <system:String x:Key="hotfix.done">补丁同步完成</system:String>
+  <system:String x:Key="hotfix.partial">部分补丁将稍后重试</system:String>
+  <system:String x:Key="hotfix.recent.search">搜索最近工程</system:String>
+  <system:String x:Key="hotfix.recent.empty">未找到匹配的工程</system:String>
   <system:String x:Key="updater.skip">启动时跳过此版本</system:String>
   <system:String x:Key="updater.setup">下载安装包</system:String>
   <system:String x:Key="updater.restart">更新并重启</system:String>

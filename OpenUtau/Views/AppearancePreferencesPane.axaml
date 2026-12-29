@@ -334,6 +334,14 @@
 
             <Grid Classes="prefRow" ColumnDefinitions="*,Auto">
 
+              <TextBlock Text="{DynamicResource prefs.appearance.playbackpitchtrail}"/>
+
+              <ToggleSwitch IsChecked="{Binding ShowPlaybackPitchTrail}"/>
+
+            </Grid>
+
+            <Grid Classes="prefRow" ColumnDefinitions="*,Auto">
+
               <TextBlock Text="{DynamicResource prefs.appearance.shownoteborder}"/>
 
               <ToggleSwitch IsChecked="{Binding ShowNoteBorder}"/>

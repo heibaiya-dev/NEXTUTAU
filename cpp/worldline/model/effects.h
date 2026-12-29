@@ -6,6 +6,19 @@
 
 namespace worldline {
 
+// Per-synthesis scratch. Consecutive equal quantized shifts use the same
+// interpolation map; no buffers or state are shared between renders.
+class GenderShift {
+ public:
+  void Apply(double* sp, int width, int value);
+
+ private:
+  int value_ = 0;
+  std::vector<int> indexes_;
+  std::vector<double> weights_;
+  std::vector<double> input_;
+};
+
 // value range [-100, 100]
 void ShiftGender(std::vector<std::vector<double>>& sp, int value);
 

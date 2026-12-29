@@ -24,6 +24,17 @@ namespace OpenUtau.Core.DiffSinger {
         public const string VoiceColorNamePrefix = "voice color ";
         public const int headFrames = 8;
         public const int tailFrames = 8;
+        public const int MaxSteps = 2500;
+        internal const int LegacyTimesteps = 1000;
+
+        internal static int ClampSteps(int steps) => Math.Clamp(steps, 1, MaxSteps);
+
+        // 旧模型用固定时间轴的整除步幅，不能通过扩大基数模拟额外的扩散步。
+        internal static int LegacySpeedup(int steps) {
+            int stride = Math.Max(1, LegacyTimesteps / ClampSteps(steps));
+            while (LegacyTimesteps % stride != 0) stride--;
+            return stride;
+        }
 
         public static readonly Dictionary<string, Func<float, float, float>> VarianceDeltaFunctions =
             new() {

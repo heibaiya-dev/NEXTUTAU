@@ -21,11 +21,17 @@ std::vector<double> Window(int hop) {
   return w;
 }
 
+double SumSquares(const std::vector<double>& w) {
+  double sum = 0;
+  for (double v : w) sum += v * v;
+  return sum;
+}
+
 // Forward and inverse real FFTs of one size on shared buffers.
 class FrameFft {
  public:
   explicit FrameFft(int n)
-      : n_(n), time_(n), spectrum_(new fft_complex[n / 2 + 1]) {
+      : time_(n), spectrum_(new fft_complex[n / 2 + 1]) {
     forward_ = fft_plan_dft_r2c_1d(n, time_.data(), spectrum_, FFT_ESTIMATE);
     inverse_ = fft_plan_dft_c2r_1d(n, spectrum_, time_.data(), FFT_ESTIMATE);
   }
@@ -37,75 +43,94 @@ class FrameFft {
   FrameFft(const FrameFft&) = delete;
   FrameFft& operator=(const FrameFft&) = delete;
 
-  std::vector<double>& time() { return time_; }
-  fft_complex* spectrum() { return spectrum_; }
-  void Forward() { fft_execute(forward_); }
+  const std::vector<double>& time() const { return time_; }
   // Unnormalized, as FFTW: the caller divides by n.
   void Inverse() { fft_execute(inverse_); }
 
+  // Clip once per frame, not once per sample. Zero only the two margins.
+  fft_complex* Forward(const double* y, int length, int i, int hop,
+                       const std::vector<double>& w) {
+    const int nwin = static_cast<int>(w.size());
+    const int start = static_cast<int>(time_.size()) / 2 - nwin / 2;
+    const int lo = i * hop - nwin / 2;
+    const int first = std::clamp(-lo, 0, nwin);
+    const int end = std::clamp(length - lo, first, nwin);
+    std::fill(time_.begin(), time_.begin() + start + first, 0.0);
+    for (int j = first; j < end; ++j) {
+      time_[start + j] = y[lo + j] * w[j];
+    }
+    std::fill(time_.begin() + start + end, time_.end(), 0.0);
+    fft_execute(forward_);
+    return spectrum_;
+  }
+
+  void Power(double* output, int bins) const {
+    for (int k = 0; k < bins; ++k) {
+      const auto& s = spectrum_[k];
+      output[k] = s[0] * s[0] + s[1] * s[1];
+    }
+  }
+
  private:
-  int n_;
   std::vector<double> time_;
   fft_complex* spectrum_;
   fft_plan forward_;
   fft_plan inverse_;
 };
 
-// Frame i's windowed samples of y into the middle of the zeroed time buffer.
-void LoadFrame(const double* y, int length, int i, int hop,
-               const std::vector<double>& w, std::vector<double>& time) {
-  int nwin = static_cast<int>(w.size());
-  int start = static_cast<int>(time.size()) / 2 - nwin / 2;
-  int lo = i * hop - nwin / 2;
-  std::fill(time.begin(), time.end(), 0.0);
-  for (int j = 0; j < nwin; ++j) {
-    int t = lo + j;
-    if (t >= 0 && t < length) {
-      time[start + j] = y[t] * w[j];
-    }
+// Keep the original sliding sum order, including edge replication, with one
+// reusable padded row per call rather than a fresh allocation for every FFT.
+void SmoothRow(double* p, int bins, int width, std::vector<double>& row) {
+  if (width <= 1 || bins <= 0) return;
+  const int pad = width / 2;
+  row.resize(bins + 2 * pad);
+  std::fill_n(row.begin(), pad, p[0]);
+  std::copy_n(p, bins, row.begin() + pad);
+  std::fill_n(row.begin() + pad + bins, pad, p[bins - 1]);
+  double sum = 0;
+  for (int k = 0; k < width; ++k) sum += row[k];
+  for (int k = 0; k < bins; ++k) {
+    p[k] = sum / width;
+    if (k + 1 < bins) sum += row[k + width] - row[k];
   }
 }
 
-// Scales y so its total periodogram power over the target's loudest quarter
-// of entries matches the target's; corrects the constant level change from
-// the second window and the overlap-add.
+// Match the target's loudest quarter. Reuse the synthesis plan and consume
+// measured power in frame/bin order, without allocating a second spectrogram.
 void Relevel(std::vector<double>& y, const double* target, int num_frames,
-             int hop, int fft_size) {
-  int bins = fft_size / 2 + 1;
+             int hop, int bins, const std::vector<double>& w, FrameFft& fft) {
   size_t count = static_cast<size_t>(num_frames) * bins;
-  if (count == 0) {
-    return;
+  if (count == 0) return;
+  double threshold;
+  {
+    std::vector<double> sorted(target, target + count);
+    size_t q = static_cast<size_t>(0.75 * (count - 1));
+    std::nth_element(sorted.begin(), sorted.begin() + q, sorted.end());
+    threshold = sorted[q];
   }
-  std::vector<double> sorted(target, target + count);
-  size_t q = static_cast<size_t>(0.75 * (count - 1));
-  std::nth_element(sorted.begin(), sorted.begin() + q, sorted.end());
-  double threshold = sorted[q];
-  auto got = StftPower(y.data(), static_cast<int>(y.size()), hop, num_frames,
-                       fft_size);
   double want = 0, have = 0;
-  for (size_t i = 0; i < count; ++i) {
-    if (target[i] >= threshold) {
-      want += target[i];
-      have += got[i];
+  for (int i = 0; i < num_frames; ++i) {
+    const double* t = target + static_cast<size_t>(i) * bins;
+    if (std::none_of(t, t + bins, [threshold](double v) {
+          return v >= threshold;
+        })) continue;
+    auto* s = fft.Forward(y.data(), static_cast<int>(y.size()), i, hop, w);
+    for (int k = 0; k < bins; ++k) {
+      if (t[k] >= threshold) {
+        want += t[k];
+        have += s[k][0] * s[k][0] + s[k][1] * s[k][1];
+      }
     }
   }
   if (want > 0 && have > 0) {
     double gain = std::sqrt(want / have);
-    for (double& v : y) {
-      v *= gain;
-    }
+    for (double& v : y) v *= gain;
   }
 }
 
 }  // namespace
 
-double WindowPower(int hop) {
-  double sum = 0;
-  for (double v : Window(hop)) {
-    sum += v * v;
-  }
-  return sum;
-}
+double WindowPower(int hop) { return SumSquares(Window(hop)); }
 
 std::vector<double> StftPower(const double* y, int length, int hop,
                               int num_frames, int fft_size) {
@@ -114,39 +139,44 @@ std::vector<double> StftPower(const double* y, int length, int hop,
   std::vector<double> power(static_cast<size_t>(num_frames) * bins);
   FrameFft fft(fft_size);
   for (int i = 0; i < num_frames; ++i) {
-    LoadFrame(y, length, i, hop, w, fft.time());
-    fft.Forward();
-    const fft_complex* s = fft.spectrum();
-    double* row = power.data() + static_cast<size_t>(i) * bins;
-    for (int k = 0; k < bins; ++k) {
-      row[k] = s[k][0] * s[k][0] + s[k][1] * s[k][1];
-    }
+    fft.Forward(y, length, i, hop, w);
+    fft.Power(power.data() + static_cast<size_t>(i) * bins, bins);
   }
   return power;
 }
 
-void SmoothFreq(std::vector<double>& power, int bins, int width) {
-  if (width <= 1 || bins <= 0) {
-    return;
+void NoiseRatio(const double* harmonic, const double* noise, int length,
+                int hop, int num_frames, int fft_size, int width,
+                const double* f0, double f0_floor, double* ap) {
+  const int bins = fft_size / 2 + 1;
+  auto w = Window(hop);
+  FrameFft fft(fft_size);
+  std::vector<double> ph(bins), scratch;
+  for (int i = 0; i < num_frames; ++i) {
+    double* row = ap + static_cast<size_t>(i) * bins;
+    if (f0[i] <= f0_floor) {
+      std::fill_n(row, bins, 1 - 1e-3);
+      continue;
+    }
+    fft.Forward(harmonic, length, i, hop, w);
+    fft.Power(ph.data(), bins);
+    SmoothRow(ph.data(), bins, width, scratch);
+    fft.Forward(noise, length, i, hop, w);
+    fft.Power(row, bins);
+    SmoothRow(row, bins, width, scratch);
+    for (int k = 0; k < bins; ++k) {
+      double ratio = row[k] / (ph[k] + row[k] + 1e-20);
+      row[k] = std::clamp(ratio, 1e-3, 1 - 1e-3);
+    }
   }
-  int pad = width / 2;
-  std::vector<double> row(bins + 2 * pad);
+}
+
+void SmoothFreq(std::vector<double>& power, int bins, int width) {
+  if (width <= 1 || bins <= 0) return;
+  std::vector<double> scratch;
   size_t frames = power.size() / bins;
   for (size_t i = 0; i < frames; ++i) {
-    double* p = power.data() + i * bins;
-    for (int k = 0; k < static_cast<int>(row.size()); ++k) {
-      row[k] = p[std::clamp(k - pad, 0, bins - 1)];
-    }
-    double sum = 0;
-    for (int k = 0; k < width; ++k) {
-      sum += row[k];
-    }
-    for (int k = 0; k < bins; ++k) {
-      p[k] = sum / width;
-      if (k + width < static_cast<int>(row.size())) {
-        sum += row[k + width] - row[k];
-      }
-    }
+    SmoothRow(power.data() + i * bins, bins, width, scratch);
   }
 }
 
@@ -155,7 +185,7 @@ std::vector<double> ContinuousNoise(const double* target, int num_frames,
                                     uint64_t seed, int fft_size) {
   int bins = fft_size / 2 + 1;
   auto w = Window(hop);
-  double expected = WindowPower(hop);
+  double expected = SumSquares(w);
   double log_expected = std::log(expected);
 
   // Box-Muller on a fixed engine, so the noise doesn't depend on the standard
@@ -181,20 +211,16 @@ std::vector<double> ContinuousNoise(const double* target, int num_frames,
     fade[fft_size - 1 - j] = 1 - static_cast<double>(kFade - 1 - j) / kFade;
   }
 
-  // Buffer index j of frame i is sample i * hop - fft_size / 2 + j; the
-  // overlap-add buffer is offset by fft_size / 2.
-  std::vector<double> ola(static_cast<size_t>(length) + fft_size);
-  std::vector<double> measured(bins);
+  std::vector<double> y(length);
+  std::vector<double> measured(bins), scratch;
   FrameFft fft(fft_size);
   for (int i = 0; i < num_frames; ++i) {
-    LoadFrame(excitation.data(), length, i, hop, w, fft.time());
-    fft.Forward();
-    fft_complex* s = fft.spectrum();
-    for (int k = 0; k < bins; ++k) {
-      measured[k] = s[k][0] * s[k][0] + s[k][1] * s[k][1];
-    }
-    SmoothFreq(measured, bins, 3);
+    fft_complex* s = fft.Forward(excitation.data(), length, i, hop, w);
     double a = alpha[i];
+    if (a > 0) {
+      fft.Power(measured.data(), bins);
+      SmoothRow(measured.data(), bins, 3, scratch);
+    }
     const double* t = target + static_cast<size_t>(i) * bins;
     for (int k = 0; k < bins; ++k) {
       double reference =
@@ -209,20 +235,15 @@ std::vector<double> ContinuousNoise(const double* target, int num_frames,
     s[0][1] = 0;
     s[bins - 1][1] = 0;
     fft.Inverse();
+    // Clip overlap-add to the retained signal, in the same frame order.
     const auto& time = fft.time();
-    size_t lo = static_cast<size_t>(i) * hop;
-    if (lo >= ola.size()) {
-      break;
-    }
-    size_t count = std::min(static_cast<size_t>(fft_size), ola.size() - lo);
-    for (size_t j = 0; j < count; ++j) {
-      ola[lo + j] += time[j] / fft_size * fade[j];
+    const int lo = i * hop - fft_size / 2;
+    const int end = std::min(fft_size, length - lo);
+    for (int j = std::max(0, -lo); j < end; ++j) {
+      y[lo + j] += time[j] / fft_size * fade[j];
     }
   }
-  std::vector<double> y(length);
-  std::copy(ola.begin() + fft_size / 2, ola.begin() + fft_size / 2 + length,
-            y.begin());
-  Relevel(y, target, num_frames, hop, fft_size);
+  Relevel(y, target, num_frames, hop, bins, w, fft);
   return y;
 }
 

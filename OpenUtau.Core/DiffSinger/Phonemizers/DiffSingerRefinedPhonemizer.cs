@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using K4os.Hash.xxHash;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using OpenUtau.Api;
@@ -322,9 +321,8 @@ namespace OpenUtau.Core.DiffSinger {
             // Load linguistic model
             var linguisticModelPath = Path.Join(rootPath, dsConfig.linguistic);
             try {
-                var linguisticModelBytes = File.ReadAllBytes(linguisticModelPath);
-                linguisticHash = XXH64.DigestOf(linguisticModelBytes);
-                linguisticModel = new InferenceSession(linguisticModelBytes);
+                linguisticModel = DiffSingerInference.Load(linguisticModelPath, out linguisticHash,
+                    DiffSingerInference.Workload.Linguistic, cpuOnly: true);
             } catch (Exception e) {
                 Log.Error(e, $"failed to load linguistic model from {linguisticModelPath}");
                 return false;
@@ -333,9 +331,8 @@ namespace OpenUtau.Core.DiffSinger {
             // Load duration model
             var durationModelPath = Path.Join(rootPath, dsConfig.dur);
             try {
-                var durationModelBytes = File.ReadAllBytes(durationModelPath);
-                durationHash = XXH64.DigestOf(durationModelBytes);
-                durationModel = new InferenceSession(durationModelBytes);
+                durationModel = DiffSingerInference.Load(durationModelPath, out durationHash,
+                    DiffSingerInference.Workload.Predictor, cpuOnly: true);
             } catch (Exception e) {
                 Log.Error(e, $"failed to load duration model from {durationModelPath}");
                 return false;

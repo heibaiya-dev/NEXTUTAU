@@ -283,7 +283,10 @@ namespace OpenUtau.Core.Pipeline {
             NextAdjacent = phoneme.Next != null && phoneme.End == phoneme.Next.position;
 
             UNote note = phoneme.Parent;
-            Phoneme = phoneme.phoneme;
+            // Only DiffSinger consumes the resolved acoustic token. Classic OTO aliases
+            // can include pitch suffixes which must not become part of the phoneme.
+            Phoneme = (phoneme.MemberSinger ?? track.Singer) is DiffSinger.DiffSingerSinger &&
+                !string.IsNullOrEmpty(phoneme.phonemeMapped) ? phoneme.phonemeMapped : phoneme.phoneme;
             BlendPhoneme = string.IsNullOrWhiteSpace(phoneme.blendPhoneme)
                 ? null
                 : phoneme.blendPhoneme.Trim();
@@ -458,7 +461,14 @@ namespace OpenUtau.Core.Pipeline {
         internal readonly CurveSource[] RenderCurves;
         internal readonly CurveSource? PitchDeviation;
         internal readonly UMaskedRun[]? PitchVersion;
-        internal readonly Editing.SingingPlan? Singing;
+        internal Editing.SingingPlan? Singing { get; private set; }
+
+        // Live 只换预测引用。原快照和同时进行的播放仍持有各自的只读输入。
+        internal PhraseSource WithLivePitch(Editing.SmartPitchModel.Reference prediction) {
+            var next = (PhraseSource)MemberwiseClone();
+            next.Singing = Singing?.WithLivePitch(prediction);
+            return next;
+        }
         /// <summary>The supported curve descriptors in document order.</summary>
         public readonly UExpressionDescriptor[] CurveDescriptors;
         /// <summary>
@@ -560,7 +570,7 @@ namespace OpenUtau.Core.Pipeline {
                     .Where(d => d.type is UExpressionType.Numerical or UExpressionType.Options)
                     .ToList();
                 MaskedCurves = part.maskedCurves
-                    .Where(c => !Editing.PitchTakes.IsVersion(c) && !Editing.SingingStore.Owns(c))
+                    .Where(c => !Editing.PitchTakes.IsVersion(c) && !Editing.SingingStore.Owns(c) && !Editing.ClassicLivePitch.IsControl(c))
                     .GroupBy(c => c.abbr)
                     .ToDictionary(g => g.Key, g => g.First().runs.Select(r => r.Clone()).ToArray());
                 DrivablePhonemeExpressions = graphExpressions
@@ -637,10 +647,11 @@ namespace OpenUtau.Core.Pipeline {
         /// </summary>
         public static PhraseSource FromPart(UProject project, UTrack track, UVoicePart part,
                 long generation) {
+            // 切换声库时可能暂时没有渲染器，但上一次音素化结果仍在片段里。
+            if (track.RendererSettings?.Renderer is not { } renderer || part.notes.Count == 0) return null;
             var phonemes = part.phonemes
-                .Where(phoneme => !phoneme.Error)
+                .Where(phoneme => phoneme is { Error: false, Parent: not null })
                 .ToList();
-            var renderer = track.RendererSettings.Renderer;
             bool sine = renderer is SineRenderer;
             Dictionary<USinger, UTrack>? members = null;
             if (!sine && track.Singer is Nu.NuSinger) {
@@ -651,7 +662,7 @@ namespace OpenUtau.Core.Pipeline {
                     if (!members.ContainsKey(voice)) members.Add(voice, track.ForNuMember(voice));
                 }
             }
-            if (sine ? part.notes.Count == 0 : phonemes.Count == 0) {
+            if (!sine && phonemes.Count == 0) {
                 return null;
             }
             float maxMergeMs = Preferences.Default.MergePhrasesSec * 1000;
@@ -720,7 +731,7 @@ namespace OpenUtau.Core.Pipeline {
         /// The phonemes with the graph's per-phoneme outputs applied. The graph runs once over the whole part,
         /// reading each phoneme's value at its own position, so no value is ever resampled.
         /// </summary>
-        PhonemeSource[] DrivenPhonemes() {
+        internal PhonemeSource[] DrivenPhonemes() {
             if (ExpressionGraph == null || ExpressionGraph.PhonemeOutputs.Count == 0) {
                 return Phonemes;
             }

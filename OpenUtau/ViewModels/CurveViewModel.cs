@@ -26,7 +26,8 @@ namespace OpenUtau.ViewModels {
         CurveVerticalStretchTool,
         CurveHorizontalStretchTool,
         CurveVerticalShiftTool,
-        CurveHorizontalShiftTool
+        CurveHorizontalShiftTool,
+        CurveAnchorTool
     }
 
     public partial class CurveViewModel : ViewModelBase, ICmdSubscriber, IDisposable {

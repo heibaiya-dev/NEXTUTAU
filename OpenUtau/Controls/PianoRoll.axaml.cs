@@ -70,13 +70,12 @@ namespace OpenUtau.App.Controls {
         private double dockPanelResizeStartWidth;
         private readonly CompositeDisposable subscriptions = new();
         private readonly CompositeDisposable hostSubscriptions = new();
+        private readonly SerialDisposable standaloneHostClosed = new();
         private readonly WaveformImage? waveform;
         private Action<TimeSpan>? pitchFollowFrame;
         private int frameGeneration;
         private DateTime pitchFollowRenderLastUtc;
         private bool portraitUpdateQueued;
-        private bool updatingPortrait;
-        private double lastPortraitSpanHeight = -1;
 
         private bool isSelectingRange;
         private Point rangeSelectStartPoint = default;
@@ -221,39 +220,22 @@ namespace OpenUtau.App.Controls {
             };
             subscriptions.Add(MessageBus.Current.Listen<ScrollbarsStyleChangedEvent>()
                 .Subscribe(_ => ScheduleApplyPianoRollScrollStyle()));
-            subscriptions.Add(MessageBus.Current.Listen<PianorollRefreshEvent>()
-                .Subscribe(e => {
-                    if (e.refreshItem is "Portrait" or "Layout") {
-                        QueueUpdatePortraitPosition();
-                    }
-                }));
-            subscriptions.Add(ViewModel.NotesViewModel.WhenAnyValue(x => x.Portrait)
+            subscriptions.Add(ViewModel.NotesViewModel.WhenAnyValue(x => x.Portrait, x => x.ShowEmbeddedPhoneme)
                 .ObserveOn(AvaloniaUiScheduler.Instance)
                 .Subscribe(_ => QueueUpdatePortraitPosition()));
-            subscriptions.Add(ViewModel.NotesViewModel.WhenAnyValue(
-                    x => x.ShowExpressions,
-                    x => x.PhonemePanelDetached,
-                    x => x.PhonemePanelHeight)
-                .ObserveOn(AvaloniaUiScheduler.Instance)
-                .Subscribe(_ => QueueUpdatePortraitPosition()));
-
-            SizeChanged += OnPortraitLayoutChanged;
-            WorkspaceDockGrid.SizeChanged += OnPortraitLayoutChanged;
-            WorkspaceDockGrid.LayoutUpdated += OnWorkspaceDockLayoutUpdated;
-            PianoRollMainBorder.SizeChanged += OnPortraitLayoutChanged;
-            PhonemePanelBorder.SizeChanged += OnPortraitLayoutChanged;
-            ExpPanelBorder.SizeChanged += OnPortraitLayoutChanged;
+            SizeChanged += (_, e) => model.NotesViewModel.SetEditorSize(e.NewSize);
             NotesCanvas.SizeChanged += OnPortraitLayoutChanged;
         }
 
         // The editor survives hiding and reparenting. Only its owner can end its lifetime.
         public void Dispose() {
             if (subscriptions.IsDisposed) return;
+            standaloneHostClosed.Dispose();
             hostSubscriptions.Dispose();
             subscriptions.Dispose();
             SetEditorVisible(false);
             ViewModel.NotesViewModel.AnimationRequested -= StartPitchFollowAnimation;
-            WorkspaceDockGrid.LayoutUpdated -= OnWorkspaceDockLayoutUpdated;
+            NotesCanvas.SizeChanged -= OnPortraitLayoutChanged;
             if (themeEditorPane != null) themeEditorPane.Finished -= OnThemeEditorFinished;
             DocManager.Inst.RemoveSubscriber(this);
             foreach (var selector in this.GetLogicalDescendants().OfType<ExpSelector>()) {
@@ -269,12 +251,27 @@ namespace OpenUtau.App.Controls {
             // Hide() and collapsing a docked ancestor both leave the editor in the visual tree.
             var ancestors = this.GetVisualAncestors().Prepend(this).ToArray();
             var window = TopLevel.GetTopLevel(this) as Window;
+            // A standalone roll is owned by its direct host. Closed can follow visual
+            // detachment, so keep this hook until reparenting or disposal, not just Hide().
+            standaloneHostClosed.Disposable = null;
+            if (window != null && ReferenceEquals(window.Content, this)) {
+                void OnClosed(object? sender, EventArgs e) {
+                    standaloneHostClosed.Disposable = null;
+                    if (MainWindow == null && ViewModel.NotesViewModel.Editor == null && ReferenceEquals(window.Content, this)) {
+                        Dispose();
+                    }
+                }
+                window.Closed += OnClosed;
+                standaloneHostClosed.Disposable = Disposable.Create(() => window.Closed -= OnClosed);
+            }
             void UpdateVisibility() => SetEditorVisible(window?.WindowState != WindowState.Minimized
                 && ancestors.All(visual => visual.IsVisible));
             foreach (var visual in ancestors) {
                 hostSubscriptions.Add(visual.GetObservable(IsVisibleProperty).Skip(1).Subscribe(_ => UpdateVisibility()));
             }
             if (window != null) {
+                window.ScalingChanged += OnPortraitLayoutChanged;
+                hostSubscriptions.Add(Disposable.Create(() => window.ScalingChanged -= OnPortraitLayoutChanged));
                 hostSubscriptions.Add(window.GetObservable(Window.WindowStateProperty).Skip(1).Subscribe(_ => UpdateVisibility()));
             }
             if (ViewModel.PlaybackViewModel is { } playback) {
@@ -303,17 +300,7 @@ namespace OpenUtau.App.Controls {
             }
         }
 
-        void OnPortraitLayoutChanged(object? sender, SizeChangedEventArgs e) => QueueUpdatePortraitPosition();
-
-        void OnWorkspaceDockLayoutUpdated(object? sender, EventArgs e) {
-            if (updatingPortrait || !TryMeasurePortraitSpan(out double spanHeight)) {
-                return;
-            }
-            if (Math.Abs(spanHeight - lastPortraitSpanHeight) < 0.5) {
-                return;
-            }
-            QueueUpdatePortraitPosition();
-        }
+        void OnPortraitLayoutChanged(object? sender, EventArgs e) => QueueUpdatePortraitPosition();
 
         void QueueUpdatePortraitPosition() {
             if (portraitUpdateQueued || !ViewModel.NotesViewModel.IsEditorVisible) {
@@ -321,13 +308,10 @@ namespace OpenUtau.App.Controls {
             }
             portraitUpdateQueued = true;
             Dispatcher.UIThread.Post(() => {
-                portraitUpdateQueued = false;
-                if (updatingPortrait || !ViewModel.NotesViewModel.IsEditorVisible) return;
-                updatingPortrait = true;
                 try {
-                    UpdatePortraitPosition();
+                    if (ViewModel.NotesViewModel.IsEditorVisible) UpdatePortraitPosition();
                 } finally {
-                    updatingPortrait = false;
+                    portraitUpdateQueued = false;
                 }
             }, DispatcherPriority.Render);
         }
@@ -349,6 +333,7 @@ namespace OpenUtau.App.Controls {
         }
 
         void StopPitchFollowAnimation() {
+            PitchTrail.Clear();
             frameGeneration++;
             pitchFollowFrame = null;
             pitchFollowRenderLastUtc = default;
@@ -370,6 +355,8 @@ namespace OpenUtau.App.Controls {
                 }
                 ViewModel.NotesViewModel.PitchFollowAnimationStep(deltaMs);
                 ViewModel.NotesViewModel.SmoothScrollStep(deltaMs);
+                PitchTrail.Advance(ViewModel.NotesViewModel,
+                    PlaybackManager.Inst.PlayingMaster && !PlaybackManager.Inst.StartingToPlay);
             }
             if (frame == null || frame != pitchFollowFrame) return;
             if (NeedsPitchFollowFrame) host.RequestAnimationFrame(frame);
@@ -386,137 +373,25 @@ namespace OpenUtau.App.Controls {
                 availableSize.Height);
         }
 
-        bool TryMeasurePortraitSpan(out double spanHeight) {
-            spanHeight = 0;
-            if (!Preferences.Default.ShowPortrait || ViewModel?.NotesViewModel?.Portrait == null) {
-                return false;
-            }
-            if (!TryGetBoundsIn(WorkspaceDockGrid, NotesCanvas, out var notesRect)) {
-                return false;
-            }
-            if (!TryGetBoundsIn(WorkspaceDockGrid, GetPortraitBottomVisual(), out var bottomRect)) {
-                return false;
-            }
-            spanHeight = bottomRect.Bottom - notesRect.Top;
-            return spanHeight > 1;
-        }
-
         private void UpdatePortraitPosition() {
             const double rightPad = 100;
-            var portrait = ViewModel?.NotesViewModel?.Portrait;
-            bool show = Preferences.Default.ShowPortrait && portrait != null;
-            if (!show || WorkspaceDockGrid.Bounds.Width <= 0) {
-                lastPortraitSpanHeight = -1;
-                SetPortraitLayersVisible(false);
+            var notes = ViewModel.NotesViewModel;
+            // The portrait shares the notes grid cell. Only embedded phonemes overlap it.
+            double width = NotesCanvas.Bounds.Width;
+            double height = NotesCanvas.Bounds.Height - (notes.ShowEmbeddedPhoneme ? notes.PhonemeEmbeddedHeight : 0);
+            if (!Preferences.Default.ShowPortrait || notes.Portrait == null || width <= 0 || height <= 0) {
+                PortraitLayerNotes.IsVisible = false;
                 return;
             }
-            if (!TryGetBoundsIn(WorkspaceDockGrid, NotesCanvas, out var notesRect)) {
-                SetPortraitLayersVisible(false);
-                return;
-            }
-            var bottomVisual = GetPortraitBottomVisual();
-            if (!TryGetBoundsIn(WorkspaceDockGrid, bottomVisual, out var bottomRect)) {
-                SetPortraitLayersVisible(false);
-                return;
-            }
-            double spanTop = notesRect.Top;
-            double spanHeight = bottomRect.Bottom - spanTop;
-            if (spanHeight <= 1) {
-                SetPortraitLayersVisible(false);
-                return;
-            }
-            double renderScale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
-            ViewModel!.NotesViewModel.EnsurePortraitForDisplayHeight(spanHeight, renderScale);
-            portrait = ViewModel.NotesViewModel.Portrait;
-            if (portrait == null) {
-                SetPortraitLayersVisible(false);
-                return;
-            }
-            lastPortraitSpanHeight = spanHeight;
-            var size = portrait.PixelSize;
-            if (size.Height <= 0) {
-                SetPortraitLayersVisible(false);
-                return;
-            }
-            double aspect = size.Width / (double)size.Height;
-            double imgHeight = spanHeight;
-            double imgWidth = imgHeight * aspect;
-            double imgLeft = notesRect.Right - imgWidth - rightPad;
-            var portraitRect = new Rect(imgLeft, spanTop, imgWidth, imgHeight);
 
-            var notesVm = ViewModel!.NotesViewModel;
-            UpdatePortraitLayer(PortraitLayerNotes, PortraitImageNotes, portraitRect, NotesCanvas, true);
-            UpdatePortraitLayer(
-                PortraitLayerPhoneme,
-                PortraitImagePhoneme,
-                portraitRect,
-                PhonemeNotesArea,
-                notesVm.PhonemePanelDetached);
-            UpdatePortraitLayer(
-                PortraitLayerExp,
-                PortraitImageExp,
-                portraitRect,
-                ExpNotesArea,
-                notesVm.ShowExpressions);
-        }
-
-        void SetPortraitLayersVisible(bool visible) {
-            PortraitLayerNotes.IsVisible = visible;
-            PortraitImageNotes.IsVisible = visible;
-            PortraitLayerPhoneme.IsVisible = visible;
-            PortraitImagePhoneme.IsVisible = visible;
-            PortraitLayerExp.IsVisible = visible;
-            PortraitImageExp.IsVisible = visible;
-        }
-
-        void UpdatePortraitLayer(
-                Canvas layer,
-                Image image,
-                Rect portraitRect,
-                Visual anchor,
-                bool active) {
-            layer.IsVisible = active;
-            image.IsVisible = active;
-            if (!active) {
-                return;
-            }
-            if (!TryGetBoundsIn(WorkspaceDockGrid, layer, out var layerRect)
-                    && !TryGetBoundsIn(WorkspaceDockGrid, anchor, out layerRect)) {
-                layer.IsVisible = false;
-                image.IsVisible = false;
-                return;
-            }
-            double left = portraitRect.Left - layerRect.Left;
-            double top = portraitRect.Top - layerRect.Top;
-            image.Width = portraitRect.Width;
-            image.Height = portraitRect.Height;
-            Canvas.SetLeft(image, left);
-            Canvas.SetTop(image, top);
-        }
-
-        Visual GetPortraitBottomVisual() {
-            if (ViewModel.NotesViewModel.ShowExpressions) {
-                return ExpPanelBorder;
-            }
-            if (ViewModel.NotesViewModel.PhonemePanelDetached) {
-                return PhonemePanelBorder;
-            }
-            return PianoRollMainBorder;
-        }
-
-        static bool TryGetBoundsIn(Visual root, Visual? target, out Rect bounds) {
-            bounds = default;
-            if (target == null) {
-                return false;
-            }
-            var transform = target.TransformToVisual(root);
-            if (transform == null) {
-                return false;
-            }
-            var topLeft = transform.Value.Transform(new Point(0, 0));
-            var bottomRight = transform.Value.Transform(new Point(target.Bounds.Width, target.Bounds.Height));
-            bounds = new Rect(topLeft, bottomRight);
-            return bounds.Height > 0.5 && bounds.Width > 0.5;
+            // Raster resolution uses physical pixels; fit and position in layout units.
+            notes.EnsurePortraitForDisplayHeight(height, TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0);
+            var size = Stretch.Uniform.CalculateSize(new Size(width, height), notes.Portrait.Size, StretchDirection.Both);
+            PortraitImageNotes.Width = size.Width;
+            PortraitImageNotes.Height = size.Height;
+            Canvas.SetLeft(PortraitImageNotes, Math.Max(0, width - size.Width - rightPad));
+            Canvas.SetTop(PortraitImageNotes, Math.Max(0, (height - size.Height) / 2));
+            PortraitLayerNotes.IsVisible = true;
         }
 
         void ScheduleRefreshNotePropertiesChrome() {
@@ -741,13 +616,13 @@ namespace OpenUtau.App.Controls {
             }
             Grid.SetColumn(VScrollBar, classic ? 2 : 1);
             WorkspaceScrollbarHelper.ApplyVerticalScrollBar(VScrollBar, classic);
-            WorkspaceScrollbarHelper.ApplyHorizontalScrollBar(HScrollBar, false);
-            HScrollBar.Margin = ViewModel.NotesViewModel.PianoRollHScrollBottomMargin;
         }
 
         public void InitializePianoRollWindowAsync() {
             if (noteBatchEditCommand != null || subscriptions.IsDisposed) return;
-            noteBatchEditCommand = ReactiveCommand.Create<BatchEdit>(async edit => {
+            // Track the entire asynchronous operation, including a cold retake capability
+            // check, so a busy menu action cannot queue more model loads.
+            noteBatchEditCommand = ReactiveCommand.CreateFromTask<BatchEdit>(async edit => {
                 var NotesVm = ViewModel?.NotesViewModel;
                 if (NotesVm == null || NotesVm.Part == null) {
                     return;
@@ -755,6 +630,20 @@ namespace OpenUtau.App.Controls {
                 try {
                     // Snapshot selection: dialog focus / curve events must not empty the list mid-run.
                     var selectedNotes = NotesVm.Selection.ToList();
+                    if (edit is AcousticRetakeNotes) {
+                        // A cold bank can only confirm the menu hint by loading its ONNX model.
+                        // Keep that off the UI thread; the edit itself still runs on the document thread.
+                        var doc = DocManager.Inst;
+                        var part = NotesVm.Part;
+                        var project = NotesVm.Project;
+                        if (doc.HasOpenUndoGroup || (uint)part.trackNo >= (uint)project.tracks.Count) return;
+                        var singer = project.tracks[part.trackNo].Singer;
+                        var revision = doc.Revision;
+                        if (!await Task.Run(() => Core.DiffSinger.DiffSingerAcousticRetakeApi.Supports(singer)) ||
+                                subscriptions.IsDisposed || doc.Project != project || NotesVm.Part != part ||
+                                doc.HasOpenUndoGroup || doc.Revision != revision || !project.parts.Contains(part) ||
+                                (uint)part.trackNo >= (uint)project.tracks.Count || project.tracks[part.trackNo].Singer != singer) return;
+                    }
                     if (edit.IsAsync) {
                         var mainWindow =
                             (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)
@@ -790,8 +679,15 @@ namespace OpenUtau.App.Controls {
                         }
                         this.Focus();
                     } else {
-                        edit.Run(NotesVm.Project, NotesVm.Part, selectedNotes,
-                            DocManager.Inst);
+                        var doc = DocManager.Inst;
+                        if (doc.HasOpenUndoGroup) return;
+                        try {
+                            edit.Run(NotesVm.Project, NotesVm.Part, selectedNotes, doc);
+                        } finally {
+                            // Match dialog-driven batch edits: even a failed macro must not
+                            // leave an open group that absorbs the next edit.
+                            if (doc.HasOpenUndoGroup) doc.EndUndoGroup();
+                        }
                     }
                 } catch (Exception e) {
                     var customEx = new MessageCustomizableException("Failed to run editing macro", "<translate:errors.failed.runeditingmacro>", e);
@@ -1034,7 +930,9 @@ namespace OpenUtau.App.Controls {
             MessageBus.Current.SendMessage(new PianorollRefreshEvent("TrackColor"));
         }
         void OnMenuFullScreen(object sender, RoutedEventArgs args) {
-            RootWindow.WindowState = RootWindow.WindowState == WindowState.FullScreen
+            bool recording = ViewModel.IsTikTokMode;
+            if (recording) MainWindow?.ExitTikTokMode(keepWindow: true);
+            RootWindow.WindowState = !recording && RootWindow.WindowState == WindowState.FullScreen
                 ? WindowState.Normal
                 : WindowState.FullScreen;
         }
@@ -1099,8 +997,8 @@ namespace OpenUtau.App.Controls {
         }
 
         void OnMenuPianoRollFullscreen(object sender, RoutedEventArgs args) {
-            if (TopLevel.GetTopLevel(this) is PianoRollDetachedWindow window) {
-                window.WindowState = window.WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
+            if (TopLevel.GetTopLevel(this) is PianoRollDetachedWindow) {
+                OnMenuFullScreen(sender, args);
             } else {
                 MainWindow?.TogglePianoRollFullscreen();
             }
@@ -1126,9 +1024,7 @@ namespace OpenUtau.App.Controls {
 
         void OnMenuTikTokMode(object sender, RoutedEventArgs args) {
             if (MainWindow?.IsPrimaryPianoRoll(this) != true) return;
-            bool entering = !ViewModel.IsTikTokMode;
-            ViewModel.IsTikTokMode = entering;
-            if (entering) {
+            if (!ViewModel.IsTikTokMode) {
                 MainWindow.EnterTikTokMode();
             } else {
                 MainWindow.ExitTikTokMode();
@@ -1756,7 +1652,6 @@ namespace OpenUtau.App.Controls {
             if (ViewModel.NotesContextMenuItems.Count > 0) {
                 ViewModel.NotesContextMenuItems.Clear();
             }
-            var selectedNotes = ViewModel.NotesViewModel.Selection.ToList();
             if (ViewModel.EditTool.IsPitchTool) {
                 string? resetAbbr = ViewModel.EditTool.CurrentTool == EditTools.DrawVocoderPitchTool
                     ? Core.DiffSinger.DiffSingerUtils.VPIT
@@ -1825,12 +1720,11 @@ namespace OpenUtau.App.Controls {
                 }
             }
             if (ViewModel.CursorTool || ViewModel.PenTool || ViewModel.KnifeTool) {
-                var hitInfo = ViewModel.NotesViewModel.HitTest.HitTestNote(point.Position);
-                var vibHitInfo = ViewModel.NotesViewModel.HitTest.HitTestVibrato(point.Position);
-                if ((hitInfo.hitBody && hitInfo.note != null) || vibHitInfo.hit) {
-                    if (hitInfo.note != null && !selectedNotes.Contains(hitInfo.note)) {
-                        ViewModel.NotesViewModel.DeselectNotes();
-                        ViewModel.NotesViewModel.SelectNote(hitInfo.note, false);
+                var notes = ViewModel.NotesViewModel;
+                var hitInfo = notes.HitTest.HitTestNote(point.Position);
+                if ((hitInfo.hitBody && hitInfo.note != null) || notes.HitTest.HitTestVibrato(point.Position).hit) {
+                    if (hitInfo.note != null && !notes.Selection.ContainsForHitTest(hitInfo.note)) {
+                        notes.SelectNote(hitInfo.note);
                     }
                     if (ViewModel.NotesViewModel.Selection.Count > 0) {
                         ViewModel.NotesContextMenuItems.Add(new MenuItemViewModel() {
@@ -1898,7 +1792,7 @@ namespace OpenUtau.App.Controls {
                         if (part != null &&
                             part.trackNo >= 0 &&
                             part.trackNo < DocManager.Inst.Project.tracks.Count &&
-                            OpenUtau.Core.DiffSinger.DiffSingerAcousticRetakeApi.Supports(
+                            Core.DiffSinger.DiffSingerAcousticRetakeApi.CanOffer(
                                 DocManager.Inst.Project.tracks[part.trackNo].Singer)) {
                             ViewModel.NotesContextMenuItems.Add(new MenuItemViewModel() {
                                 Header = ThemeManager.GetString("context.note.acousticretake"),
@@ -2123,7 +2017,13 @@ namespace OpenUtau.App.Controls {
             if (!track.TryGetExpDescriptor(notesVm.Project, notesVm.PrimaryKey, out var descriptor)) {
                 return;
             }
-            if (point.Properties.IsLeftButtonPressed) {
+            if (descriptor.type == UExpressionType.Curve && ViewModel.CurveViewModel.CurveTool == CurveTools.CurveAnchorTool &&
+                    control is ExpressionCanvas canvas && (point.Properties.IsLeftButtonPressed || point.Properties.IsRightButtonPressed)) {
+                ViewModel.CurveViewModel.ClearSelect();
+                editState = CurveAnchorState.Create(canvas, ViewModel, this, descriptor, point.Position, point.Properties.IsRightButtonPressed);
+                if (editState == null) return;
+                Cursor = point.Properties.IsRightButtonPressed ? ViewConstants.cursorNo : ViewConstants.cursorSizeAll;
+            } else if (point.Properties.IsLeftButtonPressed) {
                 if (descriptor.type == UExpressionType.Curve) {
                     switch (ViewModel.CurveViewModel.CurveTool) {
                         case CurveTools.CurveSelectTool:
@@ -2187,7 +2087,17 @@ namespace OpenUtau.App.Controls {
             if (editState != null) {
                 ApplyExpDrawModifiers(editState, args.KeyModifiers);
                 editState.Update(point.Pointer, point.Position);
+            } else if (control is ExpressionCanvas { ShowAnchors: true } && ViewModel.NotesViewModel.ShowCurveToolbar) {
+                Cursor = ViewConstants.cursorCross;
             } else {
+                Cursor = null;
+            }
+        }
+
+        private void ExpCanvasPointerCaptureLost(object? sender, PointerCaptureLostEventArgs args) {
+            if (editState is CurveAnchorState anchor && anchor.control == sender) {
+                editState = null;
+                anchor.Cancel();
                 Cursor = null;
             }
         }
@@ -2201,10 +2111,11 @@ namespace OpenUtau.App.Controls {
             }
             var control = (Control)sender;
             var point = args.GetCurrentPoint(control);
-            ApplyExpDrawModifiers(editState, args.KeyModifiers);
-            editState.Update(point.Pointer, point.Position);
-            editState.End(point.Pointer, point.Position);
+            var state = editState;
+            ApplyExpDrawModifiers(state, args.KeyModifiers);
+            state.Update(point.Pointer, point.Position);
             editState = null;
+            state.End(point.Pointer, point.Position);
             Cursor = null;
         }
 
@@ -2224,18 +2135,13 @@ namespace OpenUtau.App.Controls {
             if (sender is not Control control) {
                 return;
             }
-            var point = args.GetPosition(control);
-            if (editState != null) {
-                editState.End(args.Pointer, point);
-                editState = null;
-                Cursor = null;
-            }
-            var hitInfo = ViewModel.NotesViewModel.HitTest.HitTestAlias(point);
-            var phoneme = hitInfo.phoneme;
-            if (!hitInfo.hit) {
-                return;
-            }
-            LyricBox?.Show(ViewModel.NotesViewModel.Part, new LyricBoxPhoneme(phoneme!), phoneme!.phoneme);
+            // A second press on a timing handle can already be the start of a drag.
+            if (editState != null) return;
+            var hitInfo = ViewModel.NotesViewModel.HitTest.HitTestAlias(args.GetPosition(control));
+            if (!hitInfo.hit) return;
+            Cursor = null;
+            ((IValueTip)this).HideValueTip();
+            LyricBox?.Show(ViewModel.NotesViewModel.Part, new LyricBoxPhoneme(hitInfo.phoneme), hitInfo.phoneme.phoneme);
         }
 
         /// <summary>
@@ -2300,7 +2206,11 @@ namespace OpenUtau.App.Controls {
                         return;
                     }
                 }
-                var hitInfo = ViewModel.NotesViewModel.HitTest.HitTestPhoneme(point.Position);
+                var hitInfo = ViewModel.NotesViewModel.HitTest.HitTestPhoneme(point.Position, out var alias);
+                if (alias.hit) {
+                    Cursor = ViewConstants.cursorHand;
+                    return;
+                }
                 if (hitInfo.hit) {
                     var phoneme = hitInfo.phoneme;
                     var note = phoneme.Parent;
@@ -2370,17 +2280,19 @@ namespace OpenUtau.App.Controls {
                 return;
             }
             
-            // Alias first (as designed): keeps close neighboring sticks from stealing
-            // each other. Stick cursor corridor is the left edge reserved by HitTestAlias.
-            var aliasHitInfo = ViewModel.NotesViewModel.HitTest.HitTestAlias(point.Position);
+            var hitInfo = ViewModel.NotesViewModel.HitTest.HitTestPhoneme(point.Position, out var aliasHitInfo);
             if (aliasHitInfo.hit) {
                 ViewModel.MouseoverPhoneme(aliasHitInfo.phoneme);
-                Cursor = null;
+                Cursor = ViewConstants.cursorHand;
 
                 if (aliasHitInfo.phoneme.Error && aliasHitInfo.phoneme.ErrorException != null) {
                     // Grab just the main message, ignoring the massive stack trace
                     string briefMessage = aliasHitInfo.phoneme.ErrorException.Message.Split('\n')[0];
                     ((IValueTip)this).UpdateValueTip($"{briefMessage}\n({ThemeManager.GetString("phoneme.show.error")})");
+                    ((IValueTip)this).ShowValueTip();
+                } else if (Preferences.Default.DiffSingerPhonemePanelMode &&
+                        ClippedPhonemeTip(aliasHitInfo.phoneme) is { } tip) {
+                    ((IValueTip)this).UpdateValueTip(tip);
                     ((IValueTip)this).ShowValueTip();
                 } else {
                     ((IValueTip)this).HideValueTip();
@@ -2388,8 +2300,7 @@ namespace OpenUtau.App.Controls {
                 return;
             }
 
-            var hitInfo = ViewModel.NotesViewModel.HitTest.HitTestPhoneme(point.Position);
-            if (hitInfo.hitPosition || hitInfo.hitPreutter || hitInfo.hitOverlap || hitInfo.hitAttackTime || hitInfo.hitReleaseTime) {
+            if (hitInfo.hit) {
                 Cursor = ViewConstants.cursorSizeWE;
                 ViewModel.MouseoverPhoneme(null);
                 ((IValueTip)this).HideValueTip();
@@ -2399,6 +2310,20 @@ namespace OpenUtau.App.Controls {
             ViewModel.MouseoverPhoneme(null);
             ((IValueTip)this).HideValueTip();
             Cursor = null;
+        }
+
+        string? ClippedPhonemeTip(UPhoneme phoneme) {
+            var notes = ViewModel.NotesViewModel;
+            double width = (phoneme.End - phoneme.position) * notes.TickWidth;
+            double available = width - PhonemeViewport.LabelInset(width);
+            string alias = string.IsNullOrEmpty(phoneme.phonemeMapped) ? phoneme.phoneme : phoneme.phonemeMapped;
+            if (string.IsNullOrEmpty(alias)) return null;
+            bool blend = PhonemeUIRender.HasActiveBlend(phoneme);
+            if (TextLayoutCache.Get(alias, ThemeManager.ForegroundBrush!, 14, phoneme.phoneme != phoneme.rawPhoneme).Width <= available &&
+                    (!blend || TextLayoutCache.Get(phoneme.blendPhoneme!, ThemeManager.ForegroundBrush!, 14).Width <= available)) {
+                return null;
+            }
+            return blend ? $"{alias}\n{phoneme.blendPhoneme}" : alias;
         }
 
         public void PhonemeCanvasPointerLeave(object sender, PointerEventArgs args) {
@@ -2430,7 +2355,7 @@ namespace OpenUtau.App.Controls {
             if (args.GetCurrentPoint((Control)sender).Properties.IsLeftButtonPressed) {
                 phonemePanelResizing = true;
                 phonemePanelResizeStartY = args.GetPosition(this).Y;
-                phonemePanelResizeStartHeight = ViewModel.NotesViewModel.PhonemePanelHeight;
+                phonemePanelResizeStartHeight = PhonemePanelBorder.Bounds.Height - ViewModel.NotesViewModel.PhonemePanelTagStripHeight;
             }
         }
 
@@ -2546,6 +2471,13 @@ namespace OpenUtau.App.Controls {
         #endregion
 
         void OnKeyDown(object? sender, KeyEventArgs args) {
+            if (editState is CurveAnchorState anchor && args.Key == Key.Escape) {
+                editState = null;
+                anchor.Cancel();
+                Cursor = null;
+                args.Handled = true;
+                return;
+            }
             if (NotesCanvas.IsSingingDrag && args.Key == Key.Escape) {
                 NotesCanvas.CancelSingingDrag();
                 args.Handled = true;
@@ -2862,6 +2794,7 @@ namespace OpenUtau.App.Controls {
         }
 
         public void OnNext(UCommand cmd, bool isUndo) {
+            if (cmd is SeekPlayPosTickNotification or LoadProjectNotification) PitchTrail.Clear();
             if (cmd is LoadProjectNotification or RemovePartCommand or RemoveTrackCommand or AddPartCommand
                     && ViewModel.NotesViewModel.Part == null) {
                 // The primary editor is reused after a project change. Drop results and menu

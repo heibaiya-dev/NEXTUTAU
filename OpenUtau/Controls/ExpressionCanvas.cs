@@ -21,6 +21,21 @@ namespace OpenUtau.App.Controls {
 
     class ExpressionCanvas : Control {
         internal NotesViewModel? EditorNotes { get; set; }
+        public static readonly StyledProperty<bool> ShowAnchorsProperty =
+            AvaloniaProperty.Register<ExpressionCanvas, bool>(nameof(ShowAnchors));
+        public bool ShowAnchors {
+            get => GetValue(ShowAnchorsProperty);
+            set => SetValue(ShowAnchorsProperty, value);
+        }
+        private UCurve? anchorPreview;
+        private int activeAnchor = -1;
+
+        internal void PreviewAnchor(UCurve? curve, int index = -1) {
+            anchorPreview = curve;
+            activeAnchor = index;
+            CoalescedInvalidate.Request(this);
+        }
+
         public static readonly DirectProperty<ExpressionCanvas, double> TickWidthProperty =
             AvaloniaProperty.RegisterDirect<ExpressionCanvas, double>(
                 nameof(TickWidth),
@@ -130,7 +145,12 @@ namespace OpenUtau.App.Controls {
 
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
             base.OnPropertyChanged(change);
+            if (change.Property == PartProperty || change.Property == KeyProperty || change.Property == ShowAnchorsProperty) {
+                anchorPreview = null;
+                activeAnchor = -1;
+            }
             if (change.Property == PartProperty ||
+                change.Property == ShowAnchorsProperty ||
                 change.Property == KeyProperty ||
                 change.Property == TickWidthProperty ||
                 change.Property == TickOffsetProperty ||
@@ -183,6 +203,8 @@ namespace OpenUtau.App.Controls {
             if (descriptor.type == UExpressionType.Curve) {
                 var curve = Part.curves.FirstOrDefault(c => c.descriptor == descriptor)
                     ?? Part.curves.FirstOrDefault(c => c.abbr == descriptor.abbr);
+                var authored = curve;
+                curve = anchorPreview ?? curve;
                 float baseline = descriptor.CustomDefaultValue;
                 if (Part.trackNo >= 0 && Part.trackNo < project.tracks.Count) {
                     baseline = ExpressionDefaultResolver.GetEffectiveDefault(
@@ -204,7 +226,7 @@ namespace OpenUtau.App.Controls {
                 // Project default baseline — always visible; authored curve is drawn only on real points.
                 context.DrawLine(defaultValuePen, new Point(x3, defaultHeight), new Point(x4, defaultHeight));
 
-                var points = new CurvePoints(curve, curveSelection, descriptor.abbr);
+                var points = new CurvePoints(curve, ShowAnchors ? null : curveSelection, descriptor.abbr);
                 int lTick = (int)Math.Floor(leftTick / 5) * 5;
                 int rTick = (int)Math.Ceiling(rightTick / 5) * 5;
                 if (points.Count >= 2) {
@@ -244,7 +266,7 @@ namespace OpenUtau.App.Controls {
                         context.DrawLine(pen, new Point(x1, y1), new Point(x2, y2));
                     }
                 }
-                if (points.Count == 1) {
+                if (!ShowAnchors && points.Count == 1) {
                     var (tick, yValue) = points[0];
                     if (tick >= lTick && tick <= rTick) {
                         float value = yValue;
@@ -257,11 +279,23 @@ namespace OpenUtau.App.Controls {
                     }
                 }
                 // Real curves must draw even when the user has not authored any points yet.
-                if (ShowRealCurve && curve != null) {
-                    DrawRealCurveGeometry(context, viewModel, curve, lTick, rTick);
+                if (ShowRealCurve && authored != null) {
+                    DrawRealCurveGeometry(context, viewModel, authored, lTick, rTick);
                 }
                 DrawPhonemeRemapCurveGeometry(context, viewModel, descriptor, curve, baseline, lTick, rTick);
                 DrawDrivenCurve(context, viewModel, descriptor, lTick, rTick);
+                if (ShowAnchors) {
+                    int first = points.Bound(Math.Max(0, lTick), false);
+                    int stop = points.Bound(Math.Min(Part.Duration, rTick), true);
+                    for (int i = first; i < stop; ++i) {
+                        var (tick, value) = points[i];
+                        double x = viewModel.TickToneToPoint(tick, 0).X;
+                        double y = defaultHeight - Bounds.Height * (value - baseline) / (descriptor.max - descriptor.min);
+                        bool active = i == activeAnchor;
+                        double radius = active ? 4.5 : 3.5;
+                        context.DrawEllipse(active ? accentBrush : ThemeManager.BackgroundBrush, lPen2, new Point(x, y), radius, radius);
+                    }
+                }
                 return;
             }
             var drivenValues = DrivenPhonemeValues();
@@ -579,13 +613,13 @@ namespace OpenUtau.App.Controls {
             private readonly int firstIndex, secondIndex;
             internal int Count { get; }
 
-            internal CurvePoints(UCurve? curve, CurveSelection selection, string abbr) {
+            internal CurvePoints(UCurve? curve, CurveSelection? selection, string abbr) {
                 this.curve = curve;
                 Count = curve?.xs.Count ?? 0;
                 firstIndex = secondIndex = int.MaxValue;
+                if (selection == null || !selection.HasValue(abbr)) return;
                 first = selection.StartPoint;
                 second = selection.EndPoint;
-                if (!selection.HasValue(abbr)) return;
                 if (first.x > second.x) {
                     first = selection.EndPoint;
                     second = selection.StartPoint;

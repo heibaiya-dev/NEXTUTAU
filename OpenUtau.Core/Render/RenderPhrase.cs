@@ -245,6 +245,9 @@ namespace OpenUtau.Core.Render {
         public readonly IReadOnlyDictionary<string, float[]>? drivenCurves;
         public readonly ulong preEffectHash;
         public ulong hash { get; private set; }
+        // 与最终混音分开：DYN 和 XSY 在干声之后应用，VPIT 只影响 DiffSinger 声码器。
+        internal ulong DryHash { get; private set; }
+        internal ulong AcousticInputHash { get; private set; }
 
         internal readonly IRenderer renderer;
         public readonly string wavtool;
@@ -503,7 +506,7 @@ namespace OpenUtau.Core.Render {
                         && float.IsFinite(delta)) pitches[i] += delta;
                 }
             }
-            if (hasSingingControls) source.Singing!.ApplyPitch(pitches, singingBasis, pitchStart);
+            if (hasSingingControls) source.Singing!.ApplyPitch(pitches, singingBasis, pitchStart, this, source.PitchVersion);
             pitchesBeforeDeviation = hasSingingControls || source.PitchVersion is { Length: > 0 }
                 ? [.. pitches] : pitchWithoutVersion;
             var pitchCurve = source.PitchDeviation;
@@ -632,6 +635,10 @@ namespace OpenUtau.Core.Render {
             drivenCurves = drivenCurveValues;
             preEffectHash = Hash(false);
             hash = Hash(true);
+            DryHash = dynamics.AsSpan().ContainsAnyExcept(1f) || xsy.AsSpan().ContainsAnyExcept(0f)
+                ? Hash(true, dry: true) : hash;
+            AcousticInputHash = renderer is DiffSinger.DiffSingerRenderer && vocoderPitch.AsSpan().ContainsAnyExcept(0f)
+                ? Hash(true, dry: true, acoustic: true) : DryHash;
 
             try {
                 var layout = renderer.Layout(this);
@@ -694,7 +701,19 @@ namespace OpenUtau.Core.Render {
             return result;
         }
 
-        private ulong Hash(bool postEffect) {
+        // 写出与默认曲线相同的字节，不为长乐句另建一份全零或全一数组。
+        private static void WriteNeutral(BinaryWriter writer, int count, float value) {
+            Span<float> block = stackalloc float[128];
+            block.Fill(value);
+            while (count > 0) {
+                int n = Math.Min(count, block.Length);
+                if (BitConverter.IsLittleEndian) writer.Write(MemoryMarshal.AsBytes(block[..n]));
+                else for (int i = 0; i < n; ++i) writer.Write(value);
+                count -= n;
+            }
+        }
+
+        private ulong Hash(bool postEffect, bool dry = false, bool acoustic = false) {
             using (var stream = new RenderHashStream()) {
                 using (var writer = new BinaryWriter(stream)) {
                     writer.Write(singer?.Id ?? string.Empty);
@@ -705,13 +724,22 @@ namespace OpenUtau.Core.Render {
                         writer.Write(phone.hash);
                     }
                     if (postEffect) {
-                        foreach (var array in new float[][] { pitches, dynamics, gender, breathiness, toneShift, vocoderPitch, acousticF0Zero, tension, mouthOpening, voicing, xsy }) {
-                            if (array == null) {
-                                writer.Write("null");
-                            } else {
-                                RenderHashStream.WriteCurve(writer, array);
-                            }
+                        void Write(float[]? array, bool neutral = false, float value = 0) {
+                            if (array == null) writer.Write("null");
+                            else if (neutral) WriteNeutral(writer, array.Length, value);
+                            else RenderHashStream.WriteCurve(writer, array);
                         }
+                        Write(pitches);
+                        Write(dynamics, dry, 1f);
+                        Write(gender);
+                        Write(breathiness);
+                        Write(toneShift);
+                        Write(vocoderPitch, acoustic);
+                        Write(acousticF0Zero);
+                        Write(tension);
+                        Write(mouthOpening);
+                        Write(voicing);
+                        Write(xsy, dry);
                         foreach(var curve in curves) {
                             writer.Write(curve.Item1);
                             RenderHashStream.WriteCurve(writer, curve.Item2);
@@ -738,6 +766,8 @@ namespace OpenUtau.Core.Render {
             }
             variant.phones = phones;
             variant.hash = src.hash ^ RenderPhone.Oto2HashMask;
+            variant.DryHash = src.DryHash ^ RenderPhone.Oto2HashMask;
+            variant.AcousticInputHash = src.AcousticInputHash ^ RenderPhone.Oto2HashMask;
             return variant;
         }
 

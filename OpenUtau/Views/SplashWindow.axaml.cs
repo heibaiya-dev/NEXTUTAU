@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Threading;
+using OpenUtau.App.Performance;
 using OpenUtau.Classic;
 using OpenUtau.Core;
 using Serilog;
@@ -91,11 +92,15 @@ namespace OpenUtau.App.Views {
                 }
                 await ready;
                 if (splash != null && !splash.IsVisible) return;
+                // PathManager and Preferences are ready here. Do not touch the profile before
+                // this point; its storage lives under the resolved application data path.
+                WindowsPerformanceScheduler.Inst.InitializeAfterPathSetup();
                 splash?.SetStatusKey("progress.splash.ui");
                 var pending = ViewModels.MainWindowViewModel.PrepareStartupProject(
                     Environment.GetCommandLineArgs(), Core.Util.Preferences.Default.RecoveryPath);
                 var mainWindow = new MainWindow();
                 ModelResourcePrompt.Attach(mainWindow);
+                WindowsPerformanceScheduler.Inst.Attach(mainWindow);
                 mainWindow.Show();
                 desktop.MainWindow = mainWindow;
                 mainWindow.InitProject(pending);

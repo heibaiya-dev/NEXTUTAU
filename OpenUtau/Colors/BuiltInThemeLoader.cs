@@ -133,7 +133,7 @@ public static class BuiltInThemeLoader {
             NeutralAccentColor = "#A1A1B3",
             NeutralAccentColorPointerOver = "#8A8A9A",
             AccentColor1 = "#A9A6CD",
-            AccentColor1Note = "#A9A6CD",
+            AccentColor1Note = "#535397",
             AccentColor2 = "#635EA6",
             AccentColor3 = "#736DC1",
             NoteBorderColor = "#7B79D9",

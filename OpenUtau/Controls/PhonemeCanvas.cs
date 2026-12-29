@@ -72,14 +72,12 @@ namespace OpenUtau.App.Controls {
         private bool showPhoneme = true;
 
         private HashSet<UNote> selectedNotes = new HashSet<UNote>();
-        private Geometry pointGeometry;
         private UPhoneme? mouseoverPhoneme;
         private IBrush? embeddedBackgroundBrush;
         private readonly CompositeDisposable subscriptions = new();
 
         public PhonemeCanvas() {
             ClipToBounds = true;
-            pointGeometry = new EllipseGeometry(new Rect(-2.5, -2.5, 5, 5));
         }
 
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
@@ -269,26 +267,26 @@ namespace OpenUtau.App.Controls {
                         var point2 = new Point(x2, barY + y2);
                         var point3 = new Point(x3, barY + y3);
                         var point4 = new Point(x4, barY + y4);
-                        var polyline = new PolylineGeometry(new Point[] { point0, point1, point2, point3, point4 }, true);
-                        context.DrawGeometry(brush, pen, polyline);
+                        var envelope = new StreamGeometry();
+                        using (var path = envelope.Open()) {
+                            path.BeginFigure(point0, true);
+                            path.LineTo(point1);
+                            path.LineTo(point2);
+                            path.LineTo(point3);
+                            path.LineTo(point4);
+                            path.EndFigure(true);
+                        }
+                        context.DrawGeometry(brush, pen, envelope);
 
                         brush = phoneme.preutterDelta.HasValue ? pen!.Brush! : ThemeManager.BackgroundBrush!;
-                        using (var state = context.PushTransform(Matrix.CreateTranslation(x0, barY + y0 - 1))) {
-                            context.DrawGeometry(brush, pen, pointGeometry);
-                        }
+                        context.DrawEllipse(brush, pen, point0.WithY(point0.Y - 1), 2.5, 2.5);
                         brush = phoneme.attackTimeDelta.HasValue ? pen!.Brush! : ThemeManager.BackgroundBrush!;
-                        using (var state = context.PushTransform(Matrix.CreateTranslation(point1))) {
-                            context.DrawGeometry(brush, pen, pointGeometry);
-                        }
+                        context.DrawEllipse(brush, pen, point1, 2.5, 2.5);
                         brush = phoneme.releaseTimeDelta.HasValue ? pen!.Brush! : ThemeManager.BackgroundBrush!;
-                        using (var state = context.PushTransform(Matrix.CreateTranslation(point3))) {
-                            context.DrawGeometry(brush, pen, pointGeometry);
-                        }
+                        context.DrawEllipse(brush, pen, point3, 2.5, 2.5);
                         if (phoneme.Next != null && phoneme.Next.adjacent) {
                             brush = phoneme.Next.overlapDelta.HasValue ? pen!.Brush! : ThemeManager.BackgroundBrush!;
-                            using (var state = context.PushTransform(Matrix.CreateTranslation(x4, barY + y4 - 1))) {
-                                context.DrawGeometry(brush, pen, pointGeometry);
-                            }
+                            context.DrawEllipse(brush, pen, point4.WithY(point4.Y - 1), 2.5, 2.5);
                         }
                     }
                 }
@@ -346,27 +344,26 @@ namespace OpenUtau.App.Controls {
                                     double totalHeight = phonemeLayout.Height
                                         + (blendLayout != null ? lineGap + blendLayout.Height : 0);
                                     double phonemeY = barY + (barHeight - totalHeight) / 2;
-                                    using (context.PushTransform(Matrix.CreateTranslation(xLeft + 2, phonemeY))) {
+                                    double textLeft = xLeft + PhonemeViewport.LabelInset(barWidth);
+                                    using (context.PushTransform(Matrix.CreateTranslation(textLeft, phonemeY))) {
                                         phonemeLayout.Draw(context, new Point());
                                     }
                                     if (blendLayout != null) {
                                         double blendY = phonemeY + phonemeLayout.Height + lineGap;
-                                        using (context.PushTransform(Matrix.CreateTranslation(xLeft + 2, blendY))) {
+                                        using (context.PushTransform(Matrix.CreateTranslation(textLeft, blendY))) {
                                             blendLayout.Draw(context, new Point());
                                         }
                                     }
                                 }
                             }
                         } else {
-                            (double textX, double textY, Size size, TextLayout textLayout)
-                                = PhonemeUIRender.AliasPosition(viewModel, phoneme, langCode, ref lastTextEndX, ref raiseText);
-                            using (var state = context.PushTransform(Matrix.CreateTranslation(textX + 2, textY))) {
-                                var pen = mouseoverPhoneme == phoneme ? ThemeManager.AccentPen1Thickness2
-                                    : phoneme.Error ? ErrorPen
-                                    : ThemeManager.NeutralAccentPenSemi;
-                                context.DrawRectangle(ThemeManager.BackgroundBrush, pen, new Rect(new Point(-2, 1.5), size), 6, 6);
-                                textLayout.Draw(context, new Point());
-                            }
+                            var (bounds, textLayout) = PhonemeUIRender.AliasPosition(
+                                viewModel, phoneme, langCode, ref lastTextEndX, ref raiseText);
+                            var pen = mouseoverPhoneme == phoneme ? ThemeManager.AccentPen1Thickness2
+                                : phoneme.Error ? ErrorPen
+                                : ThemeManager.NeutralAccentPenSemi;
+                            context.DrawRectangle(ThemeManager.BackgroundBrush, pen, bounds, 6, 6);
+                            textLayout.Draw(context, new Point(bounds.X + 2, bounds.Y - 1.5));
                         }
                     }
                 }
@@ -426,6 +423,7 @@ namespace OpenUtau.App.Controls {
     static class PhonemeViewport {
         /// <summary>Half-width of the DiffSinger timing-stick grab corridor (px each side).</summary>
         public const double StickGrabHalfWidth = 5;
+        public static double LabelInset(double barWidth) => Math.Min(StickGrabHalfWidth, barWidth / 4);
         /// <summary>
         /// Alias of the previous phoneme stops this many px before the next stick center,
         /// so exactly 1px left of the stick line can show the resize cursor / be grabbed

@@ -34,7 +34,7 @@ namespace OpenUtau.Core.Voicevox {
         public static VoicevoxConfig Load(USinger singer) {
             try {
                 var response = VoicevoxClient.Inst.SendRequest(new VoicevoxURL() { method = "GET", path = "/engine_manifest" });
-                var jObj = JObject.Parse(response.Item1);
+                var jObj = JObject.Parse(response);
                 if (jObj.ContainsKey("detail")) {
                     var errorMessage = $"Response was incorrect. : {jObj}";
                     Log.Error(errorMessage);
@@ -58,7 +58,7 @@ namespace OpenUtau.Core.Voicevox {
             try {
 
                 var response = VoicevoxClient.Inst.SendRequest(new VoicevoxURL() { method = "GET", path = "/singers" });
-                var jObj = JObject.Parse(response.Item1);
+                var jObj = JObject.Parse(response);
                 if (jObj.ContainsKey("detail")) {
                     var errorMessage = $"Response was incorrect. : {jObj}";
                     Log.Error(errorMessage);
@@ -106,7 +106,7 @@ namespace OpenUtau.Core.Voicevox {
             if (voicevoxConfig.style_infos == null) {
                 var queryurl = new VoicevoxURL() { method = "GET", path = "/singer_info", query = new Dictionary<string, string> { { "speaker_uuid", voicevoxConfig.speaker_uuid } } };
                 var response = VoicevoxClient.Inst.SendRequest(queryurl);
-                var jObj = JObject.Parse(response.Item1);
+                var jObj = JObject.Parse(response);
                 if (jObj.ContainsKey("detail")) {
                     Log.Error($"Response was incorrect. : {jObj}");
                 } else {

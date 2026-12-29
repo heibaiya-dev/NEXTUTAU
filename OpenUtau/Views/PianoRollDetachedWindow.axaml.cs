@@ -16,6 +16,10 @@ namespace OpenUtau.App.Views {
         private bool tikTokMode;
         private bool skipSaveSize;
         private bool inTikTokResizeLock;
+        private Size portraitSize;
+        private Size previousClientSize;
+        private PixelPoint previousPosition;
+        private WindowState previousWindowState;
         private WindowNotificationManager notificationManager;
         internal bool IsTracked { get; private set; }
         bool restoreTips;
@@ -81,43 +85,57 @@ namespace OpenUtau.App.Views {
         }
 
         public void SetTikTokMode(bool enable) {
+            if (tikTokMode == enable) return;
             tikTokMode = enable;
             skipSaveSize = enable;
             if (enable) {
-                inTikTokResizeLock = true;
-                Width = 640;
-                Height = 1138;
-                inTikTokResizeLock = false;
+                previousWindowState = WindowState;
+                previousPosition = Position;
+                WindowState = WindowState.Normal;
+                previousClientSize = ClientSize;
+                var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+                double height = 640 / TikTokAspectRatio;
+                if (screen != null) {
+                    var area = screen.WorkingArea;
+                    double scale = screen.Scaling;
+                    double frame = Math.Max(0, (FrameSize?.Height ?? ClientSize.Height) - ClientSize.Height);
+                    height = Math.Min(height, Math.Max(MinWidth / TikTokAspectRatio, area.Height / scale - frame));
+                    int right = area.Right - (int)Math.Ceiling(height * TikTokAspectRatio * scale);
+                    int bottom = area.Bottom - (int)Math.Ceiling((height + frame) * scale);
+                    Position = new PixelPoint(Math.Clamp(Position.X, area.X, Math.Max(area.X, right)),
+                        Math.Clamp(Position.Y, area.Y, Math.Max(area.Y, bottom)));
+                }
+                portraitSize = new Size(height * TikTokAspectRatio, height);
+                Width = portraitSize.Width;
+                Height = portraitSize.Height;
                 Resized += OnTikTokResized;
             } else {
                 Resized -= OnTikTokResized;
-                var ws = Preferences.Default.PianorollWindowSize;
-                inTikTokResizeLock = true;
-                Width = ws.Width;
-                Height = ws.Height;
-                if (ws.TryGetPosition(out int x, out int y)) {
-                    Position = new PixelPoint(x, y);
-                }
-                WindowState = (WindowState)ws.State;
-                inTikTokResizeLock = false;
+                WindowState = WindowState.Normal;
+                Width = previousClientSize.Width;
+                Height = previousClientSize.Height;
+                Position = previousPosition;
+                WindowState = previousWindowState;
             }
         }
 
         private void OnTikTokResized(object? sender, WindowResizedEventArgs e) {
-            if (!tikTokMode || inTikTokResizeLock) return;
+            if (!tikTokMode || inTikTokResizeLock || WindowState != WindowState.Normal) return;
             var cs = e.ClientSize;
-            double w = cs.Width;
-            double h = cs.Height;
-            double targetH = w / TikTokAspectRatio;
-            double targetW = h * TikTokAspectRatio;
-            if (Math.Abs(h - targetH) > Math.Abs(w - targetW)) {
-                w = targetW;
-            } else {
-                h = targetH;
+            if (cs.Width <= 0 || cs.Height <= 0) return;
+            if (Math.Abs(cs.Width - cs.Height * TikTokAspectRatio) <= 1) {
+                portraitSize = cs;
+                return;
             }
-            if (Math.Abs(w - cs.Width) > 0.5 || Math.Abs(h - cs.Height) > 0.5) {
-                inTikTokResizeLock = true;
-                ClientSize = new Avalonia.Size(w, h);
+            bool resizingWidth = Math.Abs(cs.Width - portraitSize.Width) >
+                Math.Abs(cs.Height - portraitSize.Height) * TikTokAspectRatio;
+            double width = Math.Max(MinWidth, resizingWidth ? cs.Width : cs.Height * TikTokAspectRatio);
+            portraitSize = new Size(width, width / TikTokAspectRatio);
+            inTikTokResizeLock = true;
+            try {
+                Width = portraitSize.Width;
+                Height = portraitSize.Height;
+            } finally {
                 inTikTokResizeLock = false;
             }
         }

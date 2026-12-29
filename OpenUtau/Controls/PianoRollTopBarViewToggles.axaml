@@ -3,9 +3,10 @@
              xmlns:c="clr-namespace:OpenUtau.App.Controls"
              x:Class="OpenUtau.App.Controls.PianoRollTopBarViewToggles">
   <StackPanel Orientation="Horizontal" Spacing="0" VerticalAlignment="Center">
-    <c:PianoRollMainViewToggles LayoutOrientation="Horizontal" ShowPitchOverwriteToggle="False"/>
+    <c:PianoRollMainViewToggles LayoutOrientation="Horizontal" ShowPitchOverwriteToggle="False"
+                                ShowDiffSingerToolbar="{Binding IsDiffSingerTrack}"/>
     <Border Width="1" Height="20" Margin="4,0" VerticalAlignment="Center"
-            Background="{DynamicResource TickLineBrushLow}"/>
-    <c:PianoRollDiffSingerQualityToggles LayoutOrientation="Horizontal"/>
+            Background="{DynamicResource TickLineBrushLow}" IsVisible="{Binding IsDiffSingerTrack}"/>
+    <c:PianoRollDiffSingerQualityToggles LayoutOrientation="Horizontal" IsVisible="{Binding IsDiffSingerTrack}"/>
   </StackPanel>
 </UserControl>

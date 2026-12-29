@@ -115,8 +115,16 @@ namespace OpenUtau.Core.Ustx {
                 ErrorException ??= new Exception("Singer is not loaded.");
                 return;
             }
+            // Keep the saved alias editable and resettable even when the current bank
+            // needs a different token. DiffSinger's dummy OTO accepts any string.
+            string alias = phoneme;
+            if (voice is DiffSinger.DiffSingerSinger ds && phoneme != rawPhoneme &&
+                    !string.IsNullOrEmpty(phoneme) && !string.IsNullOrEmpty(rawPhoneme) &&
+                    note.phonemeOverrides.Any(o => o.index == index && o.phoneme == phoneme)) {
+                alias = ds.ResolvePhonemeOverride(phoneme, rawPhoneme);
+            }
             // Load oto.
-            if (voice.TryGetOto(phoneme, out var oto)) {
+            if (voice.TryGetOto(alias, out var oto)) {
                 this.oto = oto;
                 Error = false;
                 phonemeMapped = oto.Alias;

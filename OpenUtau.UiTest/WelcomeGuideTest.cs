@@ -60,15 +60,22 @@ namespace OpenUtau.UiTest {
                 HeadlessUi.SaveScreenshot(guide, "Welcome-3-Pitch");
                 Click(guide, "NextButton");
                 Assert.Equal(3, guide.CurrentPage);
+                var picker = Assert.IsType<NextUtau.PerformanceUI.PerformancePicker>(guide.FindControl<Border>("PerformanceHost")!.Child);
+                picker.Level = 4;
+                HeadlessUi.Flush();
+                Assert.False(picker.RequestRoot);
+                HeadlessUi.SaveScreenshot(guide, "Welcome-4-Performance");
+                Click(guide, "SkipButton");
+                Assert.Equal(4, guide.CurrentPage);
                 Assert.Null(guide.FindControl<Button>("PlatformLink"));
                 Assert.Null(guide.FindControl<Button>("AuthorizeButton"));
                 Assert.Null(guide.FindControl<StackPanel>("Registration"));
                 Assert.Null(guide.FindControl<Control>("YegouSetup"));
                 var services = guide.FindControl<ComboBox>("ServiceBox")!.ItemsSource?.Cast<object>().Select(item => item.ToString()) ?? [];
                 Assert.DoesNotContain(services, item => item?.Contains("野狗 API") == true);
-                HeadlessUi.SaveScreenshot(guide, "Welcome-4-Setup");
+                HeadlessUi.SaveScreenshot(guide, "Welcome-5-Setup");
                 Click(guide, "SkipButton");
-                Assert.Equal(4, guide.CurrentPage);
+                Assert.Equal(5, guide.CurrentPage);
                 Click(guide, "SkipButton");
                 Assert.Same(project, DocManager.Inst.Project);
                 Assert.Equal(revision, DocManager.Inst.Revision);
@@ -95,6 +102,9 @@ namespace OpenUtau.UiTest {
                 Click(guide, "BackButton");
                 Assert.Equal(0, guide.CurrentPage);
                 Click(guide, "SkipButton");
+                Assert.True(guide.FindControl<StackPanel>("PerformanceStep")!.IsEffectivelyVisible);
+                Click(guide, "SkipButton");
+                Assert.True(guide.FindControl<StackPanel>("Setup")!.IsEffectivelyVisible);
                 Click(guide, "SkipButton");
                 Assert.True(guide.FindControl<StackPanel>("ResourcesPage")!.IsEffectivelyVisible);
                 Click(guide, "SkipButton");
@@ -215,6 +225,53 @@ namespace OpenUtau.UiTest {
                 Assert.Empty(guide.GetVisualDescendants().OfType<TextBlock>()
                     .Where(text => text.Text?.Contains("野狗 API") == true));
             } finally { if (guide.IsVisible) guide.Close(); }
+        });
+
+        [Fact]
+        public void PerformanceScheduleButtonPreviewsAndCommitsOnlyOnApply() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var prefs = Preferences.Default;
+            var previous = (prefs.Language, prefs.ReduceAnimations);
+            int level = Core.DiffSinger.PerformanceProfile.Level;
+            prefs.Language = "zh-CN";
+            prefs.ReduceAnimations = true;
+            var host = new MainWindow { Width = 1100, Height = 700 };
+            try {
+                host.Show();
+                HeadlessUi.Flush();
+                var caption = host.FindControl<TextBlock>("ScheduleLevel")!;
+                string? original = caption.Text;
+                Assert.Equal("性能调度", host.FindControl<TextBlock>("ScheduleTitle")!.Text);
+                Click(host, "PerformanceScheduleButton");
+                var preview = Assert.Single(host.OwnedWindows.OfType<PerformancePickerDialog>());
+                var picker = preview.FindControl<NextUtau.PerformanceUI.PerformancePicker>("Picker")!;
+                Assert.Equal(level, picker.Level);
+                picker.Level = 4;
+                Assert.False(picker.RequestRoot);
+                Assert.Equal(original, caption.Text);
+                WaitFor(() => picker.Bounds.Width > 270);
+                if (OperatingSystem.IsWindows()) {
+                    var permission = Assert.Single(picker.GetVisualDescendants().OfType<CheckBox>());
+                    Assert.True(permission.Bounds.Width > 120, "The permission label must not be clipped by the app theme");
+                }
+                Assert.Contains(picker.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "狂暴");
+                HeadlessUi.SaveScreenshot(preview, "Performance-AstraBoost");
+                Click(preview, "CancelButton");
+                Assert.Equal(level, Core.DiffSinger.PerformanceProfile.Level);
+                Click(host, "PerformanceScheduleButton");
+                var dialog = Assert.Single(host.OwnedWindows.OfType<PerformancePickerDialog>());
+                var selection = dialog.FindControl<NextUtau.PerformanceUI.PerformancePicker>("Picker")!;
+                Assert.Equal(level, selection.Level);
+                selection.Level = level == 4 ? 0 : 4;
+                Click(dialog, "ApplyButton");
+                Assert.Equal(selection.Level, Core.DiffSinger.PerformanceProfile.Level);
+                Assert.Equal(level == 4 ? "节能" : "AstraBoost", caption.Text);
+                HeadlessUi.SaveScreenshot(host, "Performance-Button");
+            } finally {
+                host.Close();
+                (prefs.Language, prefs.ReduceAnimations) = previous;
+                Core.DiffSinger.PerformanceProfile.Apply(level);
+            }
         });
 
         [Fact]

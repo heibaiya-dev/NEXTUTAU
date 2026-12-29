@@ -1550,7 +1550,23 @@ namespace OpenUtau.App.Views {
         }
     }
 
-    class PhonemeMoveState : NoteEditState {
+    abstract class PhonemeTimingDragState : NoteEditState {
+        private int lastDelta;
+        private bool dragging;
+
+        protected PhonemeTimingDragState(Control control, PianoRollViewModel vm, IValueTip tip) : base(control, vm, tip) { }
+
+        protected bool TryGetDelta(Point point, out int delta) {
+            var notes = vm.NotesViewModel;
+            delta = notes.PointToTick(point) - notes.PointToTick(startPoint);
+            if (delta == lastDelta || (!dragging && Math.Abs(point.X - startPoint.X) < 2)) return false;
+            dragging = true;
+            lastDelta = delta;
+            return true;
+        }
+    }
+
+    class PhonemeMoveState : PhonemeTimingDragState {
         public readonly UNote leadingNote;
         public readonly UPhoneme phoneme;
         public readonly int index;
@@ -1570,15 +1586,13 @@ namespace OpenUtau.App.Views {
         }
         public override void Begin(IPointer pointer, Point point) {
             base.Begin(pointer, point);
-            startOffset = leadingNote.GetPhonemeOverride(index).offset ?? 0;
+            startOffset = leadingNote.phonemeOverrides.Find(o => o.index == index)?.offset ?? 0;
         }
         public override void Update(IPointer pointer, Point point) {
             var notesVm = vm.NotesViewModel;
-            int partPos = notesVm.Part?.position ?? 0;
-            int offset = startOffset + notesVm.PointToTick(point) - notesVm.PointToTick(startPoint);
-            if (notesVm.Part == null) {
-                return;
-            }
+            if (notesVm.Part == null || !TryGetDelta(point, out int delta)) return;
+            int partPos = notesVm.Part.position;
+            int offset = startOffset + delta;
             DocManager.Inst.ExecuteCmd(new PhonemeOffsetCommand(
                 notesVm.Part, leadingNote, index, offset));
             var project = notesVm.Project;
@@ -1590,7 +1604,7 @@ namespace OpenUtau.App.Views {
     /// <summary>
     /// DiffSinger: Shift+drag moves every non-vowel phoneme on all selected notes by the same tick delta.
     /// </summary>
-    class PhonemeBatchConsonantMoveState : NoteEditState {
+    class PhonemeBatchConsonantMoveState : PhonemeTimingDragState {
         readonly List<(UNote leading, UPhoneme phoneme, int index, int startOffset)> targets = new();
         protected override string? commandNameKey => "command.phoneme.edit";
 
@@ -1609,16 +1623,15 @@ namespace OpenUtau.App.Views {
             base.Begin(pointer, point);
             for (int i = 0; i < targets.Count; i++) {
                 var t = targets[i];
-                targets[i] = (t.leading, t.phoneme, t.index, t.leading.GetPhonemeOverride(t.index).offset ?? 0);
+                targets[i] = (t.leading, t.phoneme, t.index, t.leading.phonemeOverrides.Find(o => o.index == t.index)?.offset ?? 0);
             }
         }
 
         public override void Update(IPointer pointer, Point point) {
             var notesVm = vm.NotesViewModel;
-            if (notesVm.Part == null || targets.Count == 0) {
+            if (notesVm.Part == null || targets.Count == 0 || !TryGetDelta(point, out int delta)) {
                 return;
             }
-            int delta = notesVm.PointToTick(point) - notesVm.PointToTick(startPoint);
             int partPos = notesVm.Part.position;
             var project = notesVm.Project;
             double tipMs = 0;
@@ -1819,7 +1832,7 @@ namespace OpenUtau.App.Views {
             IValueTip valueTip) : base(control, vm, valueTip) { }
         public override void Update(IPointer pointer, Point point) {
             var notesVm = vm.NotesViewModel;
-            var hitInfo = notesVm.HitTest.HitTestPhoneme(point);
+            var hitInfo = notesVm.HitTest.HitTestPhoneme(point, out var aliasHitInfo);
             if (hitInfo.hit && notesVm.Part != null) {
                 var phoneme = hitInfo.phoneme;
                 var parent = phoneme.Parent;
@@ -1845,7 +1858,6 @@ namespace OpenUtau.App.Views {
                 }
                 return;
             }
-            var aliasHitInfo = notesVm.HitTest.HitTestAlias(point);
             if (aliasHitInfo.hit) {
                 var phoneme = aliasHitInfo.phoneme;
                 if (phoneme.rawPhoneme != phoneme.phoneme && notesVm.Part != null) {

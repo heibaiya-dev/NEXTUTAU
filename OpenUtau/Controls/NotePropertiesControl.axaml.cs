@@ -149,16 +149,18 @@ foreach (var box in this.GetLogicalDescendants().OfType<TextBox>()) {
 
         void SliderPointerPressed(object? sender, PointerPressedEventArgs args) {
             Log.Debug("Slider pressed");
-            if (sender is Control control) {
-                var point = args.GetCurrentPoint(control);
-                if (point.Properties.IsLeftButtonPressed) {
+            if (sender is Slider slider) {
+                var point = args.GetCurrentPoint(slider);
+                bool zero = ParameterSliderGesture.TryZero(slider, args);
+                if (!zero && point.Properties.IsLeftButtonPressed) {
                     DocManager.Inst.StartUndoGroup("command.property.edit");
                     NotePropertiesViewModel.PanelControlPressed = true;
-                } else if (point.Properties.IsRightButtonPressed) {
-                    if (control.Tag is string tag && !string.IsNullOrEmpty(tag)) {
-                        DocManager.Inst.StartUndoGroup("command.property.reset");
-                        NotePropertiesViewModel.PanelControlPressed = true;
-                        ViewModel.SetNoteParams(tag, null);
+                } else if ((zero || point.Properties.IsRightButtonPressed) && slider.Tag is string { Length: > 0 } tag) {
+                    DocManager.Inst.StartUndoGroup("command.property.reset");
+                    NotePropertiesViewModel.PanelControlPressed = true;
+                    try {
+                        ViewModel.SetNoteParams(tag, zero ? 0f : null);
+                    } finally {
                         NotePropertiesViewModel.PanelControlPressed = false;
                         DocManager.Inst.EndUndoGroup();
                     }

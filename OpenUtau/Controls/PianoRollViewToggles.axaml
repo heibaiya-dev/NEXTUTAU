@@ -74,9 +74,13 @@
                     VerticalScrollBarVisibility="Hidden"
                     AllowAutoHide="False"
                     ClipToBounds="True">
-        <c:PianoRollMainViewToggles LayoutOrientation="Vertical"
+        <c:PianoRollMainViewToggles Name="MainToggles" LayoutOrientation="Vertical"
                                     ShowDiffSingerToolbar="{Binding IsDiffSingerTrack}"/>
       </ScrollViewer>
+      <!-- 靠近 Live 的调节入口独立于滚动内容，不扩宽整个工具栏。 -->
+      <Canvas Name="LiveAnchor" ClipToBounds="False" IsVisible="{Binding NotesViewModel.ClassicLivePitchEnabled}">
+        <c:LivePitchSettingsButton Name="SideLiveSettings" Classes="compact"/>
+      </Canvas>
       <ScrollBar x:Name="MainTogglesVScroll" Classes="sideToolbarOverlay"
                  HorizontalAlignment="Right" VerticalAlignment="Stretch"
                  Width="10" Margin="0,0,0,0" ZIndex="1000"

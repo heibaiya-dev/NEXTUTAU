@@ -139,7 +139,8 @@ namespace OpenUtau.App.Controls {
             unbinds.Add(this.Bind(WidthProperty, canvas.GetObservable(PartsCanvas.TickWidthProperty).Select(tickWidth => tickWidth * part.Duration)));
             unbinds.Add(this.Bind(HeightProperty, canvas.GetObservable(PartsCanvas.TrackHeightProperty)));
             unbinds.Add(this.Bind(OffsetProperty, canvas.WhenAnyValue(x => x.TickOffset, x => x.TrackOffset,
-                (tick, track) => new Point(-tick * TickWidth, -track * TrackHeight))));
+                x => x.TickWidth, x => x.TrackHeight,
+                (tick, track, width, height) => new Point(-tick * width, -track * height))));
             unbinds.Add(this.Bind(ViewWidthProperty, canvas.WhenAnyValue(x => x.Bounds).Select(bounds => bounds.Width)));
             unbinds.Add(this.Bind(TickOffsetProperty, canvas.WhenAnyValue(x => x.TickOffset).Select(tickOffset => tickOffset)));
 
@@ -164,6 +165,9 @@ namespace OpenUtau.App.Controls {
                 change.Property == TrackHeightProperty ||
                 change.Property == TickWidthProperty) {
                 SetPosition();
+            }
+            if (change.Property == ZIndexProperty) {
+                partsCanvas?.InvalidateDrawOrder();
             }
             if (change.Property == SelectedProperty) {
                 // Selected parts are drawn on top, and take the pointer first.

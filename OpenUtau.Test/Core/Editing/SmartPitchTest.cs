@@ -38,8 +38,8 @@ namespace OpenUtau.Test.Core.Editing {
                 Assert.Equal(0, strong.SampleDeviation(n.position));
                 Assert.Equal(0, strong.SampleDeviation(n.End - 1));
             }
-            Assert.InRange(Attack(natural, 480), 16, 30);
-            Assert.InRange(natural.PeakCents, 26, 60);
+            Assert.InRange(Attack(natural, 480), 24, 34);
+            Assert.InRange(natural.PeakCents, 62, 90);
             Assert.True(natural.PointCount < 180);
             Assert.Equal(0, job.WithSettings(new SmartPitchSettings(Expression: 0)).Generate().GeneratedNotes);
             Assert.Empty(part.curves);
@@ -49,12 +49,13 @@ namespace OpenUtau.Test.Core.Editing {
         public void SamePitchExtensionDoesNotRearticulate() {
             var (project, part) = Phrase();
             var notes = part.notes.ToArray();
-            var settings = SmartPitchSettings.Natural with { Seed = 42 };
+            // 这里只比较换字动作，跨延音持续的振荡本身不能被误算成再次咬字。
+            var settings = SmartPitchSettings.Natural with { Seed = 42, VibratoStart = 100 };
             int Attack() {
                 var pitch = SmartPitch.Prepare(project, part, notes, settings).Generate();
                 return Enumerable.Range(480, 45).Max(x => Math.Abs(pitch.SampleDeviation(x)));
             }
-            Assert.InRange(Attack(), 14, 25);
+            Assert.InRange(Attack(), 24, 34);
             notes[1].lyric = "+~";
             Assert.InRange(Attack(), 0, 2);
         }
@@ -83,8 +84,66 @@ namespace OpenUtau.Test.Core.Editing {
             Assert.True(Remaining(natural, center + 15) < Remaining(slow, center + 15));
             Assert.True(Remaining(fast, center - 15) > Remaining(natural, center - 15));
             Assert.Equal(0, natural.SampleDeviation(center));
-            for (int tick = center + 40; tick <= center + 95; tick += 5)
+            // 交界后先沿运动方向回弹，再在起颤前收稳。速度滑杆不可只加深峰值。
+            Assert.InRange(Remaining(natural, center + 45), -65, -14);
+            for (int tick = center + 125; tick <= center + 165; tick += 5)
                 Assert.InRange(Remaining(natural, tick), -4, 4);
+        }
+
+        [Theory]
+        [InlineData(-7)]
+        [InlineData(7)]
+        public void SlowSlideExtendsBeyondTheNativeBendWithoutReversing(int interval) {
+            var (project, part) = Phrase();
+            var notes = part.notes.ToArray();
+            var right = notes[^1];
+            right.tone = 60 + interval;
+            right.pitch.data[0].Y = -10 * interval;
+            right.PositionMs = project.timeAxis.TickPosToMsPos(right.position);
+            var settings = new SmartPitchSettings(Transition: -100, Seed: 42);
+            var job = SmartPitch.Prepare(project, part, notes, settings);
+            var slow = job.Generate();
+            var medium = job.WithSettings(settings with { Transition = -55 }).Generate();
+            int sign = Math.Sign(interval);
+            Assert.True(sign * slow.SampleDeviation(right.position - 50) > 5);
+            Assert.True(sign * slow.SampleDeviation(right.position + 50) < -5);
+            Assert.True(sign * (slow.SampleDeviation(right.position - 50) - medium.SampleDeviation(right.position - 50)) > 5);
+            double previous = double.NegativeInfinity;
+            for (int tick = right.position - 70; tick <= right.position + 70; tick += 5) {
+                double actual = sign * (right.pitch.Sample(project, part, right, tick)!.Value + slow.SampleDeviation(tick));
+                Assert.True(actual >= previous - 2, $"Reversed at {tick}: {previous} -> {actual}");
+                previous = actual;
+            }
+        }
+
+        [Fact]
+        public void SameVowelAcrossExtendersKeepsOneVibratoAndHonorsManualEdits() {
+            var (project, part) = Phrase();
+            var settings = new SmartPitchSettings(Seed: 91, Vibrato1: 100, Vibrato2: 100);
+            var dry = settings with { Vibrato1 = -100, Vibrato2 = -100 };
+            part.notes.Clear();
+            part.notes.Add(project.CreateNote(62, 0, 1920));
+            var whole = SmartPitch.Prepare(project, part, part.notes.ToArray(), settings).Generate();
+            part.notes.Clear();
+            for (int i = 0; i < 6; i++) {
+                var n = project.CreateNote(62, i * 320, 320);
+                n.lyric = i == 0 ? "a" : "+~";
+                part.notes.Add(n);
+            }
+            var notes = part.notes.ToArray();
+            var job = SmartPitch.Prepare(project, part, notes, settings);
+            var joined = job.Generate();
+            var flat = job.WithSettings(dry).Generate();
+            Assert.Contains(Enumerable.Range(1050, 500), t => Math.Abs(joined.SampleDeviation(t) - flat.SampleDeviation(t)) > 15);
+            foreach (var n in notes.Skip(1))
+                Assert.Equal(joined.SampleDeviation(n.position - 1), joined.SampleDeviation(n.position));
+            for (int t = 0; t < 1920; t += 5)
+                Assert.InRange(Math.Abs(whole.SampleDeviation(t) - joined.SampleDeviation(t)), 0, 3);
+            notes[4].vibrato.length = 35;
+            var manual = SmartPitch.Prepare(project, part, notes, settings).Generate();
+            Assert.Equal(flat.Curve!.ys, manual.Curve!.ys);
+            var partial = SmartPitch.Prepare(project, part, notes[..2], settings);
+            Assert.Equal(partial.Generate().Curve!.ys, partial.WithSettings(dry).Generate().Curve!.ys);
         }
 
         [Fact]
@@ -225,16 +284,16 @@ namespace OpenUtau.Test.Core.Editing {
                 int boundary = notes[i].position;
                 Assert.Equal(pitch.SampleDeviation(boundary - 1), pitch.SampleDeviation(boundary));
             }
-            Assert.InRange(pitch.PeakCents, 30, 50);
+            Assert.InRange(pitch.PeakCents, 105, 145);
             // 保留起句和收尾，不在每个字上反复下探。排除起句、收尾后只允许一次重音下探。
             int previous = 0, dips = 0;
             for (int t = notes[1].position; t < notes[^1].position; t++) {
                 int value = pitch.SampleDeviation(t);
-                Assert.InRange(value, -15, 8);
-                if (previous >= -2 && value < -2) dips++;
+                Assert.InRange(value, -60, 26);
+                if (previous >= -20 && value < -20) dips++;
                 previous = value;
             }
-            Assert.InRange(dips, 0, 1);
+            Assert.Equal(1, dips);
             Assert.Empty(part.curves);
         }
 
@@ -252,12 +311,23 @@ namespace OpenUtau.Test.Core.Editing {
                 return Enumerable.Range(start, end - start)
                     .Max(tick => Math.Abs(wet.SampleDeviation(tick) - dry.SampleDeviation(tick)));
             }
+            note.duration = 120;
+            Assert.Equal(0, Difference(0, 120));
+            note.duration = 480;
+            Assert.InRange(Difference(150, 420), 68, 84);
+            // 同一音符在 174 BPM 只有 345 ms，仍应容纳完整的颤音。
+            project.tempos[0].bpm = 174;
+            project.timeAxis.BuildSegments(project);
+            Assert.InRange(Difference(0, 110), 0, 2);
+            Assert.InRange(Difference(160, 420), 55, 84);
+            Assert.InRange(Difference(460, 480), 0, 2);
+            settings = settings with { VibratoPeriod = 240, VibratoStart = 50 };
             Assert.Equal(0, Difference(0, 480));
             project.tempos[0].bpm = 60;
             project.timeAxis.BuildSegments(project);
-            Assert.InRange(Difference(0, 180), 0, 2);
-            Assert.InRange(Difference(230, 400), 15, 25);
-            Assert.InRange(Difference(440, 480), 0, 2);
+            Assert.InRange(Difference(0, 225), 0, 2);
+            Assert.InRange(Difference(250, 455), 55, 84);
+            Assert.InRange(Difference(474, 480), 0, 2);
             note.vibrato.length = 35;
             Assert.Equal(0, Difference(0, 480));
         }

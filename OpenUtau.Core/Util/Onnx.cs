@@ -202,6 +202,39 @@ namespace OpenUtau.Core {
             return webGpuReady;
         }
 
+        private const string DiffSingerAuto = "Auto (DiffSinger)";
+        private static readonly Lazy<OrtEpDevice?> autoDevice = new(FindAutoDevice);
+
+        /// <summary>只自动选择内存充足的独显；未知、共享显存和虚拟适配器都保留 CPU 路径。</summary>
+        private static OrtEpDevice? FindAutoDevice() {
+            foreach (var device in devices.Values) {
+                var info = device.HardwareDevice.Metadata.Entries;
+                if (info.TryGetValue("Discrete", out var discrete) && discrete == "1" &&
+                    info.TryGetValue("DxgiVideoMemory", out var memory) &&
+                    memory.EndsWith(" MB", StringComparison.OrdinalIgnoreCase) &&
+                    int.TryParse(memory.AsSpan(0, memory.Length - 3), out int mb) && mb >= 4000) {
+                    return device;
+                }
+            }
+            return null;
+        }
+
+        // 自动模式只给 DiffSinger 选择设备，不改变分析器、其它渲染器或手选 CPU 的行为。
+        private static OrtEpDevice? AutoDiffSingerDevice =>
+            getRunner() == DiffSingerAuto ? autoDevice.Value : null;
+
+        internal static bool HasAutoDiffSingerGpu => AutoDiffSingerDevice != null;
+
+        // 只标记实际创建成功的 NVIDIA 会话。偏好可能已改变，GPU 建图也可能已回退到 CPU。
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<InferenceSession, object> nvidiaSessions = new();
+        internal static bool UsesNvidia(InferenceSession session) => nvidiaSessions.TryGetValue(session, out _);
+
+        internal static bool IsNvidiaDevice(uint vendorId, string? vendor) => vendorId == 0x10DE ||
+            (vendorId == 0 && vendor?.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) == true);
+
+        static bool IsNvidiaDevice(OrtEpDevice device) =>
+            IsNvidiaDevice(device.HardwareDevice.VendorId, device.HardwareDevice.Vendor);
+
         public static List<string> getRunnerOptions() {
             if (OS.IsWindows()) {
 #if ONNXRUNTIME_CUDA
@@ -210,8 +243,9 @@ namespace OpenUtau.Core {
                     : new List<string> { "CPU" };
 #else
                 return new List<string> {
-                "CPU",
-                "DirectML"
+                    DiffSingerAuto,
+                    "CPU",
+                    "DirectML"
                 };
 #endif
             } else if (OS.IsMacOS()) {
@@ -306,7 +340,7 @@ namespace OpenUtau.Core {
 
         /// <summary>Whether a session created now runs on CPU, and so allows concurrent inference calls.</summary>
         public static bool IsCpuRunner() {
-            return getRunner() == "CPU";
+            return getRunner() is "CPU" or DiffSingerAuto;
         }
 
         /// <summary>
@@ -314,14 +348,15 @@ namespace OpenUtau.Core {
         /// any non-CPU runner (DirectML / WebGPU / CUDA / NNAPI), or leftover accelerator
         /// sessions after the preference was switched back to CPU.
         /// Callers that optionally skip a global lock on pure CPU should consult this.
-        /// DiffSinger currently always takes its LifecycleLock; this API is the shared
-        /// source of truth for “is an accelerator session possibly live?”.
+        /// A true result also excludes the concurrent CPU-only DiffSinger run path.
         /// </summary>
         public static bool NeedsProcessWideInferenceGate() {
-            if (!IsCpuRunner()) {
-                return true;
-            }
-            return dmlInUse || webGpuInUse;
+            if (dmlInUse || webGpuInUse) return true;
+            return getRunner() switch {
+                "CPU" => false,
+                DiffSingerAuto => autoDevice.Value != null,
+                _ => true,
+            };
         }
 
         /// <summary>Serializes DirectML session creation, inference and disposal. The Windows
@@ -355,30 +390,24 @@ namespace OpenUtau.Core {
 
         private static readonly DmlScope NoDmlScope = new DmlScope(false);
 
-        /// <summary>Set when DirectML is or was in use in this process. Sessions are cached and
-        /// stay on DirectML even after the preference moves to CPU, so the lock has to stay
-        /// engaged for them; a process that never used DirectML keeps the no-op scope.</summary>
+        // 更换偏好后已缓存的会话仍可能用旧设备。WebGPU 跨会话并发 Run 同样不安全
+        // (microsoft/onnxruntime#32561)，所有参与作用域的加速后端共用同一把锁。
         private static volatile bool dmlInUse;
-
-        /// <summary>Set when a WebGPU session has been created in this process. Concurrent
-        /// <c>Run</c> across WebGPU sessions is unsafe (microsoft/onnxruntime#32561). Unlike
-        /// DirectML, <see cref="EnterDmlScope"/> does not cover WebGPU — callers that skip a
-        /// global lock on CPU must still honor <see cref="NeedsProcessWideInferenceGate"/>.</summary>
         private static volatile bool webGpuInUse;
 
-        /// <summary>Takes <see cref="DmlLock"/> while DirectML session creation, Run or disposal
-        /// can happen, which is while the DirectML runner is selected or once a DirectML session
-        /// exists. DirectML session creation, Run and disposal must stay inside it.
-        /// This deliberately does not cover the WebGPU runner: its reported failure mode is
-        /// concurrent Run across sessions (microsoft/onnxruntime#32561), which needs a lock over
-        /// every GPU session in the process rather than one provider's lock.</summary>
-        public static IDisposable EnterDmlScope() {
-            // Lock first, then re-check the runner: a CPU->DirectML switch can land while this
-            // thread is waiting on the lock, and a scope handed out as a no-op cannot be upgraded
-            // afterwards, which would leave the following DirectML work outside the lock.
-            System.Threading.Monitor.Enter(DmlLock);
+        /// <summary>串行保护加速器的建图、推理和释放。纯 CPU 进程在检查后立即放行。</summary>
+        public static IDisposable EnterDmlScope() => EnterDmlScope(default);
+
+        internal static IDisposable EnterDmlScope(System.Threading.CancellationToken token) {
+            // 等待中的旧预渲染应及时释放歌手读租约；取得设备锁后再复查后端。
+            if (token.CanBeCanceled) {
+                token.ThrowIfCancellationRequested();
+                while (!System.Threading.Monitor.TryEnter(DmlLock, 25)) token.ThrowIfCancellationRequested();
+            } else {
+                System.Threading.Monitor.Enter(DmlLock);
+            }
             try {
-                if (!IsDmlRunner() && !dmlInUse) {
+                if (!NeedsProcessWideInferenceGate()) {
                     System.Threading.Monitor.Exit(DmlLock);
                     return NoDmlScope;
                 }
@@ -393,8 +422,9 @@ namespace OpenUtau.Core {
         /// <summary>Creates a session with the selected execution provider. A GPU provider
         /// failure falls back to CPU: the DirectML graph compiler rejects some models it cannot
         /// run, and the WebGPU EP can fail to build a pipeline for a model or a device.</summary>
-        private static InferenceSession createSession(Func<InferenceSession> withProvider, Func<InferenceSession> cpu) {
-            if (IsDmlRunner()) {
+        private static InferenceSession createSession(Func<InferenceSession> withProvider, Func<InferenceSession> cpu,
+                bool autoDirectMl = false) {
+            if (autoDirectMl || IsDmlRunner()) {
                 // Before creating: whatever later runs on that session must keep the lock even if the
                 // preference switches to CPU while the session is cached.
                 dmlInUse = true;
@@ -453,7 +483,14 @@ namespace OpenUtau.Core {
             }
         }
 
-        private static void ConfigureSession(SessionOptions options) {
+        private static void ConfigureDirectMl(SessionOptions options, OrtEpDevice device) {
+            options.EnableMemoryPattern = false;
+            options.ExecutionMode = ExecutionMode.ORT_SEQUENTIAL;
+            options.AppendExecutionProvider(OrtEnv.Instance(), [device], new Dictionary<string, string>());
+        }
+
+        /// <summary>为本次建图配置后端；仅 NVIDIA 适配器可以关联 NVML 的驱动事件。</summary>
+        private static bool ConfigureSession(SessionOptions options) {
             string runner = getRunner();
             switch (runner) {
                 case "DirectML":
@@ -463,14 +500,8 @@ namespace OpenUtau.Core {
                             Preferences.Default.OnnxGpu);
                         break;
                     }
-                    options.EnableMemoryPattern = false;
-                    options.ExecutionMode = ExecutionMode.ORT_SEQUENTIAL;
-                    options.AppendExecutionProvider(
-                        OrtEnv.Instance(),
-                        new List<OrtEpDevice> { dmlDevice },
-                        new Dictionary<string, string> { }
-                     );
-                    break;
+                    ConfigureDirectMl(options, dmlDevice);
+                    return IsNvidiaDevice(dmlDevice);
                 case "WebGPU":
                     options.AppendExecutionProvider(
                         OrtEnv.Instance(),
@@ -481,11 +512,12 @@ namespace OpenUtau.Core {
                 case "CUDA":
                     options.AppendExecutionProvider_CUDA(
                         CudaGpuDetector.ResolveDeviceId(CudaGpuDetector.GetCudaDevices(), Preferences.Default.OnnxGpu));
-                    break;
+                    return OS.IsWindows();
                 case "NNAPI":
                     options.AppendExecutionProvider_Nnapi();
                     break;
             }
+            return false;
         }
 
         /// <summary>
@@ -570,12 +602,35 @@ namespace OpenUtau.Core {
             if (runnerChoice == OnnxRunnerChoice.CPU) {
                 return new InferenceSession(modelPath);
             }
-            return CreateAcceleratorSession(() => createSession(
-                () => {
-                    using var options = getOnnxSessionOptions();
-                    return new InferenceSession(modelPath, options);
-                },
-                () => new InferenceSession(modelPath)));
+            return CreatePathSession(modelPath, null, null);
+        }
+
+        /// <summary>自动模式让短音素编码留在 CPU，扩散与声码器才使用独显；不改写设备偏好。</summary>
+        internal static InferenceSession CreateDiffSingerSession(string modelPath, Action<SessionOptions> configure,
+                bool allowAutoGpu) => CreatePathSession(modelPath, configure, allowAutoGpu ? AutoDiffSingerDevice : null);
+
+        private static InferenceSession CreatePathSession(string modelPath, Action<SessionOptions>? configure,
+                OrtEpDevice? autoGpu) {
+            InferenceSession Create(bool useProvider) {
+                using var options = new SessionOptions();
+                bool nvidia = useProvider && autoGpu == null && ConfigureSession(options);
+                configure?.Invoke(options);
+                if (useProvider && (autoGpu != null && DiffSinger.PerformanceProfile.Level >= 3 ||
+                        configure != null && DiffSinger.PerformanceProfile.Level == 4 && IsDmlRunner() && devices.Count != 0)) {
+                    // DirectML 负责大卷积；小型形状计算只用一个线程，避免与下一句的 CPU 预测争抢核心。
+                    options.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_BASIC;
+                    options.IntraOpNumThreads = 1;
+                }
+                if (useProvider && autoGpu != null) {
+                    ConfigureDirectMl(options, autoGpu);
+                    nvidia = IsNvidiaDevice(autoGpu);
+                    Log.Information("DiffSinger auto: DirectML on {Device}", describe(autoGpu));
+                }
+                var session = new InferenceSession(modelPath, options);
+                if (nvidia) nvidiaSessions.Add(session, new object());
+                return session;
+            }
+            return CreateAcceleratorSession(() => createSession(() => Create(true), () => Create(false), autoGpu != null));
         }
 
         /// <summary>
@@ -598,8 +653,9 @@ namespace OpenUtau.Core {
         }
 
         public static void VerifyInputNames(InferenceSession session, IEnumerable<NamedOnnxValue> inputs) {
-            var sessionInputNames = session.InputNames.ToHashSet();
             var givenInputNames = inputs.Select(v => v.Name).ToHashSet();
+            if (givenInputNames.Count == session.InputNames.Count && givenInputNames.IsSupersetOf(session.InputNames)) return;
+            var sessionInputNames = session.InputNames.ToHashSet();
             var missing = sessionInputNames
                 .Except(givenInputNames)
                 .OrderBy(s => s, StringComparer.InvariantCulture)

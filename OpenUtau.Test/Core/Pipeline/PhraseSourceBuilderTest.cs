@@ -176,6 +176,29 @@ namespace OpenUtau.Core.Pipeline {
         }
 
         [Fact]
+        public void SupersededBuildCannotPublishWhileNewerNotesArePending() {
+            var (project, track, part) = BuildFixture();
+            var old = PhraseSource.FromPart(project, track, part, ++part.phraseGeneration);
+            part.phraseGate.MarkPending(++part.phraseGeneration);
+            part.ApplyPhraseSourceResult(old, old.BuildPhrases());
+            Assert.Empty(part.renderPhrases);
+            Assert.False(part.WaitPhraseSource(TimeSpan.Zero));
+        }
+
+        [Fact]
+        public void FailedBuildClearsStaleAudioAndReleasesTheRenderWait() {
+            var (project, track, part) = BuildFixture();
+            DocManager.Inst.Project.parts.Add(part);
+            var source = PhraseSource.FromPart(project, track, part, ++part.phraseGeneration);
+            part.renderPhrases.AddRange(source.BuildPhrases());
+            source.PhraseGroups[0] = (0, source.Phonemes.Length + 1);
+            part.phraseGate.MarkPending(source.Generation);
+            Assert.True(builder.Push(source, part));
+            Assert.True(part.WaitPhraseSource(TimeSpan.FromSeconds(5)));
+            Assert.Empty(part.renderPhrases);
+        }
+
+        [Fact]
         public void DropsResultForDeletedPart() {
             var (project, track, part) = BuildFixture();
             long generation = ++part.phraseGeneration;
@@ -185,8 +208,7 @@ namespace OpenUtau.Core.Pipeline {
             Assert.DoesNotContain(part, DocManager.Inst.Project.parts);
             part.phraseGate.MarkPending(generation);
             builder.Push(source, part);
-            // Let the worker run and drain.
-            Thread.Sleep(1000);
+            Assert.True(part.WaitPhraseSource(TimeSpan.FromSeconds(5)));
             Assert.NotEqual(generation, part.phraseAppliedGeneration);
             Assert.Empty(part.renderPhrases);
         }

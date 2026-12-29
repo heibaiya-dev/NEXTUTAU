@@ -99,6 +99,7 @@
         <Expander Classes="workspacePanelSectionExpander" IsExpanded="True"
                   Header="{DynamicResource prefs.diffsinger.section.renderquality}">
           <StackPanel Classes="diffSingerSectionContent">
+            <TextBlock Text="{DynamicResource prefs.rendering.steps.hint}" TextWrapping="Wrap" FontSize="12" Opacity="0.75"/>
             <TextBlock Classes="prefSubgroupTitle"
                        Text="{DynamicResource prefs.rendering.diffsingersteps}"/>
             <c:WorkspacePanelComboBox Classes="workspacePanelCombo" HorizontalAlignment="Stretch"

@@ -1,0 +1,16 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="OpenUtau.App.Views.HotfixSyncDialog"
+        Title="NEXTUTAU" Width="410" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource WorkspaceCanvasBrush}">
+  <StackPanel Margin="24,20,24,22" Spacing="12">
+    <Grid ColumnDefinitions="*,Auto">
+      <TextBlock x:Name="Status" FontSize="18" FontWeight="SemiBold" Text="{DynamicResource hotfix.syncing}"/>
+      <TextBlock x:Name="Count" Grid.Column="1" Opacity="0.75" VerticalAlignment="Center"/>
+    </Grid>
+    <ProgressBar x:Name="Transfer" Height="6" Minimum="0" Background="{DynamicResource FluentControlStrokeBrush}"
+                 Foreground="{DynamicResource SelectedTrackAccentBrush}"/>
+    <TextBlock FontSize="12" Opacity="0.8" TextWrapping="Wrap" Text="{DynamicResource hotfix.background}"/>
+  </StackPanel>
+</Window>

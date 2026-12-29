@@ -1,0 +1,22 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="OpenUtau.App.Views.PerformanceLimitDialog"
+        Title="性能限制" Width="492" SizeToContent="Height" CanResize="False"
+        CanMinimize="False" CanMaximize="False" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource WorkspaceCardBrush}">
+  <StackPanel Margin="{Binding $parent[Window].WindowDecorationMargin}">
+    <StackPanel Margin="26,22,26,18" Spacing="14">
+      <TextBlock x:Name="Heading" FontSize="21" FontWeight="SemiBold" TextWrapping="Wrap"/>
+      <Border Padding="14,10" Background="{DynamicResource WorkspaceElevatedSurfaceBrush}"
+              BorderBrush="{DynamicResource FluentControlStrokeBrush}" BorderThickness="1" CornerRadius="8">
+        <TextBlock x:Name="Explanation" TextWrapping="Wrap" LineHeight="22"/>
+      </Border>
+      <TextBlock x:Name="Details" TextWrapping="Wrap" LineHeight="22"/>
+    </StackPanel>
+    <Grid Margin="26,0,26,22" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+      <Button x:Name="Allow" Click="OnAllow" MinHeight="38" CornerRadius="8" HorizontalAlignment="Stretch"
+              HorizontalContentAlignment="Center" Background="{DynamicResource FluentAccentBrush}" Foreground="White"/>
+      <Button x:Name="Decline" Click="OnDecline" Grid.Column="1" MinHeight="38" CornerRadius="8" IsCancel="True"/>
+    </Grid>
+  </StackPanel>
+</Window>
