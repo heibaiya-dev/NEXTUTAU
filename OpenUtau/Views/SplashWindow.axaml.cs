@@ -78,15 +78,6 @@ namespace OpenUtau.App.Views {
                     Report("progress.loadingsingers");
                     SingerManager.Inst.Initialize();
                     Report("progress.splash.audio");
-                    try {
-                        string? target = Updates.HotfixDevice.MarkId.Value is string id
-                            ? Convert.ToHexStringLower(Updates.ScreenMarkCodec.TargetHash(Convert.FromHexString(id))) : null;
-                        PlaybackManager.ConfigureOutputMark(Updates.HotfixDevice.Code.Value, target);
-                    } catch (Exception e) when (e is System.IO.IOException or System.IO.InvalidDataException or
-                            UnauthorizedAccessException or System.Security.SecurityException or FormatException or
-                            NotSupportedException or System.Security.Cryptography.CryptographicException) {
-                        Log.Warning("Local device identity unavailable; audio watermark disabled.");
-                    }
                     InitAudio();
                 });
                 var ready = Task.WhenAll(initialize, themeReady);

@@ -37,7 +37,7 @@
   <system:String x:Key="dialogs.about.github.nextutau">NEXTUTAU 开源仓库</system:String>
   <system:String x:Key="dialogs.about.github.upstream">GitHub 上的 OpenUtau</system:String>
   <system:String x:Key="dialogs.about.license">OpenUtau 与 OpenUtau Lunai 均为采用 MIT 许可证的免费开源软件。</system:String>
-  <system:String x:Key="watermark.notice">截图含可识别设备的独立水印。工程播放和导出音频的水印可读出应用设备码（非硬件号）。水印均在本地生成，不上传。</system:String>
+  <system:String x:Key="watermark.notice">截图中含有可识别此设备的水印。水印在本地生成，不会上传。</system:String>
   <system:String x:Key="dialogs.about.lunai.message">您正在运行 OpenUtau Lunai，这是一个旨在让 DiffSinger 更易用、更愉快的分支。经典 UTAU 音源以及 OpenUtau 已支持的其他类型音源均可照常使用。此外还包含许多尚未发布或合并到原始 OpenUtau 的上游拉取请求中的功能。</system:String>
   <system:String x:Key="dialogs.about.message">OpenUtau 致力于成为面向 UTAU 社区的开源编辑环境，提供现代化的使用体验与智能音韵支持。欢迎访问我们的 GitHub。</system:String>
   <system:String x:Key="dialogs.about.upstream.message">OpenUtau 致力于成为面向 UTAU 社区的开源编辑环境，提供现代化的使用体验与智能音韵支持。</system:String>

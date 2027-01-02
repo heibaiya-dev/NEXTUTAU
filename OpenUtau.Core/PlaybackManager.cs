@@ -210,7 +210,6 @@ namespace OpenUtau.Core {
     class PlaybackMix : ISignalSource {
         private readonly ISignalSource masterSource;
         private readonly ISignalSource overlaySource;
-        private readonly NextUTAU.Watermarks.AudioMark.Stream? mark = PlaybackManager.OutputMark?.CreateStream(44100, 2);
 
         public PlaybackMix(ISignalSource masterSource, ISignalSource overlaySource) {
             this.masterSource = masterSource;
@@ -223,20 +222,12 @@ namespace OpenUtau.Core {
 
         public int Mix(int position, float[] buffer, int offset, int count) {
             int masterPos = masterSource.Mix(position, buffer, offset, count);
-            mark?.Process(buffer.AsSpan(offset, Math.Clamp(masterPos - position, 0, count)));
             overlaySource.Mix(position, buffer, offset, count);
             return masterPos;
         }
     }
 
     public class PlaybackManager : SingletonBase<PlaybackManager>, ICmdSubscriber {
-        internal static NextUTAU.Watermarks.AudioMark? OutputMark { get; private set; }
-
-        // The application resolves the identity once, before any audio device is initialized.
-        public static void ConfigureOutputMark(string code, string? screenTarget) => OutputMark = new(code, screenTarget);
-
-        private static ISampleProvider ForExport(ISampleProvider source) => OutputMark?.Wrap(source) ?? source;
-
         private PlaybackManager() {
             DocManager.Inst.AddSubscriber(this);
             try {
@@ -906,7 +897,7 @@ namespace OpenUtau.Core {
                     DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, $"Exporting to {exportPath}."));
 
                     CheckFileWritable(exportPath);
-                    WaveFileWriter.CreateWaveFile16(exportPath, ForExport(new ExportAdapter(projectMix, startMs, endMs)));
+                    WaveFileWriter.CreateWaveFile16(exportPath, new ExportAdapter(projectMix, startMs, endMs));
                     DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, $"Exported to {exportPath}."));
                 } catch (IOException ioe) {
                     var customEx = new MessageCustomizableException($"Failed to export {exportPath}.", $"<translate:errors.failed.export>: {exportPath}", ioe);
@@ -949,7 +940,7 @@ namespace OpenUtau.Core {
                         DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, $"Exporting to {file}."));
 
                         CheckFileWritable(file);
-                        WaveFileWriter.CreateWaveFile16(file, ForExport(new ExportAdapter(mix, startMs, endMs).ToMono(1, 0)));
+                        WaveFileWriter.CreateWaveFile16(file, new ExportAdapter(mix, startMs, endMs).ToMono(1, 0));
                         DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, $"Exported to {file}."));
                     }
                     return outputs.Length > 0;

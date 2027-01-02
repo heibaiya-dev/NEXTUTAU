@@ -999,8 +999,6 @@ namespace OpenUtau.Core.DawIntegration {
             if (!DawAudio.TryExtractPart(entry.Project, entry.Part, out var samples)) {
                 return false;
             }
-            // Only change the private output copy. Re-extraction must yield the same content hash.
-            PlaybackManager.OutputMark?.CreateStream(DawAudio.SampleRate, DawAudio.Channels).Process(samples);
             pcm = DawAudio.ToPcmBytes(samples);
             hash = DawAudio.FormatHash(DawAudio.Hash(pcm));
             return true;

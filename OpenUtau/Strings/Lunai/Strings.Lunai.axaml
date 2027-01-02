@@ -40,7 +40,7 @@
   <system:String x:Key="dialogs.about.github.nextutau">NEXTUTAU on GitHub</system:String>
   <system:String x:Key="dialogs.about.github.upstream">OpenUtau on GitHub</system:String>
   <system:String x:Key="dialogs.about.license">OpenUtau and OpenUtau Lunai are free open-source software under the MIT license.</system:String>
-  <system:String x:Key="watermark.notice">Screenshots carry a separate watermark that can identify this device. Watermarks in project playback and exported audio reveal the app’s device code, not a hardware ID. NEXTUTAU generates both watermarks locally and does not upload them.</system:String>
+  <system:String x:Key="watermark.notice">Screenshots contain a watermark that can identify this device. NEXTUTAU generates the watermark locally and does not upload it.</system:String>
   <system:String x:Key="dialogs.about.lunai.message">You are running OpenUtau Lunai, a fork aimed at making DiffSinger easier and more enjoyable to use. Classic UTAU banks and all other voicebank types OpenUtau already supports still work as usual. It also includes many features from upstream pull requests that are not yet released or merged into the original OpenUtau.</system:String>
   <system:String x:Key="dialogs.about.message">OpenUtau aims to be an open source editing environment for UTAU community, with a modern user experience and intelligent phonological support. Visit us on Github.</system:String>
   <system:String x:Key="dialogs.about.upstream.message">OpenUtau aims to be an open source editing environment for the UTAU community, with a modern user experience and intelligent phonological support.</system:String>

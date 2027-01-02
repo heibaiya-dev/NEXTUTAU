@@ -60,6 +60,26 @@ namespace OpenUtau.Core.SignalChain {
         }
 
         [Fact]
+        public void PlaybackAddsOnlyTheOverlayAndStopsAtTheMasterEnd() {
+            const int block = 44100; // 500 ms of interleaved stereo
+            var samples = Enumerable.Range(0, 2 * block).Select(i => 0.25f * MathF.Sin(i * 0.03f)).ToArray();
+            var master = new SlotMixSource();
+            master.SetSlots(new[] { new SampleSlot(0, 1000, 2, samples.Freeze(), SlotState.Ready) });
+            var overlay = new SlotMixSource();
+            var clicks = Enumerable.Repeat(0.125f, block).ToArray().Freeze();
+            overlay.SetSlots(new[] { new SampleSlot(500, 1000, 1, clicks, SlotState.Ready) });
+            var mix = new PlaybackMix(master, overlay);
+            var output = new float[3 * block];
+            var expected = new float[output.Length];
+            samples.CopyTo(expected, 0);
+            for (int i = block; i < expected.Length; i++) expected[i] += 0.125f;
+
+            Assert.Equal(block, mix.Mix(0, output, 0, block));
+            Assert.Equal(samples.Length, mix.Mix(block, output, block, 2 * block));
+            Assert.Equal(expected, output);
+        }
+
+        [Fact]
         public void FailedSlotNeverBlocksAndReadsSilence() {
             // 50 ms slot at 50 ms: interleaved [4410, 8820)
             var failed = new SampleSlot(50, 50, 1, null, SlotState.Failed);
