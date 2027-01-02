@@ -14,6 +14,7 @@ using Serilog;
 
 namespace OpenUtau.Core {
     public class SingerManager : SingletonBase<SingerManager> {
+        public ISingerPluginHost? PluginHost { get; set; }
         public Dictionary<string, USinger> Singers { get; private set; } = new Dictionary<string, USinger>();
         public Dictionary<USingerType, List<USinger>> SingerGroups { get; private set; } = new Dictionary<USingerType, List<USinger>>();
 
@@ -37,6 +38,7 @@ namespace OpenUtau.Core {
             }
             var found = ClassicSingerLoader.FindAllSingers()
                 .Concat(Vogen.VogenSingerLoader.FindAllSingers())
+                .Concat(PluginHost?.DiscoverSingers() ?? Enumerable.Empty<USinger>())
                 .ToList();
             // Resolve references against ordinary singers only, never against other aggregates.
             var sources = found.Distinct().ToDictionary(singer => singer.Id);

@@ -56,6 +56,19 @@ namespace OpenUtau.Core.Render {
             Assert.Equal(7, budget.External);
         }
 
+        [Theory]
+        [InlineData(10, 30000, false)]
+        [InlineData(11, 30000, false)]
+        [InlineData(10, 90000, false)]
+        [InlineData(11, 90000, true)]
+        [InlineData(10, 300000, true)]
+        [InlineData(20, 300000, true)]
+        [InlineData(11, 3600000, true)]
+        public void LargeColdPhrasesShareOneSlotBeforeAllocatingSpectra(int version, int ms, bool shared) {
+            var renderer = new OpenUtau.Classic.WorldlineRenderer(version);
+            Assert.Equal(shared, renderer.NeedsLargePhraseSlot(ms));
+        }
+
         [Fact]
         public void PreferHardwareVendorIdOverDescription() {
             Assert.True(Onnx.IsNvidiaDevice(0x10DE, null));

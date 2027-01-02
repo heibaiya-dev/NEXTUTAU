@@ -59,11 +59,8 @@
     <TabItem Header="{DynamicResource hotfix.caption}">
       <Grid Margin="0,16,0,0" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="14">
         <StackPanel Spacing="2">
-          <CheckBox x:Name="HotfixAutoCheck" IsChecked="{Binding HotfixEnabled, Mode=TwoWay}" Content="{DynamicResource hotfix.auto}"/>
-          <StackPanel Margin="20,0,0,0" IsEnabled="{Binding HotfixEnabled}">
-            <CheckBox IsChecked="{Binding HotfixFeatures, Mode=TwoWay}" Content="{DynamicResource hotfix.features}"/>
-            <CheckBox x:Name="BetaCheck" IsChecked="{Binding HotfixBeta, Mode=TwoWay}" Content="{DynamicResource hotfix.beta}"/>
-          </StackPanel>
+          <CheckBox x:Name="FeaturesCheck" IsChecked="{Binding HotfixFeatures, Mode=TwoWay}" Content="{DynamicResource hotfix.features}"/>
+          <CheckBox x:Name="BetaCheck" IsChecked="{Binding HotfixBeta, Mode=TwoWay}" Content="{DynamicResource hotfix.beta}"/>
           <TextBlock Margin="0,4,0,0" FontSize="12" Opacity="0.8" TextWrapping="Wrap" Text="{DynamicResource hotfix.explain}"/>
         </StackPanel>
         <Border Grid.Row="1" Background="{DynamicResource WorkspaceElevatedSurfaceBrush}" CornerRadius="10" Padding="14,12" MinHeight="68" MaxHeight="156">

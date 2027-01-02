@@ -66,6 +66,77 @@ namespace OpenUtau.UiTest {
         });
 
         [Fact]
+        public void RenderBurstChangesOnlyTheLastProgressNotTheDocumentLayout() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var doc = DocManager.Inst;
+            var previous = doc.Project;
+            var project = Core.Format.Ustx.Create();
+            var part = new UVoicePart { trackNo = 0 };
+            project.parts.Add(part);
+            try {
+                doc.ExecuteCmd(new LoadProjectNotification(project));
+                using var model = new MainWindowViewModel();
+                var tracks = model.TracksViewModel;
+                int extents = 0, titles = 0, progress = 0;
+                tracks.PropertyChanged += (_, change) => {
+                    if (change.PropertyName is nameof(tracks.TickCount) or nameof(tracks.TrackCount)
+                            or nameof(tracks.HScrollBarMax) or nameof(tracks.VScrollBarMax)) extents++;
+                };
+                model.PropertyChanged += (_, change) => {
+                    if (change.PropertyName == nameof(model.Title)) titles++;
+                    if (change.PropertyName == nameof(model.ProgressText)) progress++;
+                };
+                doc.ExecuteCmd(new RebuildPhraseBlocksNotification(part));
+                for (int i = 1; i <= 1000; ++i) {
+                    doc.ExecuteCmd(new ProgressBarNotification(i / 10.0, $"phrase {i}"));
+                    doc.ExecuteCmd(new PhraseRenderStateNotification(part, i - 1, i, true));
+                }
+                doc.ExecuteCmd(new PartRenderedNotification(part));
+                HeadlessUi.Flush();
+                Assert.Equal("phrase 1000", model.ProgressText);
+                Assert.True(extents == 0 && titles == 0 && progress == 1,
+                    $"extent changes: {extents}, title changes: {titles}, progress changes: {progress}");
+                doc.ExecuteCmd(new ProgressBarNotification(0, string.Empty));
+                HeadlessUi.Flush();
+                Assert.Empty(model.ProgressText);
+                Assert.Equal(0, model.Progress);
+                doc.ExecuteCmd(new LoadProjectNotification(Core.Format.Ustx.Create()));
+                Assert.True(extents > 0 && titles > 0);
+            } finally {
+                doc.ExecuteCmd(new LoadProjectNotification(previous));
+            }
+        });
+
+        [Fact]
+        public void WaveformClipsOutOfRangePeaksToTheAllocatedColumn() {
+            var pixels = new int[12];
+            PartControl.DrawPeak(pixels, 3, 1, 149, -42);
+            PartControl.DrawPeak(pixels, 3, 2, 200, 210);
+            PartControl.DrawPeak(pixels, 3, 0, -100, -1);
+            Assert.Equal(new[] { 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0 }, pixels);
+        }
+
+        [Fact]
+        public void TrackHeightDoesNotGrowWithTrackCount() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var doc = DocManager.Inst;
+            var previous = doc.Project;
+            var project = Core.Format.Ustx.Create();
+            while (project.tracks.Count < 200) project.tracks.Add(new UTrack { TrackNo = project.tracks.Count });
+            try {
+                doc.ExecuteCmd(new LoadProjectNotification(project));
+                using var tracks = new TracksViewModel { Bounds = new Avalonia.Rect(0, 0, 640, 336) };
+                tracks.SetTrackHeight(84);
+                Assert.Equal(84, tracks.TrackHeight);
+                tracks.SetTrackHeight(400);
+                Assert.Equal(tracks.TrackHeightMax, tracks.TrackHeight);
+                Assert.True(tracks.VScrollBarMax > 190);
+            } finally {
+                doc.ExecuteCmd(new LoadProjectNotification(previous));
+            }
+        });
+
+        [Fact]
         public void IdleClockRestartsForPlaybackAndClearsTheLastMeter() {
             MainWindow? window = null;
             UProject? previous = null;

@@ -327,7 +327,10 @@ namespace OpenUtau.App.ViewModels {
                 var currentFactory = PhonemizerFactory.Get(targetTrack.Phonemizer.GetType());
                 // Keep the current phonemizer when the new singer still supports it
                 // (e.g. DiffSinger → DiffSinger with the same language phonemizer).
-                if (!IsPhonemizerAllowedForTrack(currentFactory, targetTrack)) {
+                bool pluginDefault = SingerPlugins.SingerPluginHost.Instance.TypeName(selectedSinger.SingerType) != null
+                    && !string.IsNullOrEmpty(selectedSinger.DefaultPhonemizer)
+                    && currentFactory?.type.Assembly != selectedSinger.GetType().Assembly;
+                if (pluginDefault || !IsPhonemizerAllowedForTrack(currentFactory, targetTrack)) {
                     if (!string.IsNullOrEmpty(selectedSinger.Id) &&
                         Preferences.Default.SingerPhonemizers.TryGetValue(selectedSinger.Id, out var phonemizerName) &&
                         TryChangePhonemizer(targetTrack, phonemizerName)) {

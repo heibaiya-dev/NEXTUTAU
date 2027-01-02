@@ -2,10 +2,30 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using OpenUtau.Core.Analysis;
+using OpenUtau.Core.Ustx;
 using ReactiveUI;
 using ReactiveUI.SourceGenerators;
 
 namespace OpenUtau.App.ViewModels {
+    /// <summary>以轨道对象而非序号定位，重排或同名轨道不会改变写入目标。</summary>
+    public sealed record PitchTrackOption(UTrack Track, string Label) {
+        public override string ToString() => Label;
+
+        public static PitchTrackOption[] ForProject(UProject project, UWavePart? source = null) {
+            var tracks = project.parts.OfType<UVoicePart>()
+                .Where(part => part.notes.Count > 0 && (source == null || Overlaps(part, source)))
+                .Select(part => part.trackNo).ToHashSet();
+            return project.tracks.Select((track, index) => (track, index))
+                .Where(item => tracks.Contains(item.index))
+                .Select(item => new PitchTrackOption(item.track, $"{item.index + 1}. {item.track.TrackName}"))
+                .ToArray();
+        }
+
+        internal static bool Overlaps(UVoicePart part, UWavePart source) =>
+            part.position < source.End && part.End > source.position && part.notes.Any(note =>
+                part.position + note.position < source.End && part.position + note.End > source.position);
+    }
+
     public enum TranscribeAlgorithm {
         SOME,
         GAME,

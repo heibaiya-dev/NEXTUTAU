@@ -196,6 +196,7 @@ namespace OpenUtau.Core {
             && !string.IsNullOrEmpty(Preferences.Default.AdditionalSingerPath)
                 ? AdditionalSingersPath
                 : SingersPath;
+        public string RenderersPath => Path.Combine(DataPath, "Renderers");
         public string ResamplersPath => Path.Combine(DataPath, "Resamplers");
         public string WavtoolsPath => Path.Combine(DataPath, "Wavtools");
         public string DependencyPath => Path.Combine(DataPath, "Dependencies");
@@ -408,28 +409,42 @@ namespace OpenUtau.Core {
             }
         }
 
-        Regex invalid = new Regex("[\\x00-\\x1f<>:\"/\\\\|?*]|^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]|CLOCK\\$)(\\.|$)|[\\.]$", RegexOptions.IgnoreCase);
+        static readonly Regex invalid = new Regex("[\\x00-\\x1f<>:\"/\\\\|?*]|^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]|CLOCK\\$)(\\.|$)|[\\.]$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-        public string GetPartSavePath(string exportPath, string partName, int partNo) {
-            var dir = Path.GetDirectoryName(exportPath);
-            Directory.CreateDirectory(dir);
-            var filename = Path.GetFileNameWithoutExtension(exportPath);
-            var name = invalid.Replace(partName, "_");
-            if (DocManager.Inst.Project.parts.FindAll(p => p is UVoicePart).Count(p => p.DisplayName == partName) > 1) {
-                name += $"_{partNo:D2}";
-            }
-            return Path.Combine(dir, $"{filename}_{name}.ust");
+        public static (UVoicePart Part, string File)[] GetPartSavePaths(UProject project, string exportPath, string extension) {
+            var parts = project.parts.Select((part, index) => (part, index))
+                .Where(item => item.part is UVoicePart)
+                .Select(item => ((UVoicePart)item.part, item.index, item.part.DisplayName));
+            return BuildExportPaths(exportPath, extension, parts);
         }
 
-        public string GetExportPath(string exportPath, UTrack track) {
-            var dir = Path.GetDirectoryName(exportPath);
-            Directory.CreateDirectory(dir);
-            var filename = Path.GetFileNameWithoutExtension(exportPath);
-            var trackName = invalid.Replace(track.TrackName, "_");
-            if (DocManager.Inst.Project.tracks.Count(t => t.TrackName == track.TrackName) > 1) {
-                trackName += $"_{track.TrackNo:D2}";
+        // Keep each source paired with its final path. Disk contents affect confirmation, never naming.
+        internal static (T Source, string File)[] BuildExportPaths<T>(string exportPath, string extension,
+                IEnumerable<(T Source, int Index, string Name)> sources) {
+            var items = sources.Select(s => (s.Source, s.Index, Name: invalid.Replace(s.Name, "_"))).ToArray();
+            if (items.Length == 0) return [];
+            var dir = Path.GetDirectoryName(Path.GetFullPath(exportPath))!;
+            var prefix = Path.GetFileNameWithoutExtension(exportPath);
+            // Reserve natural names first, including e.g. a later track already called Lead_01.
+            var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var duplicates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in items) {
+                if (!reserved.Add(item.Name)) duplicates.Add(item.Name);
             }
-            return Path.Combine(dir, $"{filename}_{trackName}.wav");
+            var outputs = new (T Source, string File)[items.Length];
+            for (int i = 0; i < items.Length; ++i) {
+                var (source, index, name) = items[i];
+                if (duplicates.Contains(name)) {
+                    var numbered = $"{name}_{index:D2}";
+                    name = numbered;
+                    for (int n = 1; !reserved.Add(name); ++n) {
+                        name = $"{numbered}_{n:D2}";
+                    }
+                }
+                outputs[i] = (source, Path.Combine(dir, $"{prefix}_{name}{extension}"));
+            }
+            Directory.CreateDirectory(dir);
+            return outputs;
         }
 
         public void ClearCache() {
@@ -449,8 +464,8 @@ namespace OpenUtau.Core {
                     Log.Error(e, $"Failed to delete dir {dir}");
                 }
             }
-            // Drop the slot registry's cache and session: everything below is re-rendered.
-            OpenUtau.Core.PlaybackManager.Inst.MixPlanner.Clear();
+            // Discard document PCM without detaching the device's in-flight mix.
+            OpenUtau.Core.PlaybackManager.Inst.ClearPlaybackCache();
         }
 
         readonly static string[] sizes = { "B", "KB", "MB", "GB", "TB", "PB", "EB" };

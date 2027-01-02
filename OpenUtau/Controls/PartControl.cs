@@ -127,6 +127,7 @@ namespace OpenUtau.App.Controls {
         private WriteableBitmap? bitmap;
         private int[] bitmapData;
         private (RenderPhrase phrase, bool rendered)[] phraseBlocks = [];
+        private readonly Dictionary<(ulong hash, int position), int> phraseIndices = new();
 
         public PartControl(UPart part, PartsCanvas canvas) {
             this.part = part;
@@ -270,19 +271,15 @@ namespace OpenUtau.App.Controls {
 
             if (showRenderProgress && part is UVoicePart) {
                 // Phrase blocks over the dim base — filled segments = rendered.
-                List<Rect> phraseRects = [];
+                int endX = 0;
+                double left = (TickOffset - part.position) * tickWidth;
                 for (int i = 0; i < phraseBlocks.Length; i++) {
                     var (phrase, rendered) = phraseBlocks[i];
-                    int startX = (int)phraseRects.ElementAtOrDefault(i - 1).Right;
-                    int endX = (int)((phrase.end - part.position) * tickWidth);
-                    if (i == phraseBlocks.Length - 1) {
-                        endX = (int)((part.End - part.position) * tickWidth);
-                    }
+                    int startX = endX;
+                    int endTick = i == phraseBlocks.Length - 1 ? part.End : phrase.end;
+                    endX = (int)((endTick - part.position) * tickWidth);
+                    if (!rendered || endX + 0.5 < left || startX > left + ViewWidth) continue;
                     var rect = new Rect(new Point(startX, inset), new Point(endX + 0.5, Height - inset));
-                    phraseRects.Add(rect);
-                    if (!rendered) {
-                        continue;
-                    }
                     CornerRadius radii = i == 0 && i == phraseBlocks.Length - 1
                         ? new CornerRadius(cornerRadius)
                         : i == 0
@@ -505,14 +502,14 @@ namespace OpenUtau.App.Controls {
             if (max == float.MinValue) max = 0;
         }
 
-        private void DrawPeak(int[] data, int width, int x, int y1, int y2) {
+        internal static void DrawPeak(int[] data, int width, int x, int y1, int y2) {
             const int white = unchecked((int)0xFFFFFFFF);
-            if (y1 > y2) {
-                int temp = y2;
-                y2 = y1;
-                y1 = temp;
-            }
-            for (var y = y1; y <= y2; ++y) {
+            if (width <= 0 || (uint)x >= (uint)width) return;
+            // Float wave files can have peaks outside [-1, 1]. Clip to the
+            // actual bitmap rather than indexing it with an unclamped sample.
+            int top = Math.Max(0, Math.Min(y1, y2));
+            int bottom = Math.Min(data.Length / width - 1, Math.Max(y1, y2));
+            for (int y = top; y <= bottom; ++y) {
                 data[x + width * y] = white;
             }
         }
@@ -549,43 +546,35 @@ namespace OpenUtau.App.Controls {
         /// Updates render status of phrase if exists, then updates visual if it changes.
         /// </summary>
         public void UpdateRenderStatus(RenderPhrase phrase, bool rendered) {
-            for (var i = 0; i < phraseBlocks.Length; i++) {
-                var phraseBlock = phraseBlocks[i];
-                if (phraseBlock.phrase.hash != phrase.hash && !ReferenceEquals(phraseBlock.phrase, phrase)) {
-                    continue;
-                }
-                if (phraseBlock.rendered == rendered) {
-                    return;
-                }
-                phraseBlocks[i] = phraseBlock with { rendered = rendered };
-                Redraw();
-                return;
-            }
+            if (!phraseIndices.TryGetValue((phrase.hash, phrase.position), out int index) ||
+                    phraseBlocks[index].rendered == rendered) return;
+            phraseBlocks[index].rendered = rendered;
+            // Overlapping parts only draw our notes, not our render status.
+            CoalescedInvalidate.Request(this);
         }
 
         /// <summary>
         /// Updates the phrase blocks based on voicePart, retains render status if phrases match.
         /// </summary>
-        public bool RebuildPhraseBlocks(UVoicePart voicePart) {
-            bool requiresVisualUpdate = voicePart.renderPhrases.Count != phraseBlocks.Length;
-            var renderedHashes = new HashSet<ulong>(
-                phraseBlocks.Where(b => b.rendered).Select(b => b.phrase.hash));
-            var newPhraseBlocks = new List<(RenderPhrase phrase, bool rendered)>(voicePart.renderPhrases.Count);
-            foreach (var partPhrase in voicePart.renderPhrases) {
-                bool wasRendered = renderedHashes.Contains(partPhrase.hash);
-                newPhraseBlocks.Add((partPhrase, wasRendered));
+        public bool RebuildPhraseBlocks(UVoicePart voicePart, IReadOnlySet<ulong>? cached = null) {
+            var phrases = voicePart.renderPhrases;
+            bool changed = phrases.Count != phraseBlocks.Length;
+            var next = new (RenderPhrase phrase, bool rendered)[phrases.Count];
+            for (int i = 0; i < phrases.Count; ++i) {
+                var phrase = phrases[i];
+                var key = (phrase.hash, phrase.position);
+                bool rendered = cached?.Contains(phrase.hash) == true ||
+                    (phraseIndices.TryGetValue(key, out int old) && phraseBlocks[old].rendered);
+                next[i] = (phrase, rendered);
+                if (!changed && (phraseBlocks[i].phrase.hash != phrase.hash || phraseBlocks[i].phrase.end != phrase.end
+                        || phraseBlocks[i].rendered != rendered)) changed = true;
             }
-            if (!requiresVisualUpdate) {
-                for (int i = 0; i < newPhraseBlocks.Count; i++) {
-                    if (phraseBlocks[i].phrase.hash != newPhraseBlocks[i].phrase.hash
-                        || phraseBlocks[i].rendered != newPhraseBlocks[i].rendered) {
-                        requiresVisualUpdate = true;
-                        break;
-                    }
-                }
+            phraseBlocks = next;
+            phraseIndices.Clear();
+            for (int i = 0; i < next.Length; ++i) {
+                phraseIndices[(next[i].phrase.hash, next[i].phrase.position)] = i;
             }
-            phraseBlocks = newPhraseBlocks.ToArray();
-            return requiresVisualUpdate;
+            return changed;
         }
 
         /// <summary>

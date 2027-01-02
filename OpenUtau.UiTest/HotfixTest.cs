@@ -17,6 +17,7 @@ using OpenUtau.App.Views;
 using OpenUtau.Core.Util;
 using Velopack;
 using Xunit;
+using JsonConvert = Newtonsoft.Json.JsonConvert;
 
 namespace OpenUtau.UiTest {
     public sealed class HotfixTest : IDisposable {
@@ -24,7 +25,8 @@ namespace OpenUtau.UiTest {
         const string Rid = "win-x64";
         static readonly HotfixEnvironment Device = new("12345678-12345678-90ABCDEF-90ABCDEF", "windows", "zh-CN",
             new HotfixLocation(IPAddress.Parse("8.8.8.8"), "US", "US-CA"));
-        static readonly HotfixSettings All = new(true, true, true);
+        static readonly HotfixSettings All = new(true, true);
+        static readonly HotfixSettings FixesOnly = new(false, false);
         static readonly HotfixPatch Fix = new("Hotfix-00001", "备份模式", "fix", "any", "any", "backup-autosave");
         static readonly HotfixPatch Feature = new("Hotfix-00002", "最近工程搜索", "feature", Version, Rid, "recent-search");
         static readonly HotfixPatch Beta = new("Hotfix-00003", "简洁标题", "beta", "any", "any", "compact-title",
@@ -60,6 +62,7 @@ namespace OpenUtau.UiTest {
             public readonly ConcurrentBag<Uri> Requests = [];
             public readonly Dictionary<string, byte[]> Files = [];
             public Func<Uri, byte[]?> Override = _ => null;
+            public Func<Uri, CancellationToken, Task>? BeforeResponse;
             public Task Wait = Task.CompletedTask;
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
                 var url = request.RequestUri!;
@@ -73,6 +76,7 @@ namespace OpenUtau.UiTest {
                     Assert.True(request.Headers.CacheControl?.NoCache);
                     Assert.True(url.Query is "" or "?fields=success,ip,country_code,region_code");
                 } else Assert.Empty(url.Query);
+                if (BeforeResponse != null) await BeforeResponse(url, token);
                 if (url.AbsolutePath.EndsWith(".nuhtfx")) await Wait.WaitAsync(token);
                 var bytes = Override(url) ?? Files[url.Segments[^1]];
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
@@ -329,9 +333,52 @@ namespace OpenUtau.UiTest {
             Assert.DoesNotContain(mock.Requests, u => u.AbsolutePath.EndsWith("nuhtfx"));
             mock.Override = _ => stale;
             await Assert.ThrowsAsync<IOException>(() => Refresh(snapshot));
-            Assert.Equal(2, store.Load()!.Catalog.Revision);
-            Assert.Empty(store.Apply(snapshot, All with { Enabled = false }, Device, now).Active);
+            var cached = store.Load()!;
+            Assert.Equal(2, cached.Catalog.Revision);
+            Assert.Equal(Fix.Id, Assert.Single(store.Apply(cached, FixesOnly, Device, now).Active).Id);
             Assert.Empty(store.Apply(snapshot, All, Device, now.AddDays(4)).Active);
+        }
+
+        [Fact]
+        public async Task EquallyCurrentMirrorsMustAgreeOnSignedContentNotEnvelopeFormatting() {
+            var original = Publish(Catalog(Fix));
+            byte[] spaced = [.. original, (byte)'\n'];
+            var snapshot = await Refresh();
+            mock.Override = uri => uri.Host == "cdn.jsdelivr.net" ? spaced : null;
+            await source.LatestAsync(0, now, Token);
+            mock.Override = _ => spaced;
+            await Refresh(snapshot);
+            Publish(Catalog(Feature));
+            mock.Override = uri => uri.Host == "cdn.jsdelivr.net" ? original : null;
+            await Assert.ThrowsAsync<InvalidDataException>(() => source.LatestAsync(0, now, Token));
+        }
+
+        [Fact]
+        public async Task FastestCurrentIndexLeadsAndAStalledBundleYieldsToItsVerifiedPeer() {
+            var stale = Publish(Catalog());
+            Publish(Catalog(Fix) with { Revision = 2 });
+            var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            mock.Override = uri => uri.Host is "raw.githubusercontent.com" or "cdn.jsdelivr.net" ? null : stale;
+            mock.BeforeResponse = (uri, token) => uri.Host == "raw.githubusercontent.com"
+                ? hold.Task.WaitAsync(token) : Task.CompletedTask;
+            var checking = source.LatestAsync(0, now, Token);
+            hold.SetResult();
+            var signed = await checking;
+            var entry = Assert.Single(signed.Catalog.Patches);
+            mock.Requests.Clear();
+            var peerStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            mock.BeforeResponse = async (uri, token) => {
+                if (uri.Host != "cdn.jsdelivr.net") return;
+                try { await Task.Delay(Timeout.Infinite, token); }
+                finally { peerStarted.TrySetResult(mock.Requests.Any(r => r.Host == "raw.githubusercontent.com")); }
+            };
+            var bytes = await source.BundleAsync(entry, signed.Source, Token);
+            Assert.True(await peerStarted.Task.WaitAsync(TimeSpan.FromSeconds(2), Token));
+            Assert.Equal(2, mock.Requests.Count);
+            Assert.Equal(Fix.Action, HotfixManifest.ReadBundle(entry, bytes).Action);
+            mock.Requests.Clear();
+            await source.BundleAsync(entry, signed.Source, Token);
+            Assert.Equal("raw.githubusercontent.com", Assert.Single(mock.Requests).Host);
         }
 
         [Fact]
@@ -357,7 +404,7 @@ namespace OpenUtau.UiTest {
         [Fact]
         public async Task OptOutPreventsTransfersAndCancellationPreservesLastVerifiedSnapshot() {
             Publish(Catalog(Fix, Feature, Beta));
-            var first = await store.RefreshAsync(null, new(true, false, false), Device, now, progress, Token);
+            var first = await store.RefreshAsync(null, FixesOnly, Device, now, progress, Token);
             Assert.Single(first.Files);
             Assert.DoesNotContain(mock.Requests, u => u.AbsolutePath.Contains(Feature.Id) || u.AbsolutePath.Contains(Beta.Id));
             using var cancelled = new CancellationTokenSource();
@@ -392,21 +439,52 @@ namespace OpenUtau.UiTest {
             Assert.Empty(updated.Apply(received, All with { Features = false }, Device, now).Active);
         }
 
+        static void Wait(Func<bool> condition) => Assert.True(SpinWait.SpinUntil(() => {
+            HeadlessUi.Flush();
+            return condition();
+        }, TimeSpan.FromSeconds(8)));
+
+        [Fact]
+        public void LegacyOptOutCannotBlockFixesEvenWhenTheGuideIsSkipped() => HeadlessUi.Run(() => {
+            MainWindowTest.InitCore();
+            var before = Preferences.Default;
+            bool previousCheck = UpdaterDialog.CheckForUpdateEnabled;
+            Preferences.Default = JsonConvert.DeserializeObject<Preferences.SerializablePreferences>("""
+                { "HotfixesEnabled": false, "CheckForUpdatesOnStartup": false,
+                  "HotfixFeatures": false, "HotfixBeta": false, "ThemeHubCatalogUrl": "about:blank" }
+                """)!;
+            Publish(Catalog(Fix, Feature, Beta with { Requires = null }));
+            var service = new HotfixService(store, () => Device);
+            var host = new MainWindow(service);
+            try {
+                UpdaterDialog.CheckForUpdateEnabled = true;
+                host.Show();
+                var blocker = new Window();
+                blocker.Show(host);
+                host.ShowStartupNotices();
+                Wait(() => service.Revision == 1 && !service.Busy);
+                Assert.Equal(Fix.Id, Assert.Single(service.Plan.Active).Id);
+                Assert.Equal(Fix.Id, Assert.Single(store.Load()!.Files).Key);
+                Assert.False(Preferences.Default.CheckForUpdatesOnStartup);
+                Assert.DoesNotContain("HotfixesEnabled", JsonConvert.SerializeObject(Preferences.Default));
+            } finally {
+                host.Close();
+                UpdaterDialog.CheckForUpdateEnabled = previousCheck;
+                Preferences.Default = before;
+                Preferences.Save();
+            }
+        });
+
         [Fact]
         public void SilentThanksWaitsForExistingDialogAndSurvivesRescanAndRestart() => HeadlessUi.Run(() => {
             MainWindowTest.InitCore();
             var before = Preferences.Default;
             bool previousCheck = UpdaterDialog.CheckForUpdateEnabled;
             Preferences.Default = new Preferences.SerializablePreferences {
-                CheckForUpdatesOnStartup = false, ThemeHubCatalogUrl = "http://127.0.0.1:1/disabled",
-                HotfixesEnabled = true, HotfixFeatures = true,
+                CheckForUpdatesOnStartup = false, ThemeHubCatalogUrl = "about:blank", HotfixFeatures = true,
                 WelcomeGuideCompleted = true, CanaryV5NoticeShown = true, ReduceAnimations = true,
             };
             HotfixService Service() => new(new HotfixStore(source, folder.FullName, Thanks.MinVersion!, Rid), () => Device);
-            void Wait(Func<bool> condition) => Assert.True(SpinWait.SpinUntil(() => {
-                HeadlessUi.Flush();
-                return condition();
-            }, TimeSpan.FromSeconds(8)));
             Publish(Catalog(Thanks));
             var service = Service();
             var host = new MainWindow(service);
@@ -461,27 +539,24 @@ namespace OpenUtau.UiTest {
         [Fact]
         public void FirstRunScansAfterGuideAndShowsProgressWithoutNetworkOrRealDeviceData() => HeadlessUi.Run(() => {
             MainWindowTest.InitCore();
-            var prefs = Preferences.Default;
-            var before = (prefs.WelcomeGuideCompleted, prefs.ReduceAnimations, prefs.HotfixesEnabled, prefs.HotfixFeatures, prefs.HotfixBeta);
+            var before = Preferences.Default;
+            bool previousCheck = UpdaterDialog.CheckForUpdateEnabled;
+            Preferences.Default = new Preferences.SerializablePreferences {
+                CheckForUpdatesOnStartup = false, ThemeHubCatalogUrl = "about:blank", ReduceAnimations = true,
+                HotfixFeatures = true, HotfixBeta = true,
+            };
             var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             mock.Wait = ready.Task;
             Publish(Catalog(Fix, Feature, Beta));
-            prefs.WelcomeGuideCompleted = false;
-            prefs.ReduceAnimations = true;
-            prefs.HotfixesEnabled = prefs.HotfixFeatures = prefs.HotfixBeta = true;
             var service = new HotfixService(store, () => Device);
             var host = new MainWindow(service) { Width = 1100, Height = 700 };
-            void Wait(Func<bool> condition) => Assert.True(SpinWait.SpinUntil(() => {
-                HeadlessUi.Flush();
-                return condition();
-            }, TimeSpan.FromSeconds(8)));
             HeadlessUi.Errors.Clear();
             try {
+                UpdaterDialog.CheckForUpdateEnabled = true;
                 host.Show();
                 host.ShowFirstRunGuide();
                 Wait(() => host.OwnedWindows.OfType<WelcomeGuide>().Any());
                 var guide = Assert.Single(host.OwnedWindows.OfType<WelcomeGuide>());
-                UpdaterDialog.CheckForUpdateEnabled = true;
                 var skip = guide.FindControl<Button>("SkipButton")!;
                 for (int i = 0; i < 4; i++) {
                     Assert.Empty(mock.Requests);
@@ -504,21 +579,31 @@ namespace OpenUtau.UiTest {
                 HeadlessUi.SaveScreenshot(dialog, "Hotfix-Release");
                 dialog.ShowHotfixes();
                 HeadlessUi.Flush();
-                Assert.True(dialog.FindControl<CheckBox>("HotfixAutoCheck")!.Bounds.Width > 110);
-                Assert.True(dialog.FindControl<CheckBox>("BetaCheck")!.Bounds.Width > 110);
+                Assert.Null(dialog.FindControl<CheckBox>("HotfixAutoCheck"));
+                var features = dialog.FindControl<CheckBox>("FeaturesCheck")!;
+                var beta = dialog.FindControl<CheckBox>("BetaCheck")!;
+                Assert.True(features.Bounds.Width > 110 && beta.Bounds.Width > 110);
                 Assert.Equal(Device.DeviceCode, dialog.ViewModel.DeviceCode);
                 Assert.Contains(Feature.Title, dialog.ViewModel.HotfixDetails);
                 HeadlessUi.SaveScreenshot(dialog, "Hotfix-Settings");
-                dialog.ViewModel.HotfixEnabled = false;
+                Publish(Catalog(Fix, Feature, Beta) with { Revision = 2 });
+                features.SetCurrentValue(CheckBox.IsCheckedProperty, false);
+                Wait(() => service.Revision == 2 && !service.Busy);
                 Assert.False(home.FindControl<TextBox>("RecentSearch")!.IsVisible);
-                Assert.Empty(service.Plan.Active);
+                Assert.True(beta.IsEffectivelyEnabled && beta.IsChecked == true);
+                Assert.Equal(Fix.Id, Assert.Single(service.Plan.Active).Id);
+                Assert.False(dialog.ViewModel.AutoCheck);
+                Assert.True(dialog.FindControl<Button>("HotfixCheck")!.IsEffectivelyEnabled);
+                Publish(Catalog(Fix) with { Revision = 3 });
+                dialog.ViewModel.OnCheckHotfix();
+                Wait(() => service.Revision == 3 && !service.Busy);
                 dialog.Close();
                 Assert.Empty(HeadlessUi.Errors.Snapshot());
             } finally {
                 ready.TrySetResult();
-                UpdaterDialog.CheckForUpdateEnabled = false;
                 host.Close();
-                (prefs.WelcomeGuideCompleted, prefs.ReduceAnimations, prefs.HotfixesEnabled, prefs.HotfixFeatures, prefs.HotfixBeta) = before;
+                UpdaterDialog.CheckForUpdateEnabled = previousCheck;
+                Preferences.Default = before;
                 Preferences.Save();
             }
         });

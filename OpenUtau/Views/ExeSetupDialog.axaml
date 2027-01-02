@@ -1,32 +1,27 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:c="using:OpenUtau.App.Controls"
-        mc:Ignorable="d" SizeToContent="WidthAndHeight"
         x:Class="OpenUtau.App.Views.ExeSetupDialog"
-        Title="{DynamicResource exesetup.title}">
-  <Grid Margin="10">
-    <Grid.RowDefinitions>
-      <RowDefinition Height="*"/>
-      <RowDefinition Height="Auto"/>
-      <RowDefinition Height="50"/>
-    </Grid.RowDefinitions>
-    <TextBlock Margin="20" Grid.Row="0" HorizontalAlignment="Center" VerticalAlignment="Center" Name="Text" TextWrapping="Wrap" MaxWidth="560" Text="{Binding message}"/>
-    <c:WorkspacePanelTextBox Classes="workspacePanelTextBox" Margin="30,0,30,20" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{OnPlatform False, macOS=True}" TextWrapping="Wrap" Height="36" IsReadOnly="True"
-             Text="% brew tap gcenx/wine&#x0a;% brew install --cask --no-quarantine wine-crossover" />
-    <StackPanel Grid.Row="2" HorizontalAlignment="Center" Orientation="Horizontal" Name="Buttons">
-      <StackPanel.Styles>
+        Title="{DynamicResource exesetup.title}" WindowStartupLocation="CenterOwner"
+        SizeToContent="WidthAndHeight" CanResize="False">
+  <StackPanel Margin="20" Spacing="14" MaxWidth="560">
+    <ScrollViewer MaxHeight="180" HorizontalScrollBarVisibility="Disabled">
+      <SelectableTextBlock Text="{Binding Message}" TextWrapping="Wrap"/>
+    </ScrollViewer>
+    <Border Background="{DynamicResource WorkspaceCardBrush}" BorderBrush="{DynamicResource WarningBrush}"
+            BorderThickness="3,0,0,0" CornerRadius="7" Padding="10,8">
+      <TextBlock Text="{DynamicResource exesetup.warning}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+    </Border>
+    <WrapPanel HorizontalAlignment="Right">
+      <WrapPanel.Styles>
         <Style Selector="Button">
-          <Setter Property="Margin" Value="15,0,15,0"/>
+          <Setter Property="Margin" Value="4"/>
           <Setter Property="MinWidth" Value="80"/>
         </Style>
-        <Style Selector="Button TextBlock">
-          <Setter Property="TextAlignment" Value="Center"/>
-        </Style>
-      </StackPanel.Styles>
+      </WrapPanel.Styles>
+      <Button Click="InstallAsRenderer" Content="{DynamicResource exesetup.renderer}" IsVisible="{Binding IsSharedLibrary}"/>
       <Button Click="InstallAsResampler" Content="{DynamicResource exesetup.resampler}"/>
       <Button Click="InstallAsWavtool" Content="{DynamicResource exesetup.wavtool}"/>
-    </StackPanel>
-  </Grid>
+      <Button Click="OnCancel" Content="{DynamicResource button.cancel}" IsCancel="True"/>
+    </WrapPanel>
+  </StackPanel>
 </Window>

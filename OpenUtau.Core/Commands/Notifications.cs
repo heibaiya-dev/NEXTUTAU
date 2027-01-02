@@ -5,6 +5,13 @@ using OpenUtau.Core.Ustx;
 
 namespace OpenUtau.Core {
     public class UNotification : UCommand {
+        // Derived output never changes track extents or undo history. The renderer
+        // posts these from workers even when the audio was already cached.
+        public bool IsRenderUpdate => this is ProgressBarNotification or PhraseRenderStateNotification
+            or RebuildPhraseBlocksNotification or PartRenderedNotification or PhraseRenderedNotification
+            or RealCurvesUpdatedNotification or WaveformReadyNotification or PhrasesUpdatedNotification
+            or PhonemizedNotification;
+
         public UProject project;
         public UPart part;
         public override void Execute() { }
@@ -258,6 +265,8 @@ namespace OpenUtau.Core {
         public UVoicePart Part { get; }
         public override bool Silent => true;
 
+        public IReadOnlySet<ulong>? Cached { get; init; }
+
         public RebuildPhraseBlocksNotification(UVoicePart part) {
             Part = part;
         }
@@ -407,6 +416,7 @@ namespace OpenUtau.Core {
     }
 
     public class PartRenderedNotification : UNotification {
+        public override bool Silent => true;
         public PartRenderedNotification(UVoicePart part) {
             this.part = part;
         }

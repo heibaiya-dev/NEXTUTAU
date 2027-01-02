@@ -40,6 +40,7 @@
   <system:String x:Key="dialogs.about.github.nextutau">NEXTUTAU on GitHub</system:String>
   <system:String x:Key="dialogs.about.github.upstream">OpenUtau on GitHub</system:String>
   <system:String x:Key="dialogs.about.license">OpenUtau and OpenUtau Lunai are free open-source software under the MIT license.</system:String>
+  <system:String x:Key="watermark.notice">Screenshots carry a separate watermark that can identify this device. Watermarks in project playback and exported audio reveal the app’s device code, not a hardware ID. NEXTUTAU generates both watermarks locally and does not upload them.</system:String>
   <system:String x:Key="dialogs.about.lunai.message">You are running OpenUtau Lunai, a fork aimed at making DiffSinger easier and more enjoyable to use. Classic UTAU banks and all other voicebank types OpenUtau already supports still work as usual. It also includes many features from upstream pull requests that are not yet released or merged into the original OpenUtau.</system:String>
   <system:String x:Key="dialogs.about.message">OpenUtau aims to be an open source editing environment for UTAU community, with a modern user experience and intelligent phonological support. Visit us on Github.</system:String>
   <system:String x:Key="dialogs.about.upstream.message">OpenUtau aims to be an open source editing environment for the UTAU community, with a modern user experience and intelligent phonological support.</system:String>
@@ -47,6 +48,7 @@
   <system:String x:Key="dialogs.dropproject.import">Import tracks</system:String>
   <system:String x:Key="dialogs.dropproject.message">Do you want to open the dropped project file, or import its tracks into the current project?</system:String>
   <system:String x:Key="dialogs.dropproject.open">Open project</system:String>
+  <system:String x:Key="dialogs.export.overwrite">The following files already exist. Replace them?</system:String>
   <system:String x:Key="dialogs.exportds.caption">Export DiffSinger script</system:String>
   <system:String x:Key="dialogs.exportds.variance">Variance parameters</system:String>
   <system:String x:Key="dialogs.exportds.variance.hint">Enable DiffSinger tensor cache in Preferences to export variance parameter curves.</system:String>
@@ -491,18 +493,16 @@ You can still open it. Unknown fields from the newer format may be ignored, and 
   <system:String x:Key="transport.pause">Pause</system:String>
   <system:String x:Key="context.part.openpianorollwindow">Open in Piano Roll Window</system:String>
   <system:String x:Key="updater.desktop.description">NEXTUTAU will choose the fastest responding download source and verify the package before installation.</system:String>
-  <system:String x:Key="updater.auto">Check for updates on startup</system:String>
+  <system:String x:Key="updater.auto">Check for new app versions on startup</system:String>
   <system:String x:Key="hotfix.caption">Hotfixes</system:String>
-  <system:String x:Key="hotfix.auto">Check for and apply hotfixes every 10 minutes</system:String>
   <system:String x:Key="hotfix.features">Enable new features silently</system:String>
   <system:String x:Key="hotfix.beta">Join eligible feature previews</system:String>
-  <system:String x:Key="hotfix.explain">Live fixes take effect immediately. Updates that replace code require your confirmation and a restart.</system:String>
+  <system:String x:Key="hotfix.explain">Hotfixes are always on. NEXTUTAU checks every 10 minutes and automatically applies verified fixes for your device. Full upgrades require your confirmation and a restart.</system:String>
   <system:String x:Key="hotfix.device">Device code</system:String>
   <system:String x:Key="hotfix.copy">Copy</system:String>
   <system:String x:Key="hotfix.privacy">Share this code only with a trusted maintainer. Regional rollouts check your public IP via IP.SB or IPWho.is without sending your device code.</system:String>
   <system:String x:Key="hotfix.check">Check hotfixes</system:String>
   <system:String x:Key="hotfix.checking">Checking for compatible hotfixes…</system:String>
-  <system:String x:Key="hotfix.disabled">Hotfixes are off</system:String>
   <system:String x:Key="hotfix.idle">Not checked yet</system:String>
   <system:String x:Key="hotfix.active">Active patches: {0} · Revision {1}</system:String>
   <system:String x:Key="hotfix.failed">Sync incomplete. Active verified patches: {0}. Retrying later.</system:String>

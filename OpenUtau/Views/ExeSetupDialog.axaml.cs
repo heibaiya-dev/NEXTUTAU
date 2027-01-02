@@ -1,7 +1,11 @@
-﻿using Avalonia.Controls;
+﻿using System;
+using System.IO;
+using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Classic;
 using OpenUtau.App.ViewModels;
+using OpenUtau.Core;
+using Serilog;
 
 namespace OpenUtau.App.Views {
     public partial class ExeSetupDialog : Window {
@@ -9,21 +13,24 @@ namespace OpenUtau.App.Views {
             InitializeComponent();
         }
 
-        public void InstallAsResampler(object sender, RoutedEventArgs arg) {
-            var viewModel = DataContext as ExeSetupViewModel;
-            if (viewModel == null) {
-                return;
-            }
-            ExeInstaller.Install(viewModel.filePath, ExeType.resampler);
-            Close();
-        }
+        void InstallAsRenderer(object? sender, RoutedEventArgs args) => Install(ExeType.renderer);
+        void InstallAsResampler(object? sender, RoutedEventArgs args) => Install(ExeType.resampler);
+        void InstallAsWavtool(object? sender, RoutedEventArgs args) => Install(ExeType.wavtool);
+        void OnCancel(object? sender, RoutedEventArgs args) => Close();
 
-        public void InstallAsWavtool(object sender, RoutedEventArgs arg) {
-            var viewModel = DataContext as ExeSetupViewModel;
-            if (viewModel == null) {
+        void Install(ExeType role) {
+            if (DataContext is not ExeSetupViewModel viewModel) {
                 return;
             }
-            ExeInstaller.Install(viewModel.filePath, ExeType.wavtool);
+            try {
+                ExeInstaller.Install(viewModel.FilePath, role);
+            } catch (Exception e) {
+                Log.Error(e, "Failed to install {File} as {Role}", viewModel.FilePath, role);
+                _ = MessageBox.ShowError(this, e, $"{ThemeManager.GetString("exesetup.failed")}\n{e.Message}");
+                return;
+            }
+            var message = string.Format(ThemeManager.GetString("exesetup.installed"), Path.GetFileName(viewModel.FilePath));
+            DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, message, autoClearSeconds: 3));
             Close();
         }
     }

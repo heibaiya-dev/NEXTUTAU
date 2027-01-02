@@ -201,7 +201,8 @@ namespace OpenUtau.App.ViewModels {
             }
             (recentSingers, restSingers) = OrderSingers(allSingers, Preferences.Default.RecentSingers);
             var present = allSingers.Select(s => s.SingerType).ToHashSet();
-            availableTypes = TypeFilterOrder.Where(present.Contains).ToArray();
+            availableTypes = TypeFilterOrder.Where(present.Contains)
+                .Concat(present.Except(TypeFilterOrder).OrderBy(DisplayName)).ToArray();
             if (TypeFilter is { } filter && !availableTypes.Contains(filter)) {
                 TypeFilter = null;
             }
@@ -243,7 +244,7 @@ namespace OpenUtau.App.ViewModels {
             USingerType.Enunu => "ENUNU",
             USingerType.Vogen => "Vogen",
             USingerType.Voicevox => "VOICEVOX",
-            _ => type.ToString(),
+            _ => SingerPlugins.SingerPluginHost.Instance.TypeName(type) ?? type.ToString(),
         };
 
         bool MatchesTypeFilter(USingerType type) =>
@@ -403,34 +404,7 @@ namespace OpenUtau.App.ViewModels {
             if (mainWindow == null) {
                 return;
             }
-            var file = await FilePicker.OpenFileAboutSinger(
-                mainWindow, "menu.tools.singer.install", FilePicker.ArchiveFiles);
-            if (file == null) {
-                return;
-            }
-            try {
-                if (file.EndsWith(Core.Vogen.VogenSingerInstaller.FileExt)) {
-                    Core.Vogen.VogenSingerInstaller.Install(file);
-                    return;
-                }
-                if (file.EndsWith(PackageManager.OudepExt)) {
-                    await PackageManager.Inst.InstallFromFileAsync(file);
-                    return;
-                }
-
-                var setup = new SingerSetupDialog() {
-                    DataContext = new SingerSetupViewModel() {
-                        ArchiveFilePath = file,
-                    },
-                };
-                _ = setup.ShowDialog(mainWindow);
-                if (setup.Position.Y < 0) {
-                    setup.Position = setup.Position.WithY(0);
-                }
-            } catch (Exception e) {
-                Log.Error(e, $"Failed to install singer {file}");
-                _ = await MessageBox.ShowError(mainWindow, new MessageCustomizableException($"Failed to install singer {file}", $"<translate:errors.failed.installsinger>: {file}", e));
-            }
+            await mainWindow.PickSingerPackageAsync();
         }
 
         public void OpenSingersFolder() {

@@ -534,12 +534,24 @@
                 <Button Content="去除人声并保存伴奏…" Click="OnRemoveVocalsClick" IsEnabled="{Binding Transcribe.CanSeparate}" Margin="0,3,0,0"/>
               </StackPanel>
               <Border Height="1" Background="{DynamicResource AgentStrokeBrush}"/>
-              <StackPanel Spacing="10">
-                <StackPanel Orientation="Horizontal" Spacing="7">
+              <StackPanel Spacing="6" IsEnabled="{Binding !Transcribe.IsRunning}">
+                <TextBlock Text="提取内容" FontSize="13" FontWeight="SemiBold"/>
+                <ComboBox Name="TranscribeMode" ItemsSource="{Binding Transcribe.Modes}"
+                          SelectedIndex="{Binding Transcribe.ModeIndex, Mode=TwoWay}" AutomationProperties.Name="提取内容"/>
+                <StackPanel Spacing="6" IsVisible="{Binding Transcribe.PitchOnly}">
+                  <TextBlock Text="PIT 目标轨道" FontSize="13" FontWeight="SemiBold"/>
+                  <ComboBox Name="PitchTargetTrack" ItemsSource="{Binding Transcribe.PitchTargets}"
+                            SelectedItem="{Binding Transcribe.SelectedPitchTarget, Mode=TwoWay}"
+                            PlaceholderText="选择已有音符的轨道" AutomationProperties.Name="PIT 目标轨道"/>
+                  <TextBlock Text="按工程时间对齐，只替换与人声重叠的音符上的 PITD，不添加音符。" Classes="agentMeta" TextWrapping="Wrap"/>
+                </StackPanel>
+              </StackPanel>
+              <StackPanel Spacing="10" IsEnabled="{Binding !Transcribe.IsRunning}">
+                <StackPanel Orientation="Horizontal" Spacing="7" IsVisible="{Binding !Transcribe.PitchOnly}">
                   <PathIcon Data="{StaticResource AgentIconSliders}" Foreground="{DynamicResource AgentAccentBrush}" Width="14" Height="14"/>
                   <TextBlock Text="音符参数" FontSize="13" FontWeight="SemiBold"/>
                 </StackPanel>
-                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="9">
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="12" IsVisible="{Binding !Transcribe.PitchOnly}">
                   <StackPanel Spacing="4">
                     <TextBlock Text="最小时值 (ms)" Classes="agentMeta" TextWrapping="Wrap"/>
                     <TextBox Text="{Binding Transcribe.MinNoteMs, Mode=TwoWay}" AutomationProperties.Name="最小时值 (ms)"/>
@@ -549,16 +561,18 @@
                     <TextBox Text="{Binding Transcribe.SplitSemitones, Mode=TwoWay}" AutomationProperties.Name="切分阈值 (半音)"
                              ToolTip.Tip="音高跳变超过这个值时，切分出新的音符。"/>
                   </StackPanel>
-                  <StackPanel Grid.Row="1" Spacing="4">
+                </Grid>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                  <StackPanel Spacing="4">
                     <TextBlock Text="时间偏移 (s)" Classes="agentMeta" TextWrapping="Wrap"/>
                     <TextBox Text="{Binding Transcribe.OffsetSeconds, Mode=TwoWay}" AutomationProperties.Name="时间偏移 (s)" ToolTip.Tip="负值表示提前。"/>
                   </StackPanel>
-                  <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                  <StackPanel Grid.Column="1" Spacing="4" IsVisible="{Binding !Transcribe.PitchOnly}">
                     <TextBlock Text="默认歌词" Classes="agentMeta"/>
                     <TextBox Text="{Binding Transcribe.DefaultLyric, Mode=TwoWay}" AutomationProperties.Name="默认歌词"/>
                   </StackPanel>
                 </Grid>
-                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="8">
+                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="8" IsVisible="{Binding !Transcribe.PitchOnly}">
                   <CheckBox Content="量化网格" IsChecked="{Binding Transcribe.Quantize, Mode=TwoWay}" VerticalAlignment="Center"/>
                   <ComboBox Grid.Column="1" IsEnabled="{Binding Transcribe.Quantize}" ItemsSource="{Binding Transcribe.QuantizeDivisors}"
                             SelectedIndex="{Binding Transcribe.QuantizeDivisorIndex, Mode=TwoWay}" AutomationProperties.Name="量化网格时值">
@@ -568,8 +582,8 @@
                   <ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding Transcribe.TargetOptions}"
                             SelectedIndex="{Binding Transcribe.SelectedTargetIndex, Mode=TwoWay}" AutomationProperties.Name="写入目标"/>
                 </Grid>
-                <CheckBox Content="智能提取音高线" IsChecked="{Binding Transcribe.ExtractPitch, Mode=TwoWay}"
-                          ToolTip.Tip="同时写入有效的人声音高起伏，跳过静音和明显误检。"/>
+                <TextBlock Text="以音频起点对齐工程零秒。正值延后，负值提前。" IsVisible="{Binding Transcribe.PitchOnly}"
+                           Classes="agentMeta" TextWrapping="Wrap"/>
               </StackPanel>
             </StackPanel>
           </ScrollViewer>
@@ -593,7 +607,7 @@
               <ProgressBar Value="{Binding Transcribe.Progress}" Maximum="100" Height="3" IsVisible="{Binding Transcribe.IsRunning}"
                            Background="{DynamicResource AgentStrokeBrush}" Foreground="{DynamicResource AgentAccentBrush}"/>
               <Grid ColumnDefinitions="*,Auto,Auto">
-                <Button Content="开始扒谱" Classes.accent="{Binding !Transcribe.CanWrite}" HorizontalAlignment="Stretch"
+                <Button Content="{Binding Transcribe.StartLabel}" Classes.accent="{Binding !Transcribe.CanWrite}" HorizontalAlignment="Stretch"
                         Command="{Binding Transcribe.StartCommand}" IsEnabled="{Binding Transcribe.CanRun}"/>
                 <Button Grid.Column="1" Content="取消" Margin="8,0,0,0" Command="{Binding Transcribe.CancelCommand}"
                         IsVisible="{Binding Transcribe.IsRunning}" IsEnabled="{Binding Transcribe.IsRunning}"/>

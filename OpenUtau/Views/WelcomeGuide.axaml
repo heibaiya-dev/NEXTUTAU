@@ -47,7 +47,10 @@
         <Border Name="ScoreFrame" CornerRadius="18" ClipToBounds="True" Background="{DynamicResource FluentAccentSoftBrush}">
           <c:WelcomeScore x:Name="Score" Height="180" IsHitTestVisible="False"/>
         </Border>
-        <TextBlock Name="IntroText" Text="从第一句歌词，到有起伏的歌声。" TextAlignment="Center" FontSize="16" Margin="0,5,0,0"/>
+        <StackPanel Name="IntroText" Spacing="10" Margin="0,5,0,0">
+          <TextBlock Text="从第一句歌词，到有起伏的歌声。" TextAlignment="Center" FontSize="16"/>
+          <TextBlock Classes="hint" Text="{DynamicResource watermark.notice}" TextAlignment="Center" TextWrapping="Wrap"/>
+        </StackPanel>
         <StackPanel Name="ModelLesson" IsVisible="False" Spacing="15">
           <TextBlock Text="点击工程顶部的 Agent，再点输入框下方的模型名。选择“会话模型”可切换服务，拖动思考强度滑块即可为本次对话调档。" LineHeight="23"/>
           <Border Classes="guideCard">

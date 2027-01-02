@@ -16,6 +16,7 @@ namespace OpenUtau.App.Updates {
     internal static class HotfixPackages {
         const string PackageId = UpdaterViewModel.VelopackPackId;
         const long MaxPackageBytes = 1024L * 1024 * 1024;
+        static readonly FastMirrorDownload SharedDownload = new(UpdateChecks.Packages);
 
         internal static Task<UpdateOffer?> CreateOfferAsync(HotfixPatch patch, CancellationToken token) =>
             CreateOfferAsync(patch, OS.IsWindows() ? OS.GetUpdaterRid() : null,
@@ -67,7 +68,7 @@ namespace OpenUtau.App.Updates {
 
         sealed class SignedSource(HttpClient http, HotfixPatch patch, SemanticVersion current,
                 VelopackAsset full, VelopackAsset? delta) : DesktopUpdateSource(http, [], default) {
-            readonly FastMirrorDownload downloader = new(http);
+            readonly FastMirrorDownload downloader = http == UpdateChecks.Packages ? SharedDownload : new(http);
 
             public override Task<VelopackAssetFeed> GetReleaseFeed(IVelopackLogger logger, string? appId,
                     string channel, Guid? stagingId, VelopackAsset? latestLocalRelease) {

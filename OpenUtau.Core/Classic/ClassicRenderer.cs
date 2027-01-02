@@ -168,14 +168,14 @@ namespace OpenUtau.Classic {
 
         static void ResampleToFile(ResamplerItem item, CancellationToken token) {
             try {
-                if (item.resampler is ExeResampler) {
+                if (item.resampler is ExeResampler external) {
                     // Different pitch requests can still write the same .frq/analysis
                     // sidecar. Always acquire the output first, then the staged source.
                     var gate = Renderers.GetCacheLock(item.inputTemp);
                     while (!Monitor.TryEnter(gate, 50)) token.ThrowIfCancellationRequested();
                     try {
                         token.ThrowIfCancellationRequested();
-                        item.resampler.DoResamplerReturnsFile(item, Log.Logger);
+                        external.DoResamplerReturnsFile(item, Log.Logger, token);
                     } finally {
                         Monitor.Exit(gate);
                     }

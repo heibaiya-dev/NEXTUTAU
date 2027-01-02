@@ -1,9 +1,9 @@
-using System.Linq;
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
@@ -29,9 +29,52 @@ namespace OpenUtau.App.ViewModels.Assistant {
         };
 
         bool engineReady;
-        bool extractPitch = true;
+        int modeIndex = 2;
+        PitchTrackOption? pitchTarget;
         public Func<string, Task<bool>>? ConfirmModelDownload { get; set; }
-        public bool ExtractPitch { get => extractPitch; set => this.RaiseAndSetIfChanged(ref extractPitch, value); }
+        public IReadOnlyList<string> Modes { get; } = ["只扒音符", "只扒 PIT（音高线）", "音符 + PIT"];
+        public int ModeIndex {
+            get => modeIndex;
+            set {
+                if (isRunning || value < 0 || value >= Modes.Count || value == modeIndex) return;
+                this.RaiseAndSetIfChanged(ref modeIndex, value);
+                this.RaisePropertyChanged(nameof(PitchOnly));
+                this.RaisePropertyChanged(nameof(StartLabel));
+                ClearPreview();
+                RefreshPitchTargets();
+                NotifyAvailability();
+                StatusText = ReadyText;
+            }
+        }
+        public bool PitchOnly => modeIndex == 1;
+        public string StartLabel => PitchOnly ? "提取 PIT" : "开始扒谱";
+        string ReadyText => PitchOnly ? "提取后仍可调整目标轨道和时间偏移，确认后再写入。" : "确认音符参数后开始扒谱。";
+        public PitchTrackOption[] PitchTargets { get; private set; } = [];
+        public PitchTrackOption? SelectedPitchTarget {
+            get => pitchTarget;
+            set {
+                this.RaiseAndSetIfChanged(ref pitchTarget, value);
+                NotifyAvailability();
+            }
+        }
+
+        void RefreshPitchTargets() {
+            if (!PitchOnly) return;
+            var options = context.Project == null ? [] : PitchTrackOption.ForProject(context.Project);
+            if (options.SequenceEqual(PitchTargets)) return;
+            var selected = pitchTarget?.Track ?? (PitchTargets.Length == 0 ? context.Track : null);
+            PitchTargets = options;
+            this.RaisePropertyChanged(nameof(PitchTargets));
+            SelectedPitchTarget = options.FirstOrDefault(option => option.Track == selected);
+        }
+
+        void ClearPreview() {
+            transcribed = null;
+            previewRequest = null;
+            previewProject = null;
+            SummaryText = string.Empty;
+            this.RaisePropertyChanged(nameof(HasResult));
+        }
         AssistantContext context = AssistantContext.Empty;
         AssistantTranscribeResult? transcribed;
         AssistantTranscribeRequest? previewRequest;
@@ -186,9 +229,11 @@ namespace OpenUtau.App.ViewModels.Assistant {
 
         public string EngineText => engineReady ? "RMVPE 已就绪" : "RMVPE · 首次使用需下载";
 
-        public bool CanRun => !isRunning && audioPath.Length > 0 && context.Project != null;
+        bool HasPitchTarget => pitchTarget != null && context.Project?.tracks.Contains(pitchTarget.Track) == true;
+        public bool CanRun => !isRunning && audioPath.Length > 0 && context.Project != null && (!PitchOnly || HasPitchTarget);
 
-        public bool CanWrite => !isRunning && transcribed?.Notes.Count > 0 && ReferenceEquals(previewProject, context.Project);
+        public bool CanWrite => !isRunning && transcribed is { Ok: true } && ReferenceEquals(previewProject, context.Project)
+            && (PitchOnly ? HasPitchTarget && transcribed.PitchTrack != null : transcribed.Notes.Count > 0);
 
         /// <summary>按钮禁用时的原因说明。</summary>
         public string ContextHint {
@@ -198,6 +243,9 @@ namespace OpenUtau.App.ViewModels.Assistant {
                 }
                 if (audioPath.Length == 0) {
                     return "先选择一个音频文件。";
+                }
+                if (PitchOnly && !HasPitchTarget) {
+                    return PitchTargets.Length == 0 ? "工程里还没有音符，请先添加或扒取音符。" : "请选择目标轨道。";
                 }
                 return isRunning ? "正在扒谱…" : string.Empty;
             }
@@ -218,9 +266,12 @@ namespace OpenUtau.App.ViewModels.Assistant {
             var previousProject = this.context.Project;
             this.context = context ?? AssistantContext.Empty;
             if (!ReferenceEquals(previousProject, this.context.Project)) {
-                transcribed = null;
-                this.RaisePropertyChanged(nameof(HasResult));
+                ClearPreview();
+                SelectedPitchTarget = null;
+                PitchTargets = [];
+                this.RaisePropertyChanged(nameof(PitchTargets));
             }
+            RefreshPitchTargets();
             NotifyAvailability();
             if (this.context.Project == null && statusText.Length == 0) {
                 StatusText = "先打开一个工程。";
@@ -234,11 +285,9 @@ namespace OpenUtau.App.ViewModels.Assistant {
             }
             if (IsRunning) return;
             AudioPath = path.Trim();
-            transcribed = null;
-            SummaryText = string.Empty;
-            this.RaisePropertyChanged(nameof(HasResult));
+            ClearPreview();
             NotifyAvailability();
-            StatusText = "已选择音频，确认参数后开始扒谱。";
+            StatusText = ReadyText;
         }
 
         /// <summary>取消正在跑的扒谱。</summary>
@@ -253,14 +302,15 @@ namespace OpenUtau.App.ViewModels.Assistant {
         /// <summary>把当前参数拼成 Core 的请求对象。</summary>
         public AssistantTranscribeRequest BuildRequest() => new AssistantTranscribeRequest {
             AudioPath = audioPath,
-            PitchCurveAmount = ExtractPitch ? 1 : 0,
+            PitchCurveAmount = modeIndex == 0 ? 0 : 1,
+            PitchTarget = PitchOnly ? pitchTarget?.Track : null,
             OffsetSeconds = offsetSeconds,
             MinNoteMs = minNoteMs,
             SplitSemitones = splitSemitones,
             Quantize = quantize,
             QuantizeDivisor = selectedDivisor,
             DefaultLyric = string.IsNullOrWhiteSpace(defaultLyric) ? "a" : defaultLyric.Trim(),
-            Target = selectedTargetIndex switch {
+            Target = PitchOnly ? TranscribeTarget.PitchOnly : selectedTargetIndex switch {
                 1 => TranscribeTarget.NewPartOnSelectedTrack,
                 2 => TranscribeTarget.SelectedTrack,
                 _ => TranscribeTarget.NewTrack,
@@ -280,12 +330,15 @@ namespace OpenUtau.App.ViewModels.Assistant {
                 StatusText = "先选择一个音频文件。";
                 return;
             }
+            if (!CanRun) {
+                StatusText = ContextHint;
+                return;
+            }
             using var cts = new CancellationTokenSource();
             cancellation = cts;
             IsRunning = true;
             Progress = 0;
-            SummaryText = string.Empty;
-            this.RaisePropertyChanged(nameof(HasResult));
+            ClearPreview();
             StatusText = "正在用 RMVPE 扒谱…";
             var stopwatch = Stopwatch.StartNew();
             var request = BuildRequest();
@@ -311,10 +364,9 @@ namespace OpenUtau.App.ViewModels.Assistant {
                     .TranscribeAsync(analysisRequest, project, progressReporter, cts.Token)
                     .ConfigureAwait(true);
                 stopwatch.Stop();
+                cts.Token.ThrowIfCancellationRequested();
                 if (!result.Ok) {
-                    transcribed = null;
-                    SummaryText = result.Summary;
-                    StatusText = "扒谱失败。";
+                    StatusText = result.Summary;
                     return;
                 }
                 if (!ReferenceEquals(project, context.Project)) { StatusText = "已切换工程，丢弃旧工程的扒谱结果。"; return; }
@@ -322,9 +374,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
                 previewProject = project;
                 previewRequest = request;
                 SummaryText = BuildSummary(result, stopwatch.Elapsed);
-                StatusText = result.Notes.Count > 0
-                    ? "扒谱完成，先看结果，满意再写入工程。"
-                    : "没有识别到音符，试试调小「最小时值」或换一段干声。";
+                StatusText = PitchOnly ? "请确认目标轨道和时间偏移后写入。" : "扒谱完成，先看结果，满意再写入工程。";
                 Progress = 100;
             } catch (OperationCanceledException) {
                 transcribed = null;
@@ -352,7 +402,7 @@ namespace OpenUtau.App.ViewModels.Assistant {
                 if (!await EnsureSeparation(cts.Token)) return;
                 StatusText = "正在去除人声，生成伴奏…";
                 Progress = 0;
-                await VocalSeparationService.SeparateAsync(path, destination, vocalsOnly: false,
+                await VocalSeparationService.ExportInstrumentalAsync(path, destination,
                     new System.Progress<double>(p => Progress = p * 100), cts.Token);
                 StatusText = "已保存伴奏：" + destination;
                 Progress = 100;
@@ -418,13 +468,12 @@ namespace OpenUtau.App.ViewModels.Assistant {
                 return;
             }
             try {
-                var applied = AssistantTranscribeService.Shared
-                    .Apply(previewRequest, preview, project, context.Part);
+                // PIT 预览是绝对音高帧；换轨或微调对齐不必重新推理。
+                var request = PitchOnly ? BuildRequest() : previewRequest;
+                var applied = AssistantTranscribeService.Shared.Apply(request, preview, project, context.Part);
                 StatusText = applied.Summary;
                 if (applied.Ok) {
-                    SummaryText = applied.Summary;
-                    transcribed = null;
-                    this.RaisePropertyChanged(nameof(HasResult));
+                    ClearPreview();
                     NotifyAvailability();
                 }
             } catch (Exception e) {

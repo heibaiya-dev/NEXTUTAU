@@ -8,6 +8,9 @@ internal static class Program {
     private const string Usage = $"""
         NEXTUTAU offline hotfix publisher
           HotfixPublisher target <code>                    Print a device hash for devices.allow or devices.deny.
+          HotfixPublisher access <id> <reason>             Read one install or screenshot target from stdin; emit a 0% draft.
+        Example: ScreenMarkReader screenshot.png | HotfixPublisher access Hotfix-Example "Public reason"
+        Review the target before setting percent to 100. Remove this patch and sign a newer revision to restore access.
           HotfixPublisher asset <path>                     Print fileName, size and sha256 for a .nupkg or .apk without executing it.
           HotfixPublisher preview <repo>                   Validate a draft in memory without a release key or writes.
           HotfixPublisher build <repo> <private-key.pem>   Sign the patches listed in channel.json with an external P-256 key.
@@ -25,6 +28,17 @@ internal static class Program {
                     break;
                 case ["target", var code]:
                     Console.WriteLine(HotfixAudience.Target(code));
+                    break;
+                case ["access", var id, var reason]:
+                    string target = Console.ReadLine()?.Trim() ?? "";
+                    if (target.Length != 64 || !target.All(char.IsAsciiHexDigitLower) ||
+                        (Console.IsInputRedirected && Console.ReadLine() != null))
+                        throw new InvalidDataException("Expected exactly one verified device target on stdin.");
+                    var rule = new HotfixPatch(id, "Android 设备使用限制", "feature", "any", "any",
+                        Action: "android-access-denied", MinVersion: HotfixManifest.AccessMinVersion,
+                        Devices: new([target]), Rollout: new(Systems: ["android"], Percent: 0, Group: HotfixManifest.AccessGroup), Reason: reason);
+                    HotfixManifest.BuildBundle(rule);
+                    Console.WriteLine(JsonSerializer.Serialize(rule, HotfixManifest.Json));
                     break;
                 case ["asset", var path]:
                     using (var file = File.OpenRead(path)) {

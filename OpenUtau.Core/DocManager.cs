@@ -165,7 +165,10 @@ namespace OpenUtau.Core {
                         Log.Information($"Skipping {file}");
                         continue;
                     }
+                    var host = SingerManager.Inst.PluginHost;
+                    bool singerPlugin = host?.IsSingerPlugin(file) == true;
                     assembly = PluginLoadContext.LoadPlugin(file);
+                    if (singerPlugin) host!.Register(assembly);
                     foreach (var type in assembly.GetExportedTypes()) {
                         if (!type.IsAbstract && type.IsSubclassOf(typeof(Phonemizer))) {
                             PhonemizerFactory.Get(type);
@@ -217,6 +220,7 @@ namespace OpenUtau.Core {
             // leftover nested install folders — field layout must match the running host.
             string name = Path.GetFileName(file);
             return name.Equals("OpenUtau.Core.dll", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("OpenUtauMobile.Plugin.Abstractions.dll", StringComparison.OrdinalIgnoreCase)
                 || name.Equals("OpenUtau.dll", StringComparison.OrdinalIgnoreCase)
                 || name.Equals("OpenUtau-Lunai.dll", StringComparison.OrdinalIgnoreCase);
         }
@@ -459,16 +463,21 @@ namespace OpenUtau.Core {
             }
         }
 
-        public void ExecuteCmd(UCommand cmd) {
+        public void ExecuteCmd(UCommand cmd) => ExecuteCmd(cmd, null);
+
+        internal void ExecuteCmd(UCommand cmd, MixPlanner.RenderTicket? ticket) {
+            // A render can be evicted or replaced while its curves / cached
+            // block snapshot are queued for delivery to the editor.
+            if (ticket is { IsCurrent: false }) return;
             if (CommandSink != null) {
                 CommandSink(cmd);
                 return;
             }
             if (mainThread != Thread.CurrentThread) {
-                if (!(cmd is ProgressBarNotification or PhraseRenderStateNotification)) {
+                if (cmd is not UNotification { IsRenderUpdate: true }) {
                     Log.Warning($"{cmd} not on main thread");
                 }
-                PostOnUIThread(() => ExecuteCmd(cmd));
+                PostOnUIThread(() => ExecuteCmd(cmd, ticket));
                 return;
             }
             ThreadGuard.AssertUi();
@@ -529,14 +538,19 @@ namespace OpenUtau.Core {
                     }
                 } else if (cmd is SingersChangedNotification) {
                     SingerManager.Inst.SearchAllSingers();
-                    bool refreshNu = false;
+                    bool refreshTracks = false;
                     foreach (var track in Project.tracks) {
                         if (track.NuSingerId != null) {
                             track.OnSingerRefreshed();
-                            refreshNu = true;
+                            refreshTracks = true;
+                        } else if (track.Singer is { } singer &&
+                                SingerManager.Inst.PluginHost?.GetRendererIds(singer.SingerType).Length > 0) {
+                            track.Singer = SingerManager.Inst.GetSinger(singer.Id) ?? USinger.CreateMissing(singer.Id);
+                            track.OnSingerRefreshed();
+                            refreshTracks = true;
                         }
                     }
-                    if (refreshNu) ValidateAndRefresh();
+                    if (refreshTracks) ValidateAndRefresh();
                     SingerManager.Inst.ReleaseSingersNotInUse(Project);
                 } else if (cmd is PackagesChangedNotification) {
                     ReloadJsPhonemizers();

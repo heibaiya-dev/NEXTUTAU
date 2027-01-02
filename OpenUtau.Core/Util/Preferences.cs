@@ -346,7 +346,9 @@ namespace OpenUtau.Core.Util {
             public bool TintPianoRollBackgroundWithTrackColor = false;
             public string DefaultTrackColor = "Blue";
             public bool ClearCacheOnQuit = false;
-            public bool PreRender = false;
+            // 旧版会把默认的 PreRender=false 写入配置。新开关只迁移一次，之后仍记住用户主动关闭的选择。
+            [JsonProperty("AutoPreRender")]
+            public bool PreRender = true;
             public bool UseModernPlayhead = true;
             // 新配置按机器分配；已有配置与手动选择的并发数仍优先。
             public int NumRenderThreads = Math.Clamp(Environment.ProcessorCount / 2, 2, 6);
@@ -406,7 +408,6 @@ namespace OpenUtau.Core.Util {
             public List<string> RecentFiles = new List<string>();
             public string SkipUpdate = string.Empty;
             public bool CheckForUpdatesOnStartup = true;
-            public bool? HotfixesEnabled;
             public bool HotfixFeatures = true;
             public bool HotfixBeta;
             public string AdditionalSingerPath = string.Empty;

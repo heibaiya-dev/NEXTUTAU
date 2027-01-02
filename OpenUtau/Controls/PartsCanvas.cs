@@ -287,9 +287,9 @@ namespace OpenUtau.App.Controls {
             if (partControls.TryGetValue(part, out var control)) control.UpdateRenderStatus(phrase, rendered);
         }
 
-        public void HandleRebuildPhraseBlocksEvent(UVoicePart part) {
-            if (partControls.TryGetValue(part, out var control) && control.RebuildPhraseBlocks(part)) {
-                control.Redraw();
+        public void HandleRebuildPhraseBlocksEvent(UVoicePart part, IReadOnlySet<ulong>? cached = null) {
+            if (partControls.TryGetValue(part, out var control) && control.RebuildPhraseBlocks(part, cached)) {
+                CoalescedInvalidate.Request(control);
             }
         }
 

@@ -10,6 +10,7 @@ namespace OpenUtau.Classic {
     public class ToolsManager : SingletonBase<ToolsManager> {
         static object _locker = new object();
 
+        private readonly Dictionary<string, NativeRenderer> nativeRenderers = new();
         private readonly List<IResampler> resamplers = new List<IResampler>();
         private readonly List<IWavtool> wavtools = new List<IWavtool>();
         private readonly Dictionary<string, IResampler> resamplersMap
@@ -33,6 +34,41 @@ namespace OpenUtau.Classic {
             }
         }
 
+        internal string[] NativeRendererIds {
+            get { lock (_locker) return nativeRenderers.Keys.Order(StringComparer.Ordinal).ToArray(); }
+        }
+
+        internal NativeRenderer? GetNativeRenderer(string id) {
+            lock (_locker) return nativeRenderers.GetValueOrDefault(id);
+        }
+
+        // Only resolve project IDs through the registry. Never load an arbitrary path from a USTX.
+        void SearchRenderers() {
+            nativeRenderers.Clear();
+            string root = PathManager.Inst.RenderersPath;
+            try {
+                Directory.CreateDirectory(root);
+                foreach (string path in Directory.EnumerateFiles(root, "*", new EnumerationOptions { RecurseSubdirectories = true })) {
+                    if (!IsNativeTool(path)) continue;
+                    string id = Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
+                    nativeRenderers[id] = new NativeRenderer(id, path);
+                }
+            } catch (Exception e) {
+                Log.Error(e, "Failed to search native renderers.");
+            }
+        }
+
+        static bool IsNativeTool(string path) {
+            if (!NativeTool.IsSharedObject(path)) return false;
+            try {
+                NativeTool.Validate(path);
+                return true;
+            } catch (Exception e) {
+                Log.Warning(e, "Skipping incompatible native tool {File}", path);
+                return false;
+            }
+        }
+
         IResampler LoadResampler(string filePath, string basePath) {
             if (!File.Exists(filePath)) {
                 return null;
@@ -41,7 +77,7 @@ namespace OpenUtau.Classic {
             if ((OS.IsWindows() || !string.IsNullOrEmpty(Preferences.Default.WinePath)) && (ext == ".exe" || ext == ".bat")) {
                 return new ExeResampler(filePath, basePath);
             } 
-            if (!OS.IsWindows() && (ext == ".sh" || string.IsNullOrEmpty(ext))) {
+            if (IsNativeTool(filePath) || (!OS.IsWindows() && (ext == ".sh" || string.IsNullOrEmpty(ext)))) {
                 return new ExeResampler(filePath, basePath);
             }
             return null;
@@ -55,7 +91,7 @@ namespace OpenUtau.Classic {
             if ((OS.IsWindows() || !string.IsNullOrEmpty(Preferences.Default.WinePath)) && (ext == ".exe" || ext == ".bat")) {
                 return new ExeWavtool(filePath, basePath);
             } 
-            if (!OS.IsWindows() && (ext == ".sh" || string.IsNullOrEmpty(ext))) {
+            if (IsNativeTool(filePath) || (!OS.IsWindows() && (ext == ".sh" || string.IsNullOrEmpty(ext)))) {
                 return new UnixWavtool(filePath, basePath);
             }
             return null;
@@ -63,6 +99,7 @@ namespace OpenUtau.Classic {
 
         public void Initialize() {
             lock (_locker) {
+                SearchRenderers();
                 SearchResamplers();
                 SearchWavtools();
             }
@@ -93,7 +130,6 @@ namespace OpenUtau.Classic {
                 }
             } catch (Exception e) {
                 Log.Error(e, "Failed to search resamplers.");
-                resamplers.Clear();
             }
             foreach (var resampler in resamplers) {
                 resamplersMap[resampler.ToString()] = resampler;
@@ -117,8 +153,7 @@ namespace OpenUtau.Classic {
                     }
                 }
             } catch (Exception e) {
-                Log.Error(e, "Failed to search resamplers.");
-                wavtools.Clear();
+                Log.Error(e, "Failed to search wavtools.");
             }
             foreach (var wavtool in wavtools) {
                 wavtoolsMap[wavtool.ToString()] = wavtool;

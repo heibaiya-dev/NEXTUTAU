@@ -15,6 +15,7 @@ namespace OpenUtau.Core.Util {
         static readonly string[] SharedAssemblyNames = {
             "OpenUtau.Core",
             "OpenUtau.Plugin.Builtin",
+            "OpenUtauMobile.Plugin.Abstractions",
         };
 
         readonly AssemblyDependencyResolver resolver;

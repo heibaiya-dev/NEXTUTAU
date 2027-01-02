@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -19,7 +20,8 @@ namespace OpenUtau.Core.Assistant.Transcribe {
     public sealed record RmvpeFrameTrack(float[] MidiPitch, bool[] VoicedFrames, double FrameSeconds) {
         public int FrameCount => MidiPitch.Length;
 
-        public double DurationSeconds => MidiPitch.Length * FrameSeconds;
+        // 最后一帧可能不足 10 ms，写入时以解码后的实际时长为准。
+        public double DurationSeconds { get; init; } = MidiPitch.Length * FrameSeconds;
 
         /// <summary>取某个音频时间点（毫秒）的音高，线性插值；没有观测时返回 NaN。</summary>
         public float MidiAt(double milliseconds) {
@@ -223,6 +225,15 @@ namespace OpenUtau.Core.Assistant.Transcribe {
 
         /// <summary>把一次运行的结果整理成契约结果（含 OffsetSeconds 与量化）。</summary>
         public AssistantTranscribeResult BuildResult(RmvpeRunResult run, AssistantTranscribeRequest request) {
+            if (request.Target == TranscribeTarget.PitchOnly) {
+                bool voiced = run.Track.MidiPitch.Zip(run.Track.VoicedFrames)
+                    .Any(frame => frame.Second && float.IsFinite(frame.First));
+                return new AssistantTranscribeResult(voiced, voiced
+                    ? $"已提取 PIT · 音频 {run.AudioDurationSeconds:F1} 秒"
+                    : "未检测到有效的人声音高，请换一段音频。", []) {
+                    PitchTrack = voiced ? run.Track with { DurationSeconds = run.AudioDurationSeconds } : null,
+                };
+            }
             var notes = MapSegmentsToNotes(run.Segments, run.Track.FrameSeconds, request, secondsToTick, resolution);
             string detail =
                 $"模型：{ModelPath}\n" +
@@ -289,6 +300,11 @@ namespace OpenUtau.Core.Assistant.Transcribe {
                 }
             }
 
+            if (request.Target == TranscribeTarget.PitchOnly) {
+                progress?.Report(1);
+                return new RmvpeRunResult(new RmvpeFrameTrack(midiPitch, voicedFrames, FrameSeconds),
+                    [], audio.DurationSeconds, stopwatch.Elapsed.TotalSeconds);
+            }
             var confidence = BuildConfidence(midiPitch, voicedFrames);
             var f0 = new float[midiPitch.Length];
             for (int i = 0; i < f0.Length; i++) {

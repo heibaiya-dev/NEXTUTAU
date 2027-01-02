@@ -5,7 +5,7 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
   <!--<system:String x:Key="button.apply">Apply</system:String>-->
-  <!--<system:String x:Key="button.cancel">Cancel</system:String>-->
+  <system:String x:Key="button.cancel">取消</system:String>
   <!--<system:String x:Key="button.no">No</system:String>-->
   <!--<system:String x:Key="button.off">Off</system:String>-->
   <!--<system:String x:Key="button.ok">Ok</system:String>-->
@@ -79,6 +79,10 @@
   <system:String x:Key="context.part.nopitchdetected">未從來源波形段落檢測到音高。</system:String>
   <system:String x:Key="context.part.nopitchregion">來源波形段落與目標音符段落之間沒有重疊區域。</system:String>
   <system:String x:Key="context.part.nopitchsource">沒有波形段落可用</system:String>
+  <system:String x:Key="context.part.extractpitchto">提取音高（PIT）到音軌…</system:String>
+  <system:String x:Key="context.part.nopitchtarget">沒有與此音訊重疊的音符軌道</system:String>
+  <system:String x:Key="context.part.pitchchanged">提取期間工程已變更，未寫入音高。請重試。</system:String>
+  <system:String x:Key="context.part.pitchwritten">已將 PIT 寫入「{0}」的 {1} 個段落，可一次復原。</system:String>
   <system:String x:Key="context.part.rename">重新命名段落</system:String>
   <system:String x:Key="context.part.replaceaudio">更換音訊</system:String>
   <system:String x:Key="context.part.split">在播放頭位置分割段落</system:String>
@@ -119,7 +123,17 @@ OpenUtau 致力於為 UTAU 社群建立開源編輯環境，提供現代化使�
   <system:String x:Key="dialogs.importtracks.importtempo">導入的項目包含以下節奏標記。你要使用嗎？</system:String>
   <system:String x:Key="dialogs.installdependency.caption">安裝相依性</system:String>
   <system:String x:Key="dialogs.installdependency.message">安裝 </system:String>
-  <system:String x:Key="dialogs.installdll.caption">安裝拆音器</system:String>
+  <system:String x:Key="singerplugin.menu">歌手外掛程式</system:String>
+  <system:String x:Key="singerplugin.install">安裝外掛程式 (.dll)...</system:String>
+  <system:String x:Key="singerplugin.trust">外掛程式會以你的權限執行程式碼。請只安裝來源可信的檔案。是否繼續？</system:String>
+  <system:String x:Key="singerplugin.replace">已存在同名外掛程式，是否取代？</system:String>
+  <system:String x:Key="singerplugin.restart">重新啟動應用程式後會載入已安裝的外掛程式。</system:String>
+  <system:String x:Key="singerplugin.settings">外掛程式設定</system:String>
+  <system:String x:Key="singerplugin.browser">已在瀏覽器中開啟設定。完成後按「好」，停止本機服務並重新整理歌手清單。</system:String>
+  <system:String x:Key="singerplugin.standard">一般聲庫安裝程式</system:String>
+  <system:String x:Key="singerplugin.warning">{0}：{1}</system:String>
+  <system:String x:Key="singerplugin.warning.detail">{2}</system:String>
+  <system:String x:Key="dialogs.installdll.caption">安裝外掛程式</system:String>
   <system:String x:Key="dialogs.installdll.message">安裝 </system:String>
   <system:String x:Key="dialogs.merge.caption">合併部分</system:String>
   <system:String x:Key="dialogs.merge.multitracks">不同音軌上的部分無法被合併。</system:String>
@@ -201,16 +215,16 @@ OpenUtau 致力於為 UTAU 社群建立開源編輯環境，提供現代化使�
   <system:String x:Key="errors.lyrics.regex">在正則表達式中不允許的字元</system:String>
   <system:String x:Key="errors.lyrics.regexpreview">- 正則表達式錯誤 -</system:String>
 
-  <system:String x:Key="exesetup.installing">安裝"{0}"...</system:String>
-  <system:String x:Key="exesetup.linux">在 Linux 上使用 exe 引擎或 wavtool：
-1. 從 {0} 安裝 Wine
-2. 在「偏好設定」>「進階」>「Wine 路徑」中設定 Wine 路徑</system:String>
-  <system:String x:Key="exesetup.mac">在 MacOS 上使用 exe 引擎或 wavtool：
-1. 使用以下命令安裝 Wine
-2. 在「偏好設定」>「進階」>「Wine 路徑」中設定 Wine 路徑</system:String>
-  <system:String x:Key="exesetup.resampler">安裝為引擎</system:String>
-  <system:String x:Key="exesetup.title">安裝exe檔案</system:String>
+  <system:String x:Key="exesetup.failed">工具安裝失敗。</system:String>
+  <system:String x:Key="exesetup.installed">已安裝「{0}」。</system:String>
+  <system:String x:Key="exesetup.installing">請選擇「{0}」的安裝方式：</system:String>
+  <system:String x:Key="exesetup.linux">在 Linux 上使用 .exe 工具，請從 {0} 安裝 Wine，並在「偏好設定 > 進階 > Wine 路徑」中設定路徑。</system:String>
+  <system:String x:Key="exesetup.renderer">安裝為算繪器</system:String>
+  <system:String x:Key="exesetup.resampler">安裝為重取樣器</system:String>
+  <system:String x:Key="exesetup.title">安裝算繪工具</system:String>
+  <system:String x:Key="exesetup.warning">此工具可使用你的帳號權限執行原生程式碼。請只安裝來自可信任來源的工具。</system:String>
   <system:String x:Key="exesetup.wavtool">安裝為 wavtool</system:String>
+  <system:String x:Key="exesetup.wsl">在 Windows 上使用 Linux 的 .so 檔案，需先設定 WSL，並在 WSL 的 Linux 發行版中安裝 Python 3。</system:String>
 
   <system:String x:Key="exps.abbr">縮寫</system:String>
   <system:String x:Key="exps.caption">表現</system:String>
@@ -336,7 +350,7 @@ OpenUtau 致力於為 UTAU 社群建立開源編輯環境，提供現代化使�
   <system:String x:Key="menu.tools.singer.install">安裝歌手...</system:String>
   <system:String x:Key="menu.tools.singer.installadv">安装歌手 (進階模式)...</system:String>
   <system:String x:Key="menu.tools.singers">歌手...</system:String>
-  <system:String x:Key="menu.tools.wavtoolresampler.install">安裝 Wavtool/引擎 (.exe)...</system:String>
+  <system:String x:Key="menu.tools.wavtoolresampler.install">安裝算繪器、重取樣器或 wavtool（.exe、.so）...</system:String>
   <system:String x:Key="menu.view">檢視</system:String>
 
   <system:String x:Key="mergevoicebank.back">上一步</system:String>

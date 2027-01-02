@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -10,7 +11,16 @@ using System.Threading.Tasks;
 using Serilog;
 
 namespace OpenUtau.App.Updates {
-    internal sealed record SignedCatalog(HotfixCatalog Catalog, byte[] Envelope, int Source);
+    internal sealed record SignedCatalog(HotfixCatalog Catalog, byte[] Envelope, int Source) {
+        // Both envelopes have already passed verification. Only the original signed JSON
+        // matters, not surrounding whitespace or a new signature over the same bytes.
+        internal bool SameContent(SignedCatalog other) {
+            if (Envelope.AsSpan().SequenceEqual(other.Envelope)) return true;
+            using var left = JsonDocument.Parse(Envelope);
+            using var right = JsonDocument.Parse(other.Envelope);
+            return left.RootElement.GetProperty("catalog").GetRawText() == right.RootElement.GetProperty("catalog").GetRawText();
+        }
+    }
 
     internal sealed class HotfixSource(HttpClient http, string publicKey = HotfixManifest.PublicKey) {
         const string Raw = "https://raw.githubusercontent.com/" + HotfixManifest.Repository + "/main/";
@@ -18,15 +28,21 @@ namespace OpenUtau.App.Updates {
             "https://ghfast.top/" + Raw, "https://gh-proxy.com/" + Raw, "https://ghproxy.net/" + Raw];
 
         internal static bool Recoverable(Exception e) => e is IOException or UnauthorizedAccessException or
-            HttpRequestException or OperationCanceledException or InvalidDataException or JsonException or CryptographicException;
+            HttpRequestException or OperationCanceledException or TimeoutException or InvalidDataException or JsonException or CryptographicException;
 
         internal SignedCatalog Verify(byte[] envelope, int source = 0) => new(HotfixManifest.Verify(envelope, publicKey), envelope, source);
 
+        // Publish a new order atomically; concurrent bundles keep their own snapshot.
+        volatile int[]? bundleSources;
+
         internal async Task<SignedCatalog> LatestAsync(long floor, DateTimeOffset now, CancellationToken token) {
-            // A fast mirror may still serve yesterday's snapshot. Never let it win over a newer signature.
+            // Time the actual response, but never rank a fast stale mirror above a newer signature.
+            var elapsed = new TimeSpan[Roots.Length];
             async Task<SignedCatalog?> Fetch(int index) {
                 try {
+                    long start = Stopwatch.GetTimestamp();
                     var bytes = await GetAsync(index, "manifest.json", HotfixManifest.MaxBytes, token).ConfigureAwait(false);
+                    elapsed[index] = Stopwatch.GetElapsedTime(start);
                     var result = Verify(bytes, index);
                     var catalog = result.Catalog;
                     if (catalog.Revision >= floor && catalog.PublishedAt <= now.AddMinutes(5) && now < catalog.ExpiresAt) return result;
@@ -38,24 +54,50 @@ namespace OpenUtau.App.Updates {
             }
             var choices = await Task.WhenAll(Enumerable.Range(0, Roots.Length).Select(Fetch)).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            return choices.OfType<SignedCatalog>().MaxBy(c => c.Catalog.Revision)
-                ?? throw new IOException("No current, verified hotfix index.");
+            var ranked = choices.OfType<SignedCatalog>().OrderByDescending(c => c.Catalog.Revision)
+                .ThenBy(c => elapsed[c.Source]).ToArray();
+            var latest = ranked.FirstOrDefault() ?? throw new IOException("No current, verified hotfix index.");
+            if (ranked.Any(c => c.Catalog.Revision == latest.Catalog.Revision && !c.SameContent(latest))) {
+                throw new InvalidDataException("Hotfix revision reused with different content.");
+            }
+            bundleSources = [.. ranked.Select(c => c.Source).Union(Enumerable.Range(0, Roots.Length))];
+            return latest;
         }
 
         internal async Task<byte[]> BundleAsync(HotfixPatch entry, int preferred, CancellationToken token) {
             string path = $"{entry.Id}/{entry.Id}.nuhtfx";
-            for (int i = 0; i < Roots.Length; ++i) {
-                int index = (i + preferred) % Roots.Length;
-                try {
-                    var bytes = await GetAsync(index, path, entry.Bundle!.Size, token).ConfigureAwait(false);
-                    HotfixManifest.ReadBundle(entry, bytes);
-                    return bytes;
-                } catch (Exception e) when (Recoverable(e)) {
-                    token.ThrowIfCancellationRequested();
-                    Log.Debug("Hotfix bundle unavailable from {Host}: {Type}", new Uri(Roots[index]).Host, e.GetType().Name);
+            // Give the preferred route a head start for tiny files. At most two requests per
+            // bundle can be in flight, and only a fully verified response can cancel its peer.
+            int[] order = bundleSources ?? [.. Enumerable.Range(0, Roots.Length).OrderByDescending(i => i == preferred)];
+            using var race = CancellationTokenSource.CreateLinkedTokenSource(token);
+            int cursor = -1;
+            async Task<byte[]?> Fetch() {
+                while (!race.IsCancellationRequested) {
+                    int slot = Interlocked.Increment(ref cursor);
+                    if (slot >= order.Length) break;
+                    int index = order[slot];
+                    try {
+                        // A handler that is slow to abort must not hold up a verified peer.
+                        var bytes = await GetAsync(index, path, entry.Bundle!.Size, race.Token).WaitAsync(race.Token).ConfigureAwait(false);
+                        HotfixManifest.ReadBundle(entry, bytes);
+                        race.Cancel();
+                        if (slot != 0) bundleSources = [index, .. order.Where(i => i != index)];
+                        return bytes;
+                    } catch (Exception e) when (Recoverable(e)) {
+                        token.ThrowIfCancellationRequested();
+                        if (!race.IsCancellationRequested) {
+                            Log.Debug("Hotfix bundle unavailable from {Host}: {Type}", new Uri(Roots[index]).Host, e.GetType().Name);
+                        }
+                    }
                 }
+                return null;
             }
-            throw new IOException($"No valid copy of {entry.Id}.");
+
+            var first = Fetch();
+            if (!first.IsCompleted) await Task.WhenAny(first, Task.Delay(350, race.Token)).ConfigureAwait(false);
+            var copies = await Task.WhenAll(first, Fetch()).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return copies[0] ?? copies[1] ?? throw new IOException($"No valid copy of {entry.Id}.");
         }
 
         Task<byte[]> GetAsync(int index, string path, int limit, CancellationToken token) =>

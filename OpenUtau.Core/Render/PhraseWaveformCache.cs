@@ -47,6 +47,7 @@ namespace OpenUtau.Core.Render {
         sealed class RenderingEntry {
             public int TrackNo;
             public ulong PhraseHash;
+            public MixPlanner.RenderTicket? Owner;
             public required List<(double startMs, double endMs)> Ranges;
         }
 
@@ -89,8 +90,13 @@ namespace OpenUtau.Core.Render {
 
         public static event Action? Changed;
 
-        public static void Clear() {
+        public static void Clear() => Clear(null);
+
+        internal static void Clear(MixPlanner? playback) {
             lock (positions) {
+                // A replacement worker may start as soon as EvictAll returns.
+                // Its waveform must land after, not inside, this clear.
+                playback?.EvictAll();
                 entries.Clear();
                 positions.Clear();
                 fading.Clear();
@@ -113,23 +119,25 @@ namespace OpenUtau.Core.Render {
         /// Mark absolute-ms ranges as currently rendering (waveform placeholder animation).
         /// Does not replace ranges already marked for this phrase (e.g. retake holes).
         /// </summary>
-        public static void MarkRendering(
-            int trackNo,
-            ulong phraseHash,
-            IEnumerable<(double startMs, double endMs)> absoluteRanges) {
-            if (rendering.ContainsKey(phraseHash)) {
-                Changed?.Invoke();
-                return;
-            }
+        public static void MarkRendering(int trackNo, ulong phraseHash,
+                IEnumerable<(double startMs, double endMs)> absoluteRanges) =>
+            MarkRendering(trackNo, phraseHash, absoluteRanges, null);
+
+        internal static void MarkRendering(int trackNo, ulong phraseHash,
+                IEnumerable<(double startMs, double endMs)> absoluteRanges, MixPlanner.RenderTicket? ticket) {
             var ranges = MergeRanges(absoluteRanges);
-            if (ranges.Count == 0) {
-                return;
+            lock (positions) {
+                if (ticket is { IsCurrent: false }) return;
+                if (rendering.TryGetValue(phraseHash, out var existing)) {
+                    existing.Owner = ticket; // Keep retake holes when another pass takes over.
+                } else if (ranges.Count > 0) {
+                    rendering[phraseHash] = new RenderingEntry {
+                        TrackNo = trackNo, PhraseHash = phraseHash, Ranges = ranges, Owner = ticket,
+                    };
+                } else {
+                    return;
+                }
             }
-            rendering.TryAdd(phraseHash, new RenderingEntry {
-                TrackNo = trackNo,
-                PhraseHash = phraseHash,
-                Ranges = ranges,
-            });
             Changed?.Invoke();
         }
 
@@ -154,12 +162,16 @@ namespace OpenUtau.Core.Render {
             Changed?.Invoke();
         }
 
-        public static bool ClearRendering(ulong phraseHash) {
-            if (rendering.TryRemove(phraseHash, out _)) {
-                Changed?.Invoke();
-                return true;
+        public static bool ClearRendering(ulong phraseHash) => ClearRendering(phraseHash, null);
+
+        internal static bool ClearRendering(ulong phraseHash, MixPlanner.RenderTicket? ticket) {
+            lock (positions) {
+                if (!rendering.TryGetValue(phraseHash, out var entry) ||
+                        (ticket != null && entry.Owner != ticket) ||
+                        !rendering.TryRemove(new KeyValuePair<ulong, RenderingEntry>(phraseHash, entry))) return false;
             }
-            return false;
+            Changed?.Invoke();
+            return true;
         }
 
         public static bool HasRendering(int trackNo) {
@@ -313,9 +325,11 @@ namespace OpenUtau.Core.Render {
             RemoveStaleForTrack(trackNo, keepHashes.Select(hash => (hash, double.NaN)));
         }
 
-        public static void RemoveStaleForTrack(
-            int trackNo,
-            IEnumerable<(ulong hash, double posMs)> keepSlots) {
+        public static void RemoveStaleForTrack(int trackNo, IEnumerable<(ulong hash, double posMs)> keepSlots) =>
+            RemoveStaleForTrack(trackNo, keepSlots, null);
+
+        internal static void RemoveStaleForTrack(int trackNo,
+                IEnumerable<(ulong hash, double posMs)> keepSlots, Func<bool>? isCurrent) {
             var keep = new HashSet<ulong>();
             var keepPositions = new List<double>();
             foreach (var slot in keepSlots) {
@@ -325,6 +339,7 @@ namespace OpenUtau.Core.Render {
             keepPositions.Sort();
             bool anyChanged = false;
             lock (positions) {
+                if (isCurrent?.Invoke() == false) return;
                 DateTime now = DateTime.Now;
                 foreach (var pair in entries) {
                     if (pair.Value.TrackNo != trackNo || keep.Contains(pair.Key) || fading.Contains(pair.Key)) continue;
@@ -361,9 +376,13 @@ namespace OpenUtau.Core.Render {
             ulong phraseHash,
             double posMs,
             float[] samples,
-            float[]? waveformSamples) {
+            float[]? waveformSamples) => Put(trackNo, phraseHash, posMs, samples, waveformSamples, null);
+
+        internal static bool Put(int trackNo, ulong phraseHash, double posMs, float[] samples,
+                float[]? waveformSamples, MixPlanner.RenderTicket? ticket) {
             bool changed;
             lock (positions) {
+                if (ticket is { IsCurrent: false }) return false;
                 changed = Store(trackNo, phraseHash, posMs, samples, waveformSamples);
             }
             if (changed) Changed?.Invoke();

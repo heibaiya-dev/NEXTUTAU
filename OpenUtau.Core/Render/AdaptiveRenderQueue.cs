@@ -7,7 +7,8 @@ using OpenUtau.Core.DiffSinger;
 namespace OpenUtau.Core.Render {
     /// <summary>播放、预渲染、导出共用的弹性队列。只为实际待执行的音素发放槽位。</summary>
     internal static class AdaptiveRenderQueue {
-        sealed class Batch(int count, CancellationToken token, Action<int> action, bool[]? external) {
+        sealed class Batch(int count, CancellationToken token, Action<int> action, bool[]? external, bool editor) {
+            internal readonly bool Editor = editor;
             internal readonly int Count = count;
             internal readonly CancellationToken Token = token;
             internal readonly Action<int> Execute = action;
@@ -32,9 +33,18 @@ namespace OpenUtau.Core.Render {
         static int builtInBusy, externalBusy;
         static int Busy => builtInBusy + externalBusy;
 
-        internal static void For(int count, CancellationToken token, Action<int> action, bool[]? external) {
+        internal static int PhraseCapacity {
+            get {
+                lock (waiting) {
+                    budget.Refresh(Busy);
+                    return budget.PhraseCapacity;
+                }
+            }
+        }
+
+        internal static void For(int count, CancellationToken token, Action<int> action, bool[]? external, bool editor) {
             if (count <= 0) return;
-            var batch = new Batch(count, token, action, external);
+            var batch = new Batch(count, token, action, external, editor);
             lock (waiting) {
                 waiting.Enqueue(batch);
                 Dispatch();
@@ -45,8 +55,16 @@ namespace OpenUtau.Core.Render {
 
         static void Dispatch() {
             bool boost = PerformanceProfile.Level == 4;
-            if (boost) budget.Refresh(Busy);
-            int workers = boost ? 0 : RenderWork.Workers;
+            budget.Refresh(Busy);
+            int workers = RenderWork.Workers;
+            int editorLimit = RenderActivity.Current switch {
+                RenderIntensity.Yield => 1,
+                RenderIntensity.Interactive => Math.Max(1, budget.BuiltIn / 3),
+                RenderIntensity.Fast => budget.BuiltIn,
+                _ => int.MaxValue,
+            };
+            // 普通档的用户线程上限和节能档上限在空闲时仍有效。
+            if (!boost) editorLimit = Math.Min(editorLimit, workers);
             bool reserveExternal = false;
             int remaining = waiting.Count;
             while (remaining-- > 0) {
@@ -56,12 +74,13 @@ namespace OpenUtau.Core.Render {
                     continue;
                 }
                 bool external = batch.IsExternal(batch.Next);
-                bool available = boost
-                    ? !reserveExternal && budget.CanStart(builtInBusy, externalBusy, external)
+                bool adaptive = batch.Editor || boost;
+                bool available = adaptive
+                    ? !reserveExternal && (!batch.Editor || Busy < editorLimit) && budget.CanStart(builtInBusy, externalBusy, external)
                     : Busy < workers;
                 if (!available) {
                     // 一个子进程需要三个内存单位。轮到首个外部任务时，让小任务先腾出足够的余量。
-                    if (boost && external && externalBusy == 0) reserveExternal = true;
+                    if (adaptive && external && externalBusy == 0) reserveExternal = true;
                     waiting.Enqueue(batch);
                     continue;
                 }
@@ -88,7 +107,7 @@ namespace OpenUtau.Core.Render {
                 failure = error;
             } finally {
                 lock (waiting) {
-                    if (PerformanceProfile.Level == 4) budget.Refresh(Busy);
+                    if (batch.Editor || PerformanceProfile.Level == 4) budget.Refresh(Busy);
                     if (batch.IsExternal(index)) externalBusy--; else builtInBusy--;
                     batch.Running--;
                     batch.Failure ??= failure;

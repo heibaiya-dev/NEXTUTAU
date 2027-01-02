@@ -276,9 +276,7 @@ namespace OpenUtau.App.ViewModels {
         }
 
         public void SetTrackHeight(double trackHeight) {
-            trackHeight = Math.Clamp(trackHeight, ViewConstants.TrackHeightMin, ViewConstants.TrackHeightMax);
-            trackHeight = Math.Max(trackHeight, TrackCount);
-            TrackHeight = trackHeight;
+            TrackHeight = Math.Clamp(trackHeight, ViewConstants.TrackHeightMin, ViewConstants.TrackHeightMax);
             TrackOffset = Math.Clamp(TrackOffset, 0, VScrollBarMax);
         }
 
@@ -589,7 +587,8 @@ namespace OpenUtau.App.ViewModels {
                 Notify();
                 MessageBus.Current.SendMessage(new TracksRefreshEvent());
                 MessageBus.Current.SendMessage(new TrackSelectionEvent(SelectedTracks.ToArray()));
-            } else if (cmd is UNotification) {
+            } else if (cmd is UNotification notification) {
+                if (notification.IsRenderUpdate) return;
                 if (cmd is LoadProjectNotification loadProjectNotif) {
                     Parts.Clear();
                     Parts.AddRange(loadProjectNotif.project.parts);

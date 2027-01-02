@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <!-- Display/tag: YY.version[-[BuildName-]TypeVn[.fix]], with 1-4 version components after YY. -->
-    <NextUtauReleaseVersion Condition="'$(NextUtauReleaseVersion)' == ''">26.1-Aurora-CanaryV5.5-LTSC</NextUtauReleaseVersion>
+    <NextUtauReleaseVersion Condition="'$(NextUtauReleaseVersion)' == ''">27.1-Fireworks-CanaryV1</NextUtauReleaseVersion>
     <_NextUtauBuildNamePattern>[A-Za-z][A-Za-z0-9]{0,31}</_NextUtauBuildNamePattern>
     <_NextUtauPreviewPattern>-(Alpha|Beta|Canary|Snapshot)V([1-9][0-9]{0,8})(\.[1-9][0-9]{0,8})?(?&lt;variant&gt;-?(?:Fast|Flash|LTSC))?</_NextUtauPreviewPattern>
     <_NextUtauVersionPattern>^[1-9][0-9]\.(0|[1-9][0-9]{0,2})(?:\.(0|[1-9][0-9]{0,2})){0,3}(?:(?:-$(_NextUtauBuildNamePattern))?$(_NextUtauPreviewPattern))?\z</_NextUtauVersionPattern>
@@ -37,6 +37,7 @@
     <NextUtauPackageVersion Condition="'$(NextUtauReleaseVersion)' == '26.1-Aurora-CanaryV5.5-LTSC'">$(NextUtauPackageVersion).2</NextUtauPackageVersion>
     <NextUtauDisplayName>NEXTUTAU</NextUtauDisplayName>
     <NextUtauDisplayName Condition="'$(NextUtauBuildName)' == 'Aurora'">NEXTUTAU Aurora 冬季构建</NextUtauDisplayName>
+    <NextUtauDisplayName Condition="'$(NextUtauBuildName)' == 'Fireworks'">NEXTUTAU Fireworks 花火</NextUtauDisplayName>
     <Version>$(NextUtauPackageVersion)</Version>
     <!-- CLR and PE metadata have four 16-bit fields; do not use the packed SemVer component here. -->
     <AssemblyVersion>$(_YearAndMajor).$(_Minor).$(_Patch)</AssemblyVersion>

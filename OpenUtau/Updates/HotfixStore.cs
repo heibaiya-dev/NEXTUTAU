@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 using Serilog;
 
 namespace OpenUtau.App.Updates {
-    internal sealed record HotfixSettings(bool Enabled, bool Features, bool Beta);
+    internal sealed record HotfixSettings(bool Features, bool Beta);
     internal sealed record HotfixSnapshot(SignedCatalog Signed, Dictionary<string, byte[]> Files,
             DateTimeOffset CheckedAt, bool Incomplete, HotfixLocation? Location = null) {
         internal HotfixCatalog Catalog => Signed.Catalog;
@@ -55,7 +55,7 @@ namespace OpenUtau.App.Updates {
         }
 
         internal HotfixPlan Apply(HotfixSnapshot? snapshot, HotfixSettings settings, HotfixEnvironment device, DateTimeOffset now) {
-            if (snapshot == null || !settings.Enabled) return HotfixPlan.Empty;
+            if (snapshot == null) return HotfixPlan.Empty;
             var patches = snapshot.Catalog.Patches.Select(p => snapshot.Files.TryGetValue(p.Id, out var bytes)
                 ? HotfixManifest.ReadBundle(p, bytes) : p).ToArray();
             return HotfixPlan.Select(snapshot.Catalog with { Patches = patches }, version, rid,
@@ -64,7 +64,7 @@ namespace OpenUtau.App.Updates {
 
         // Only contact the public IP service for an otherwise eligible rule in a verified catalog.
         internal HotfixRollout[] RegionalRules(HotfixCatalog catalog, HotfixSettings settings, HotfixEnvironment device, DateTimeOffset now) {
-            if (!settings.Enabled || !catalog.Patches.Any(p => p.Rollout?.UsesLocation == true)) return [];
+            if (!catalog.Patches.Any(p => p.Rollout?.UsesLocation == true)) return [];
             return HotfixPlan.Select(catalog, version, rid, device, settings.Features, settings.Beta, now,
                 preview: true, ignoreLocation: true).Active.Select(p => p.Rollout).OfType<HotfixRollout>()
                 .Where(rule => rule.UsesLocation).ToArray();
@@ -81,7 +81,7 @@ namespace OpenUtau.App.Updates {
             var signed = refreshIndex || previous == null
                 ? await source.LatestAsync(previous?.Catalog.Revision ?? 0, now, deadline.Token).ConfigureAwait(false)
                 : previous.Signed;
-            if (signed.Catalog.Revision == previous?.Catalog.Revision && !signed.Envelope.AsSpan().SequenceEqual(previous.Signed.Envelope)) {
+            if (signed.Catalog.Revision == previous?.Catalog.Revision && !signed.SameContent(previous.Signed)) {
                 throw new InvalidDataException("Hotfix revision reused with different content.");
             }
             var rules = RegionalRules(signed.Catalog, settings, device, now);

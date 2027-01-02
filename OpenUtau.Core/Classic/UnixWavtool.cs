@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using OpenUtau.Core;
@@ -19,12 +20,21 @@ namespace OpenUtau.Classic {
         public float[] Concatenate(List<ResamplerItem> resamplerItems, string tempPath, CancellationTokenSource cancellation) {
             var token = cancellation.Token;
             token.ThrowIfCancellationRequested();
-            ClassicRenderer.PrepareResamples(resamplerItems, token);
+            bool native = NativeTool.IsSharedObject(filePath);
+            ClassicRenderer.PrepareResamples(native ? resamplerItems.Where(item => !item.phone.direct) : resamplerItems, token);
             File.Delete(tempPath);
+            if (native) {
+                File.Delete(tempPath + ".whd");
+                File.Delete(tempPath + ".dat");
+            }
 
             // Only the append step depends on previous phones; never reorder it.
             foreach (var item in resamplerItems) {
                 token.ThrowIfCancellationRequested();
+                if (native) {
+                    NativeTool.Run(filePath, "wavtool", NativeArguments.Append(item, tempPath), token);
+                    continue;
+                }
                 string parameters = GenerateParameters(item, tempPath);
                 ProcessRunner.Run(filePath, parameters, Log.Logger, workDir: PathManager.Inst.CachePath, timeoutMs: 5 * 60 * 1000);
             }
@@ -48,6 +58,7 @@ namespace OpenUtau.Classic {
                 File.Delete(datFile);
             }
 
+            if (native) NativeTool.CheckOutput(tempPath);
             using var wavStream = Core.Format.Wave.OpenFile(tempPath);
             return Core.Format.Wave.GetMonoSamples(wavStream);
         }
@@ -67,7 +78,7 @@ namespace OpenUtau.Classic {
         private static extern int chmod(string pathname, int mode);
 
         public void CheckPermissions() {
-            if (OS.IsWindows() || !File.Exists(filePath)) {
+            if (OS.IsWindows() || NativeTool.IsSharedObject(filePath) || !File.Exists(filePath)) {
                 return;
             }
             int mode = (7 << 6) | (5 << 3) | 5;

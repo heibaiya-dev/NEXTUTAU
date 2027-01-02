@@ -1,16 +1,20 @@
-using ReactiveUI.SourceGenerators;
+using System;
+using System.IO;
 
 namespace OpenUtau.App.ViewModels {
-    public partial class ExeSetupViewModel : ViewModelBase {
-        public string filePath;
-        [Reactive] public partial string message { get; set; }
+    public class ExeSetupViewModel : ViewModelBase {
+        public string FilePath { get; }
+        public bool IsSharedLibrary { get; }
+        public string Message { get; }
+
         public ExeSetupViewModel(string filePath) {
-            this.filePath = filePath;
-            message = string.Format(ThemeManager.GetString("exesetup.installing"), filePath);
-            if (OS.IsMacOS()) {
-                message += "\n\n" + ThemeManager.GetString("exesetup.mac");
-            } else if(OS.IsLinux()) {
-                message += "\n\n" + string.Format(ThemeManager.GetString("exesetup.linux"), "https://www.winehq.org/");
+            FilePath = filePath;
+            IsSharedLibrary = Path.GetExtension(filePath).Equals(".so", StringComparison.OrdinalIgnoreCase);
+            Message = string.Format(ThemeManager.GetString("exesetup.installing"), filePath);
+            if (IsSharedLibrary && OS.IsWindows()) {
+                Message += "\n\n" + ThemeManager.GetString("exesetup.wsl");
+            } else if (!IsSharedLibrary && OS.IsLinux()) {
+                Message += "\n\n" + string.Format(ThemeManager.GetString("exesetup.linux"), "https://www.winehq.org/");
             }
         }
     }

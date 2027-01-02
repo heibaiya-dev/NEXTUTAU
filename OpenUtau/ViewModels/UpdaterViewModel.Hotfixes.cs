@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using OpenUtau.App.Updates;
 using OpenUtau.Core.Util;
-using ReactiveUI;
 using ReactiveUI.SourceGenerators;
 
 namespace OpenUtau.App.ViewModels {
@@ -19,15 +18,6 @@ namespace OpenUtau.App.ViewModels {
             get {
                 try { return hotfixes.DeviceCode; }
                 catch (Exception) { return ""; }
-            }
-        }
-        public bool HotfixEnabled {
-            get => HotfixService.Settings.Enabled;
-            set {
-                if (value == HotfixEnabled) return;
-                Preferences.Default.HotfixesEnabled = value;
-                this.RaisePropertyChanged();
-                SaveHotfixSettings();
             }
         }
         public bool HotfixFeatures {
@@ -67,13 +57,12 @@ namespace OpenUtau.App.ViewModels {
                 if (gate.Missing.Length > 0) lines.Add(Text("requires", gate.Patch.Title, string.Join(", ", gate.Missing)));
             }
             HotfixDetails = string.Join(Environment.NewLine, lines);
-            HotfixStatus = !HotfixEnabled ? Text("disabled") : hotfixes.Busy ? Text("checking") :
-                hotfixes.Failed ? Text("failed", plan.Active.Length) : hotfixes.Revision == 0 ? Text("idle") :
-                Text("active", plan.Active.Length, hotfixes.Revision);
+            HotfixStatus = hotfixes.Busy ? Text("checking") : hotfixes.Failed ? Text("failed", plan.Active.Length) :
+                hotfixes.Revision == 0 ? Text("idle") : Text("active", plan.Active.Length, hotfixes.Revision);
         }
 
         void UpdateHotfixButtons() {
-            CanCheckHotfix = HotfixEnabled && !hotfixes.Busy && !downloading && !finished;
+            CanCheckHotfix = !hotfixes.Busy && !downloading && !finished;
             HasHotfixOffer = hotfixes.Offer != null;
             CanInstallHotfix = CanCheckHotfix && HasHotfixOffer;
         }

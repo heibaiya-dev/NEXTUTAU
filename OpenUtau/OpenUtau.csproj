@@ -65,6 +65,7 @@
     <AssemblyMetadata Include="NextUtauBuildName" Value="$(NextUtauBuildName)" Condition="'$(NextUtauBuildName)' != ''" />
     <InternalsVisibleTo Include="OpenUtau.UiTest" />
     <None Update="Assets\FluentCaptionIcons.LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Assets\ScreenMark.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.3" />
@@ -98,6 +99,7 @@
   <ItemGroup>
     <ProjectReference Include="..\OpenUtau.Core\OpenUtau.Core.csproj" />
     <ProjectReference Include="..\OpenUtau.Plugin.Builtin\OpenUtau.Plugin.Builtin.csproj" />
+    <ProjectReference Include="..\OpenUtauMobile.Plugin.Abstractions\OpenUtauMobile.Plugin.Abstractions.csproj" />
     <!-- Build bundled language phonemizer plugins; DLLs are copied into output Plugins/. -->
     <ProjectReference Include="..\OpenUtau.Plugin.Arabic\OpenUtau.Plugin.Arabic.csproj">
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>

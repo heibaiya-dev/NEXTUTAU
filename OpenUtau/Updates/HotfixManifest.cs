@@ -29,7 +29,7 @@ namespace OpenUtau.App.Updates {
     internal sealed record HotfixPatch(string Id, string Title, string Kind, string From, string Rid,
             string? Action = null, HotfixPackage? Package = null, string? MinVersion = null, string[]? Requires = null,
             HotfixAudience? Devices = null, HotfixRollout? Rollout = null, HotfixBundle? Bundle = null,
-            HotfixAndroidPackage? AndroidPackage = null, HotfixLayout? Layout = null);
+            HotfixAndroidPackage? AndroidPackage = null, HotfixLayout? Layout = null, string? Reason = null);
     internal sealed record HotfixCatalog(int Schema, long Revision, DateTimeOffset PublishedAt,
             DateTimeOffset ExpiresAt, HotfixPatch[] Patches, HotfixAudience? Devices = null);
 
@@ -39,9 +39,11 @@ namespace OpenUtau.App.Updates {
         internal const string PublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQrE1dWFuX6e44fRgkJ1BqLU08VEz0YjyN+bT4tweJdV2/P4U/uujTIIduC3tgQTyahsYdrj3uUrBXF8B4uI1Ng==";
         internal const int MaxBundleBytes = 16384;
         internal const string UpgradeMinVersion = "26.1.0-canary.5.aurora.5.ltsc.2";
+        internal const string AccessGroup = "android-access-v1";
+        internal const string AccessMinVersion = "26.1.0-canary.5.aurora.5.ltsc.3";
         static readonly SemanticVersion UpgradeFloor = SemanticVersion.Parse(UpgradeMinVersion);
         sealed record Body(string Id, string Action, HotfixPackage? Package = null,
-                HotfixAndroidPackage? AndroidPackage = null, HotfixLayout? Layout = null);
+                HotfixAndroidPackage? AndroidPackage = null, HotfixLayout? Layout = null, string? Reason = null);
         internal const int MaxBytes = 128 * 1024;
         internal static readonly JsonSerializerOptions Json = new() {
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -59,7 +61,7 @@ namespace OpenUtau.App.Updates {
         static void RequirePayloadValues(JsonTypeInfo type) {
             if (type.Type != typeof(HotfixPatch) && type.Type != typeof(Body) && type.Type != typeof(HotfixPackage)) return;
             foreach (var field in type.Properties) {
-                if (field.Name is "action" or "package" or "androidPackage" or "layout" or "bundle" or "delta") {
+                if (field.Name is "action" or "package" or "androidPackage" or "layout" or "reason" or "bundle" or "delta") {
                     field.IsSetNullable = false;
                 }
             }
@@ -95,15 +97,15 @@ namespace OpenUtau.App.Updates {
         internal static (HotfixPatch Entry, byte[] Bytes) BuildBundle(HotfixPatch source) {
             if (source.Bundle != null || source.Action == null || !ValidId(source.Id)) throw new InvalidDataException("Invalid hotfix source.");
             CheckAction(source);
-            var body = new Body(source.Id, source.Action, source.Package, source.AndroidPackage, source.Layout);
+            var body = new Body(source.Id, source.Action, source.Package, source.AndroidPackage, source.Layout, source.Reason);
             var bytes = JsonSerializer.SerializeToUtf8Bytes(body, Json);
             var bundle = new HotfixBundle(bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)));
             // Keep the schema-1 routing index readable even to clients that know none of these actions.
-            return (source with { Action = null, Package = null, AndroidPackage = null, Layout = null, Bundle = bundle }, bytes);
+            return (source with { Action = null, Package = null, AndroidPackage = null, Layout = null, Reason = null, Bundle = bundle }, bytes);
         }
 
         static bool HasBody(HotfixPatch entry) => entry.Action != null || entry.Package != null ||
-            entry.AndroidPackage != null || entry.Layout != null;
+            entry.AndroidPackage != null || entry.Layout != null || entry.Reason != null;
 
         internal static HotfixPatch ReadBundle(HotfixPatch entry, byte[] bytes) {
             if (HasBody(entry) || entry.Bundle == null || bytes.Length > MaxBundleBytes || bytes.Length != entry.Bundle.Size ||
@@ -114,6 +116,7 @@ namespace OpenUtau.App.Updates {
             if (body == null || body.Id != entry.Id) throw new InvalidDataException("Mismatched hotfix ID.");
             var patch = entry with {
                 Action = body.Action, Package = body.Package, AndroidPackage = body.AndroidPackage, Layout = body.Layout,
+                Reason = body.Reason,
             };
             CheckAction(patch);
             return patch;
@@ -163,6 +166,8 @@ namespace OpenUtau.App.Updates {
             if (p.Kind is not ("fix" or "feature" or "beta") || (p.From != "any" && !ValidVersion(p.From)) ||
                     (p.Action == "package") != (p.Package != null) ||
                     (p.Action == "android-package") != (p.AndroidPackage != null) ||
+                    (p.Action == "android-access-denied") != (p.Reason != null) ||
+                    (p.Action == "android-access-denied") != (p.Rollout?.Group == AccessGroup) ||
                     (p.Action == "mobile-layout") != (p.Layout != null)) {
                 throw new InvalidDataException($"Invalid hotfix action or payload for {p.Id}.");
             }
@@ -179,6 +184,17 @@ namespace OpenUtau.App.Updates {
                     if (!MobileOnly(p)) {
                         throw new InvalidDataException("mobile-https-links requires a mobile RID or mobile-only rollout.systems.");
                     }
+                    break;
+                case "android-access-denied":
+                    if (p.Kind != "feature" || p.From != "any" || p.Rid != "any" || p.Requires != null ||
+                            p.Devices is not { Allow.Length: > 0, Deny: null } ||
+                            p.Rollout is not { Systems: ["android"], Percent: 0 or 100, Languages: null, UsesLocation: false, Group: AccessGroup } ||
+                            p.MinVersion == null || !ValidVersion(p.MinVersion) ||
+                            SemanticVersion.Parse(p.MinVersion) < SemanticVersion.Parse(AccessMinVersion) ||
+                            p.Reason is not { Length: > 0 and <= 240 } reason || reason.Trim() != reason || reason.Any(char.IsControl)) {
+                        throw new InvalidDataException($"android-access-denied requires explicit devices.allow, Android only, 0 or 100%, minVersion >= {AccessMinVersion} and a public reason (1–240 characters).");
+                    }
+                    CheckDevices(p.Devices);
                     break;
                 case "android-package" when p.AndroidPackage is { } android:
                     if (!HasUpgradeFloor(p) || p.Rid is not ("android-arm64" or "android-x64") ||

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Keep the mobile SDK's assembly identity; only the host supplies this contract and Core. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\OpenUtau.Core\OpenUtau.Core.csproj" Private="false" />
+    <None Update="LICENSE;NOTICE.txt" CopyToOutputDirectory="PreserveNewest" TargetPath="licenses/SingerPluginSdk/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

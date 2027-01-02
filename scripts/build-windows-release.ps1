@@ -53,8 +53,8 @@ if (-not $PSBoundParameters.ContainsKey('Version')) {
         if (-not $type) { throw '请选择 1–5，或输入 Alpha、Beta、Canary、Snapshot、正式版。' }
         $iteration = (Read-Host 'V 号（例如 4 或 4.1，不加 V）').Trim()
         if ($iteration -cnotmatch "^${iterationPattern}\z") { throw 'V 号可带一段修订号，每段为 1 至 9 位正整数，不加前导零。' }
-        $buildName = (Read-Host '构建名（回车使用 Aurora；输入 - 不加构建名）').Trim()
-        if ($buildName -eq '') { $buildName = 'Aurora' }
+        $buildName = (Read-Host '构建名（回车使用 Fireworks；输入 - 不加构建名）').Trim()
+        if ($buildName -eq '') { $buildName = 'Fireworks' }
         if ($buildName -ne '-') {
             if ($buildName -cnotmatch "^${buildNamePattern}\z") { throw '构建名须以英文字母开头，最多 32 位，只能包含英文字母和数字。' }
             $Version += "-$buildName"
@@ -236,6 +236,6 @@ foreach ($asset in @($feed, $full[0])) {
 $checksums = foreach ($file in $artifacts) {
     "$((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($file))"
 }
-$checksumText = ($checksums -join [Environment]::NewLine) + [Environment]::NewLine
+$checksumText = ($checksums -join "`n") + "`n"
 [System.IO.File]::WriteAllText((Join-Path $releaseDir 'SHA256SUMS.txt'), $checksumText, $utf8NoBom)
 Get-Item -LiteralPath $artifacts | Select-Object FullName, Length

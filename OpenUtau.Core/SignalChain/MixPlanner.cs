@@ -40,6 +40,7 @@ namespace OpenUtau.Core {
         internal sealed record CachedPcm(Frozen<float> pcm, double posMs, double durMs, int channels,
             WaveKey? Wave = null) {
             internal LinkedListNode<(UPart part, ulong hash)>? history;
+            internal object? RenderStamp { get; init; }
             internal long Bytes => (long)pcm.Buffer.Length * sizeof(float);
         }
 
@@ -161,7 +162,7 @@ namespace OpenUtau.Core {
             // 相同内容可以出现在多个位置。按插入顺序反向链接，常见的唯一键不单独分配列表。
             public int TrackOffset;
             public readonly Dictionary<ulong, int> LastSlot = [];
-            public readonly List<(int previous, double offsetMs, double estimatedLengthMs, int channels)> specs = [];
+            public readonly List<(int previous, double offsetMs, double estimatedLengthMs, int channels, ulong hash)> specs = [];
             public readonly List<SampleSlot> samples = new List<SampleSlot>();
         }
 
@@ -178,6 +179,96 @@ namespace OpenUtau.Core {
         // that completion covered. Content-keyed: edited phrases are no longer in the
         // set, so the part reads as unrendered again.
         private readonly Dictionary<UPart, HashSet<ulong>> completeParts = new Dictionary<UPart, HashSet<ulong>>();
+
+        // The render lane owns a session even after its worker has finished (warm
+        // pause). A cleared part may be retried within that lane; a replaced lane
+        // must never publish into the next session, even for identical hashes.
+        private volatile CancellationTokenSource? renderOwner;
+        private readonly ConditionalWeakTable<UPart, RenderTicket> renderTickets = new();
+        private volatile bool sessionInvalidated;
+        internal bool SessionInvalidated => sessionInvalidated;
+
+        // An edit pass only knows the new hashes. It cannot take over the lane
+        // until all slots of the device's original snapshot can play on their own.
+        internal bool HasPendingSlots {
+            get {
+                lock (lockObj) {
+                    foreach (var part in sessionParts.Values) {
+                        foreach (var slot in part.samples) {
+                            if (slot.State == SlotState.Pending) return true;
+                        }
+                    }
+                    return false;
+                }
+            }
+        }
+
+        // 分句通知到达时只核对变化的分片。选区外的新乐句不必让短循环重建整条混音链。
+        internal bool MatchesLoopLayout(UVoicePart part, int startTick, int endTick) {
+            lock (part) {
+                lock (lockObj) {
+                    sessionParts.TryGetValue(part, out var session);
+                    int index = 0;
+                    foreach (var phrase in part.renderPhrases) {
+                        if (phrase.end <= startTick || phrase.position >= endTick) continue;
+                        if (session == null || index >= session.specs.Count) return false;
+                        var spec = session.specs[index++];
+                        if (spec.hash != phrase.hash || spec.offsetMs != phrase.Layout.StartMs ||
+                                spec.estimatedLengthMs != phrase.Layout.EstimatedMs) return false;
+                    }
+                    return index == (session?.specs.Count ?? 0);
+                }
+            }
+        }
+
+        internal sealed class RenderTicket(MixPlanner planner, CancellationTokenSource owner) {
+            internal volatile bool Evicted;
+            internal readonly object Stamp = new();
+            internal bool IsCurrent => !Evicted && planner.IsCurrent(owner);
+
+            // 早到的曲线由当前写入者发布。交接后仅同一份已提交的 PCM 可以接收迟到的曲线，
+            // 淘汰或用相同哈希重新推理都会使旧通知失效，旧票据不再有写入权。
+            internal bool CanDeliverCurves(UPart part, ulong hash) {
+                lock (planner.lockObj) {
+                    return IsCurrent || !Evicted && planner.TryGetCache(part, hash, out var pcm) && pcm.RenderStamp == Stamp;
+                }
+            }
+        }
+
+        internal bool IsCurrent(CancellationTokenSource owner) =>
+            ReferenceEquals(renderOwner, owner) && !owner.IsCancellationRequested;
+
+        internal void BeginRender(CancellationTokenSource owner) {
+            lock (lockObj) {
+                if (owner.IsCancellationRequested) return;
+                renderOwner = owner;
+                renderTickets.Clear();
+            }
+        }
+
+        internal RenderTicket? BeginPart(UPart part, CancellationTokenSource owner, bool retry) {
+            lock (part) {
+                lock (lockObj) {
+                    if (!IsCurrent(owner) || (retry && !sessionParts.ContainsKey(part))) return null;
+                    var ticket = new RenderTicket(this, owner);
+                    renderTickets.AddOrUpdate(part, ticket);
+                    return ticket;
+                }
+            }
+        }
+
+        internal void EndSession(bool keepRender = false) {
+            lock (lockObj) {
+                // 停止输出可以只卸下设备快照，已启动的乐句继续写入同一工程的 PCM 缓存。
+                if (!keepRender) {
+                    renderOwner = null;
+                    renderTickets.Clear();
+                }
+                sessionInvalidated = false;
+                sessionParts.Clear();
+                tracks.Clear();
+            }
+        }
 
         // ==================== session setup ====================
 
@@ -229,8 +320,15 @@ namespace OpenUtau.Core {
         /// Starts a playback session. Every spec becomes a slot: Ready with cached
         /// pcm when the cache holds the (part, hash) entry, Pending otherwise.
         /// </summary>
-        public void BeginSession(IReadOnlyList<SlotSpec> specs) {
+        public void BeginSession(IReadOnlyList<SlotSpec> specs) => BeginSession(specs, null);
+
+        internal void BeginSession(IReadOnlyList<SlotSpec> specs, CancellationTokenSource? owner) {
             lock (lockObj) {
+                // Preparation can wait for a phrase build. A stop/project change
+                // in that interval must not replace the new transport's sources.
+                if (owner != null && !IsCurrent(owner)) throw new OperationCanceledException(owner.Token);
+                if (owner == null) EndSession();
+                sessionInvalidated = false;
                 tracks.Clear();
                 sessionParts.Clear();
                 foreach (var spec in specs) {
@@ -246,7 +344,7 @@ namespace OpenUtau.Core {
                     part.track.SlotCount++;
                     int previous = part.LastSlot.TryGetValue(spec.PhraseHash, out int last) ? last : -1;
                     part.LastSlot[spec.PhraseHash] = part.specs.Count;
-                    part.specs.Add((previous, spec.OffsetMs, spec.EstimatedLengthMs, spec.Channels));
+                    part.specs.Add((previous, spec.OffsetMs, spec.EstimatedLengthMs, spec.Channels, spec.PhraseHash));
                     if (spec.PreparedWave != null) Store(spec.Part, 0, spec.PreparedWave);
                     SampleSlot slot;
                     if (TryGetCache(spec.Part, spec.PhraseHash, out var cached)) {
@@ -288,13 +386,15 @@ namespace OpenUtau.Core {
             PublishRenderedPcm(part, phraseHash, posMs, durMs, channels, pcm, CancellationToken.None);
         }
 
-        internal void PublishRenderedPcm(UPart part, ulong phraseHash,
-                double posMs, double durMs, int channels, float[] pcm, CancellationToken cancellation) {
+        internal bool PublishRenderedPcm(UPart part, ulong phraseHash, double posMs, double durMs,
+                int channels, float[] pcm, CancellationToken cancellation, RenderTicket? ticket = null) {
             Frozen<float> frozen = pcm.Freeze();
             lock (lockObj) {
                 cancellation.ThrowIfCancellationRequested();
-                Store(part, phraseHash, new CachedPcm(frozen, posMs, durMs, channels));
+                if (ticket is { IsCurrent: false }) return false;
+                Store(part, phraseHash, new CachedPcm(frozen, posMs, durMs, channels) { RenderStamp = ticket?.Stamp });
                 UpdateSlots(part, phraseHash, frozen, SlotState.Ready);
+                return true;
             }
         }
 
@@ -340,34 +440,59 @@ namespace OpenUtau.Core {
             }
         }
 
-        /// <summary>
-        /// "Clear phrase cache" for one part: drops every cached pcm and puts all
-        /// session slots back to Pending. The part stays in the session so the next
-        /// render pass can re-register.
-        /// </summary>
+        /// <summary>Drop document PCM, not the frozen audio already owned by the device.
+        /// The running pass retries evicted requests; after it ends every slot is already
+        /// playable and the next Play (including a warm resume) rebuilds the session.</summary>
         public void EvictPart(UPart part) {
-            lock (lockObj) {
-                if (cache.Remove(part, out var partCache)) {
-                    foreach (var entry in partCache.Values) Promote(entry);
+            // Same order as a phrase build: part, then planner. Serialize the
+            // piano-roll flag with CompletePart as well as the actual PCM.
+            lock (part) {
+                lock (lockObj) {
+                    if (renderTickets.TryGetValue(part, out var ticket)) ticket.Evicted = true;
+                    if (cache.Remove(part, out var partCache)) {
+                        foreach (var entry in partCache.Values) Promote(entry);
+                    }
+                    displaySources.Remove(part);
+                    pcmVersion++;
+                    completeParts.Remove(part);
+                    if (renderOwner == null) {
+                        // Manually populated plans have no worker; the caller owns re-registration.
+                        UpdateSlots(part, null, null, SlotState.Pending);
+                    } else if (sessionParts.ContainsKey(part)) {
+                        sessionInvalidated = true;
+                    }
                 }
-                displaySources.Remove(part);
-                pcmVersion++;
-                completeParts.Remove(part);
-                UpdateSlots(part, null, null, SlotState.Pending);
+                if (part is UVoicePart voice) {
+                    RenderEngine.InvalidateBlends(voice);
+                    voice.SetRenderMixComplete(false);
+                }
+            }
+        }
+
+        private void DropCache() {
+            cache.Clear();
+            history.Clear();
+            historyBytes = 0;
+            displaySources.Clear();
+            pcmVersion++;
+            completeParts.Clear();
+        }
+
+        /// <summary>Clear all document PCM without detaching the device's slot sources.</summary>
+        internal void EvictAll() {
+            lock (lockObj) {
+                foreach (var pair in renderTickets) pair.Value.Evicted = true;
+                if (sessionParts.Count > 0) sessionInvalidated = true;
+                RenderEngine.InvalidateBlends();
+                DropCache();
             }
         }
 
         /// <summary>Drops the cache and the session (project load).</summary>
         public void Clear() {
             lock (lockObj) {
-                cache.Clear();
-                history.Clear();
-                historyBytes = 0;
-                displaySources.Clear();
-                pcmVersion++;
-                completeParts.Clear();
-                sessionParts.Clear();
-                tracks.Clear();
+                EndSession();
+                DropCache();
             }
         }
 
@@ -380,9 +505,11 @@ namespace OpenUtau.Core {
             TryCompleteRender(part, phraseHashes, CancellationToken.None);
         }
 
-        internal bool TryCompleteRender(UPart part, IEnumerable<ulong> phraseHashes, CancellationToken cancellation) {
+        internal bool TryCompleteRender(UPart part, IEnumerable<ulong> phraseHashes, CancellationToken cancellation,
+                RenderTicket? ticket = null) {
             lock (lockObj) {
                 cancellation.ThrowIfCancellationRequested();
+                if (ticket is { IsCurrent: false }) return false;
                 var done = new HashSet<ulong>(phraseHashes);
                 if (part is UVoicePart voice && currentPhrases.TryGetValue(voice, out var current)
                         && !done.IsSubsetOf(current)) return false;

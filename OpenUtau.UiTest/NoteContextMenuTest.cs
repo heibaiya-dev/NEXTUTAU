@@ -17,6 +17,7 @@ using OpenUtau.Core;
 using OpenUtau.Core.DiffSinger;
 using OpenUtau.Core.Editing;
 using OpenUtau.Core.Ustx;
+using OpenUtau.Core.Util;
 using ReactiveUI;
 using Xunit;
 
@@ -81,6 +82,85 @@ namespace OpenUtau.UiTest {
             }
             public void Dispose() => DocManager.Inst.RemoveSubscriber(this);
         }
+
+        static void WithFocusedRoll(Action<Window, NotesViewModel, UVoicePart> test) => WithPianoRoll((window, model, _, part) => {
+            var shortcuts = Preferences.Default.Shortcuts;
+            try {
+                Preferences.Default.Shortcuts = new Preferences.SerializablePreferences().Shortcuts;
+                Assert.IsType<PianoRoll>(window.Content).Focus();
+                test(window, model.NotesViewModel, part);
+            } finally {
+                Preferences.Default.Shortcuts = shortcuts;
+            }
+        }, noteCount: 3);
+
+        static void Press(Window window, Key key, PhysicalKey physicalKey, RawInputModifiers modifiers = RawInputModifiers.None) {
+            window.KeyPress(key, modifiers, physicalKey, null);
+            window.KeyRelease(key, modifiers, physicalKey, null);
+            HeadlessUi.Flush();
+        }
+
+        [Theory]
+        [InlineData(Key.Delete, PhysicalKey.Delete)]
+        [InlineData(Key.Back, PhysicalKey.Backspace)]
+        public void DeleteKeysRemoveOnlySelectedNotesInOneUndoGroup(Key key, PhysicalKey physicalKey) => WithFocusedRoll((window, vm, part) => {
+            var notes = part.notes.ToArray();
+            vm.SelectNote(notes[0]);
+            vm.SelectNote(notes[2], false);
+            using var removals = new Published<RemoveNoteCommand>();
+            Press(window, key, physicalKey);
+            Assert.Equal(1, removals.Count);
+            Assert.Same(notes[1], Assert.Single(part.notes));
+            Assert.Empty(vm.Selection);
+            Assert.False(DocManager.Inst.HasOpenUndoGroup);
+
+            Press(window, Key.Z, PhysicalKey.Z, RawInputModifiers.Control);
+            Assert.Equal(notes, part.notes.ToArray());
+            Assert.Equal(new[] { notes[0], notes[2] }, vm.Selection.ToArray());
+        });
+
+        [Fact]
+        public void BackspaceRespectsModifiersAndExplicitBinding() => WithFocusedRoll((window, vm, part) => {
+            var notes = part.notes.ToArray();
+            vm.SelectNote(notes[0]);
+            foreach (var modifier in new[] { RawInputModifiers.Control, RawInputModifiers.Shift, RawInputModifiers.Alt, RawInputModifiers.Meta }) {
+                Press(window, Key.Back, PhysicalKey.Backspace, modifier);
+                Assert.Same(notes[0], Assert.Single(vm.Selection));
+            }
+            Preferences.Default.Shortcuts.Single(s => s.ActionId == "ClearSelection").KeyName = nameof(Key.Back);
+            Press(window, Key.Back, PhysicalKey.Backspace);
+            Assert.Empty(vm.Selection);
+            Assert.Equal(notes, part.notes.ToArray());
+        });
+
+        [Fact]
+        public void RebindingDeleteNotesDisablesBackspaceAlias() => WithFocusedRoll((window, vm, part) => {
+            var notes = part.notes.ToArray();
+            vm.SelectNote(notes[0]);
+            Preferences.Default.Shortcuts.Single(s => s.ActionId == "DeleteNotes").ModifiersName = nameof(KeyModifiers.Shift);
+            Press(window, Key.Back, PhysicalKey.Backspace);
+            Press(window, Key.Delete, PhysicalKey.Delete);
+            Assert.Equal(notes, part.notes.ToArray());
+            Press(window, Key.Delete, PhysicalKey.Delete, RawInputModifiers.Shift);
+            Assert.Equal(notes[1..], part.notes.ToArray());
+        });
+
+        [Fact]
+        public void BackspaceEditsLyricsInsteadOfDeletingNotes() => WithFocusedRoll((window, vm, part) => {
+            var note = part.notes.First();
+            vm.SelectNote(note);
+            Press(window, Key.Enter, PhysicalKey.Enter);
+            var lyrics = Assert.Single(window.GetVisualDescendants().OfType<LyricBox>());
+            var input = lyrics.FindControl<TextBox>("PART_Box")!;
+            input.Focus();
+            Assert.True(input.IsFocused);
+            Assert.Equal("a", input.Text);
+            input.SelectAll();
+            Press(window, Key.Back, PhysicalKey.Backspace);
+            Assert.Equal(string.Empty, input.Text);
+            Assert.Contains(note, part.notes);
+            Assert.Same(note, Assert.Single(vm.Selection));
+        });
 
         [Fact]
         public void SelectAllRightClickDoesNotWaitForDiffSingerInference() => WithPianoRoll((window, model, canvas, part) => {

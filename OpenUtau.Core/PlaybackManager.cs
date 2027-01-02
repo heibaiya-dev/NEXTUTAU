@@ -210,6 +210,7 @@ namespace OpenUtau.Core {
     class PlaybackMix : ISignalSource {
         private readonly ISignalSource masterSource;
         private readonly ISignalSource overlaySource;
+        private readonly NextUTAU.Watermarks.AudioMark.Stream? mark = PlaybackManager.OutputMark?.CreateStream(44100, 2);
 
         public PlaybackMix(ISignalSource masterSource, ISignalSource overlaySource) {
             this.masterSource = masterSource;
@@ -222,12 +223,20 @@ namespace OpenUtau.Core {
 
         public int Mix(int position, float[] buffer, int offset, int count) {
             int masterPos = masterSource.Mix(position, buffer, offset, count);
+            mark?.Process(buffer.AsSpan(offset, Math.Clamp(masterPos - position, 0, count)));
             overlaySource.Mix(position, buffer, offset, count);
             return masterPos;
         }
     }
 
     public class PlaybackManager : SingletonBase<PlaybackManager>, ICmdSubscriber {
+        internal static NextUTAU.Watermarks.AudioMark? OutputMark { get; private set; }
+
+        // The application resolves the identity once, before any audio device is initialized.
+        public static void ConfigureOutputMark(string code, string? screenTarget) => OutputMark = new(code, screenTarget);
+
+        private static ISampleProvider ForExport(ISampleProvider source) => OutputMark?.Wrap(source) ?? source;
+
         private PlaybackManager() {
             DocManager.Inst.AddSubscriber(this);
             try {
@@ -282,11 +291,16 @@ namespace OpenUtau.Core {
         readonly object preRenderGate = new object();
         int preRenderHolders;
         bool preRenderDeferred;
+        bool preRenderSuspended;
+        readonly HashSet<UVoicePart> pendingForcedParts = new();
+        RenderCancellation? backgroundRender;
         int preRenderDebounceGen;
 
         // Loop playback state
         private int loopStartTick = 0;
         private int loopEndTick = -1;
+        // 播放指针可以在暂停或定位时移动，已冻结的选区边界不会随之改变。
+        private int mixStartTick, mixEndTick = -1, mixTrackNo = -1;
 
         public Audio.IAudioOutput AudioOutput { get; set; } = new Audio.DummyAudioOutput();
         public bool OutputActive => !StartingToPlay && AudioOutput.PlaybackState == PlaybackState.Playing;
@@ -409,11 +423,17 @@ namespace OpenUtau.Core {
             }
         }
 
+        // Explicit cache clears are not edits. Never warm-resume their frozen
+        // snapshot, even if the experimental edit invalidation option is off.
+        private bool NeedsFreshMix => MixPlanner.SessionInvalidated ||
+            (Preferences.Default.ExperimentalInvalidatePlaybackOnEdit && playbackMixDirty);
+
         public void Play(UProject project, int tick, int endTick = -1, int trackNo = -1) {
             if (shuttingDown) {
                 return;
             }
-            bool forceFreshRender = Preferences.Default.ExperimentalInvalidatePlaybackOnEdit && playbackMixDirty;
+            bool forceFreshRender = NeedsFreshMix || masterMix != null &&
+                (mixEndTick != endTick || mixTrackNo != trackNo || tick < mixStartTick || endTick >= 0 && playbackMixDirty);
             if (!forceFreshRender && pausedWithMix && masterMix != null) {
                 var timeAxis = project.timeAxis;
                 startMs = timeAxis.TickPosToMsPos(tick);
@@ -427,8 +447,7 @@ namespace OpenUtau.Core {
                 AudioOutput.Stop();
                 AudioOutput.Init(masterMix);
                 AudioOutput.Play();
-                // No pre-render here: the pass deferred during the pause must not replace the
-                // session this resume is reading from. It runs when playback stops.
+                // 暖恢复沿用原有播放槽和正在进行的补渲染。
                 return;
             }
             if (!forceFreshRender && AudioOutput.PlaybackState == PlaybackState.Paused) {
@@ -450,9 +469,18 @@ namespace OpenUtau.Core {
             }
             AudioOutput.Stop();
             playbackMixDirty = false;
-            var render = RenderCancellation.Replace(ref renderCancellation);
-            int generation = Interlocked.Increment(ref playbackRenderGeneration);
-            StartingToPlay = true;
+            (mixStartTick, mixEndTick, mixTrackNo) = (tick, endTick, trackNo);
+            RenderCancellation render;
+            int generation;
+            lock (preRenderGate) {
+                StartingToPlay = true;
+                preRenderSuspended = false;
+                // 先填满播放快照，再接着补齐播放头之前、选区之外和其他轨道；不扩大实际播放范围。
+                preRenderDeferred |= Preferences.Default.PreRender && (tick > 0 || endTick != -1 || trackNo != -1);
+                render = RenderCancellation.Replace(ref renderCancellation);
+                backgroundRender = null;
+                generation = Interlocked.Increment(ref playbackRenderGeneration);
+            }
             PlayingMaster = true;
             Render(project, tick, endTick, trackNo, render, generation);
         }
@@ -462,10 +490,28 @@ namespace OpenUtau.Core {
                 return;
             }
             Interlocked.Increment(ref playbackRenderGeneration);
-            StopPlaybackCore();
+            StopPlaybackCore(continueRendering: Preferences.Default.PreRender);
         }
 
-        private void StopPlaybackCore() {
+        private void StopPlaybackCore(bool continueRendering = false) {
+            lock (preRenderGate) {
+                if (PlayingMaster || StartingToPlay || masterMix != null || pausedWithMix) {
+                    // 建立会话前只能取消，避免迟到的 BeginSession 重新挂上已停止的设备。
+                    bool keep = continueRendering && !StartingToPlay && !preRenderSuspended;
+                    if (keep) {
+                        // 设备已卸下，剩余乐句与普通预渲染一样接受编辑、关闭开关和交互式推理的让路请求。
+                        backgroundRender = renderCancellation;
+                        if (preRenderHolders > 0 && backgroundRender is { IsRunning: true }) {
+                            preRenderDeferred = true;
+                            backgroundRender.Cancel();
+                        }
+                    } else {
+                        if (continueRendering && !preRenderSuspended) preRenderDeferred = true;
+                        renderCancellation?.Cancel();
+                    }
+                    MixPlanner.EndSession(keepRender: keep);
+                }
+            }
             StartingToPlay = false;
             pausedWithMix = false;
             masterMix = null;
@@ -474,15 +520,12 @@ namespace OpenUtau.Core {
             loopEndTick = -1;
             playheadHoldMs = null;
             AudioOutput.Stop();
-            // A pass deferred while playback was paused has nothing to protect any more.
-            if (!shuttingDown) {
-                RunDeferredPreRender();
-            }
+            if (continueRendering) RunDeferredPreRender();
         }
 
         public void PausePlayback() {
             if (StartingToPlay) {
-                CancelActiveRender();
+                StopPlayback();
                 return;
             }
             if (Preferences.Default.UseSystemDefaultAudioDevice && masterMix != null) {
@@ -565,6 +608,7 @@ namespace OpenUtau.Core {
                 }
                 try {
                     await rendering.ConfigureAwait(false);
+                    RunDeferredPreRender(render);
                 } catch (Exception e) {
                     // An edit can replace the pass without replacing the playing mix.
                     if (render == Volatile.Read(ref renderCancellation) && !render.Source.IsCancellationRequested) {
@@ -611,10 +655,10 @@ namespace OpenUtau.Core {
         }
 
         void InvalidatePlaybackForProjectChange() {
+            playbackMixDirty = true;
             if (!Preferences.Default.ExperimentalInvalidatePlaybackOnEdit) {
                 return;
             }
-            playbackMixDirty = true;
             bool isActivelyPlaying = PlayingMaster
                 && AudioOutput.PlaybackState == PlaybackState.Playing;
             if (isActivelyPlaying) {
@@ -646,8 +690,8 @@ namespace OpenUtau.Core {
                 // Warm mix faders were already corrected via VolumeChange; keep it.
                 return;
             }
-            pausedWithMix = false;
-            masterMix = null;
+            // 丢弃暂停快照时一并卸下 Pending 槽，否则取消旧任务后再没有写入者能补齐它们。
+            StopPlayback();
             faders = null;
         }
 
@@ -660,7 +704,13 @@ namespace OpenUtau.Core {
         public void CancelActiveRender() {
             if (shuttingDown) return;
             Interlocked.Increment(ref playbackRenderGeneration);
-            renderCancellation?.Cancel();
+            Interlocked.Increment(ref preRenderDebounceGen);
+            lock (preRenderGate) {
+                preRenderSuspended = true;
+                preRenderDeferred = false;
+                pendingForcedParts.Clear();
+                renderCancellation?.Cancel();
+            }
             StartingToPlay = false;
             // Incomplete mix after a cancelled RenderRequests would wait forever
             // under HoldWhenUnready; warm-resume would replay that dead mix.
@@ -670,6 +720,35 @@ namespace OpenUtau.Core {
                 StopPlaybackCore();
             }
             DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, string.Empty));
+        }
+
+        public void ClearPhraseCache(UVoicePart part, IReadOnlyList<RenderPhrase> phrases) {
+            foreach (var phrase in phrases) phrase.DeleteCacheFiles();
+            lock (part) {
+                MixPlanner.EvictPart(part);
+                foreach (var phrase in phrases) PhraseWaveformCache.Remove(phrase.hash);
+            }
+            foreach (var phrase in phrases) {
+                DocManager.Inst.ExecuteCmd(new PhraseRenderStateNotification(part, phrase, false));
+            }
+            DocManager.Inst.ExecuteCmd(new WaveformReadyNotification());
+        }
+
+        internal void ClearPlaybackCache() {
+            var project = DocManager.Inst.Project;
+            PhraseWaveformCache.Clear(MixPlanner);
+            if (project == null || shuttingDown) return;
+            lock (project) {
+                foreach (var part in project.parts.OfType<UVoicePart>()) {
+                    lock (part) {
+                        // A very short replacement may already have completed.
+                        if (!MixPlanner.IsPartReady(part, part.renderPhrases.Select(p => p.hash))) {
+                            part.SetRenderMixComplete(false);
+                        }
+                    }
+                }
+            }
+            DocManager.Inst.ExecuteCmd(new WaveformReadyNotification());
         }
 
         /// <summary>步数不属于工程的乐句哈希。切换质量时仅淘汰 DiffSinger 的播放缓存，保留分档磁盘缓存。</summary>
@@ -743,13 +822,22 @@ namespace OpenUtau.Core {
                 var timeAxis = DocManager.Inst.Project.timeAxis;
                 int tick = timeAxis.MsPosToTickPos(currentMs);
                 if (loopEndTick > 0 && tick >= loopEndTick) {
-                    Play(DocManager.Inst.Project, tick: loopStartTick, endTick: loopEndTick);
+                    RestartLoop();
                     return;
                 }
                 DocManager.Inst.ExecuteCmd(new SetPlayPosTickNotification(tick, currentMasterMix.IsWaiting));
             } else if (state == PlaybackState.Stopped && loopEndTick > 0) {
-                Play(DocManager.Inst.Project, tick: loopStartTick, endTick: loopEndTick);
+                RestartLoop();
             }
+        }
+
+        void RestartLoop() {
+            // 短循环不能每圈都取消长乐句。首次从选区中间起播或快照失效时才重建。
+            if (masterMix != null && mixStartTick == loopStartTick && mixEndTick == loopEndTick && !NeedsFreshMix && !playbackMixDirty) {
+                AudioOutput.Stop();
+                pausedWithMix = true;
+            }
+            Play(DocManager.Inst.Project, tick: loopStartTick, endTick: loopEndTick, trackNo: mixTrackNo);
         }
 
         /// <summary>
@@ -818,7 +906,7 @@ namespace OpenUtau.Core {
                     DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, $"Exporting to {exportPath}."));
 
                     CheckFileWritable(exportPath);
-                    WaveFileWriter.CreateWaveFile16(exportPath, new ExportAdapter(projectMix, startMs, endMs));
+                    WaveFileWriter.CreateWaveFile16(exportPath, ForExport(new ExportAdapter(projectMix, startMs, endMs)));
                     DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, $"Exported to {exportPath}."));
                 } catch (IOException ioe) {
                     var customEx = new MessageCustomizableException($"Failed to export {exportPath}.", $"<translate:errors.failed.export>: {exportPath}", ioe);
@@ -832,29 +920,40 @@ namespace OpenUtau.Core {
             });
         }
 
-        // Exporting each tracks
-        public async Task RenderToFiles(UProject project, string exportPath, int startTick = 0, int endTick = -1) {
-            await Task.Run(() => {
-                string file = "";
+        // Export each unmuted voice track. A declined overwrite or a failed write is not a successful batch.
+        public Task<bool> RenderToFiles(UProject project, string exportPath, int startTick = 0, int endTick = -1,
+                Func<string[], Task<bool>>? confirmOverwrite = null) {
+            return Task.Run(async () => {
+                string file = exportPath;
                 try {
                     RenderEngine engine = new RenderEngine(project, startTick, endTick);
                     var (startMs, endMs) = ExportRangeMs(project, startTick, endTick);
                     // A throwaway planner: the export session must not clobber a live
                     // playback session on the shared planner.
                     var planner = new MixPlanner();
+                    (string TrackName, bool Muted)[] tracks;
+                    lock (project) {
+                        tracks = project.tracks.Select(t => (t.TrackName, t.Muted)).ToArray();
+                    }
                     var trackMixes = engine.RenderTracks(DocManager.Inst.MainScheduler, ref exportCancellation, planner);
-                    for (int i = 0; i < trackMixes.Count; ++i) {
-                        if (trackMixes[i] == null || i >= project.tracks.Count || project.tracks[i].Muted) {
-                            continue;
-                        }
-                        file = PathManager.Inst.GetExportPath(exportPath, project.tracks[i]);
+                    var outputs = PathManager.BuildExportPaths(exportPath, ".wav", trackMixes
+                        .Select((mix, index) => (mix, index))
+                        .Where(t => t.mix != null && t.index < tracks.Length && !tracks[t.index].Muted)
+                        .Select(t => (t.mix, t.index, tracks[t.index].TrackName)));
+                    if (confirmOverwrite != null) {
+                        var existing = outputs.Select(o => o.File).Where(File.Exists).ToArray();
+                        if (existing.Length > 0 && !await confirmOverwrite(existing)) return false;
+                    }
+                    foreach (var (mix, path) in outputs) {
+                        file = path;
                         DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, $"Exporting to {file}."));
 
                         CheckFileWritable(file);
-                        WaveFileWriter.CreateWaveFile16(file, new ExportAdapter(trackMixes[i], startMs, endMs).ToMono(1, 0));
+                        WaveFileWriter.CreateWaveFile16(file, ForExport(new ExportAdapter(mix, startMs, endMs).ToMono(1, 0)));
                         DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, $"Exported to {file}."));
                     }
-                } catch (IOException ioe) {
+                    return outputs.Length > 0;
+                } catch (Exception ioe) when (ioe is IOException or UnauthorizedAccessException) {
                     var customEx = new MessageCustomizableException($"Failed to export {file}.", $"<translate:errors.failed.export>: {file}", ioe);
                     DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(customEx));
                     DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, $"Failed to export {file}."));
@@ -863,6 +962,7 @@ namespace OpenUtau.Core {
                     DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(customEx));
                     DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, $"Failed to render."));
                 }
+                return false;
             });
         }
 
@@ -889,11 +989,10 @@ namespace OpenUtau.Core {
         public IDisposable HoldPreRender() {
             lock (preRenderGate) {
                 preRenderHolders++;
-                // A pass this gate cancels is owed a replacement. A paused warm mix
-                // keeps its own render task, and with nothing in flight there is nothing to restart.
-                if (!PlayingMaster && masterMix == null && renderCancellation != null) {
+                // 只让后台推理给交互式音高/音素计算让路，不能取消仍在填充设备快照的任务。
+                if (backgroundRender is { IsRunning: true } && backgroundRender == renderCancellation) {
                     preRenderDeferred = true;
-                    renderCancellation?.Cancel();
+                    backgroundRender.Cancel();
                 }
             }
             return new PreRenderHold(this);
@@ -908,24 +1007,23 @@ namespace OpenUtau.Core {
             RunDeferredPreRender();
         }
 
-        /// <summary>
-        /// Starts the pass a hold or a notification left owed. Only a stopped transport has
-        /// nothing to protect: a live session asks for its own pass through
-        /// <see cref="PreRenderNotification"/>.
-        /// </summary>
-        void RunDeferredPreRender() {
-            if (shuttingDown) {
-                return;
-            }
+        // 只消费当前代次欠下的一次请求。已经完成的工程没有定时轮询。
+        void RunDeferredPreRender(RenderCancellation? completed = null) {
             lock (preRenderGate) {
-                // A warm paused mix still owns the render lane; wait until StopPlayback.
-                if (preRenderHolders > 0 || !preRenderDeferred || masterMix != null) {
-                    return;
-                }
-                preRenderDeferred = false;
+                if (completed != null && completed != renderCancellation) return;
+                if (preRenderDeferred) StartPreRenderIfReady();
             }
-            if (Preferences.Default.PreRender) {
-                SchedulePreRender();
+        }
+
+        public void SetAutoPreRender(bool enabled) {
+            Interlocked.Increment(ref preRenderDebounceGen);
+            lock (preRenderGate) {
+                Preferences.Default.PreRender = enabled;
+                pendingForcedParts.Clear();
+                preRenderSuspended = !enabled;
+                preRenderDeferred = enabled;
+                if (enabled) StartPreRenderIfReady();
+                else backgroundRender?.Cancel();
             }
         }
 
@@ -941,32 +1039,31 @@ namespace OpenUtau.Core {
             }
         }
 
-        void SchedulePreRender() {
-            if (shuttingDown) {
-                return;
-            }
+        void SchedulePreRender(bool catchUp = false, bool force = false) {
             lock (preRenderGate) {
-                if (preRenderHolders > 0) {
-                    preRenderDeferred = true;
-                    return;
-                }
-                // Starting a pass swaps the cancellation source, and a paused warm mix is still
-                // filling slots whose hashes a new pass would not match. Wait for stop or resume.
-                if (!PlayingMaster && masterMix != null) {
-                    preRenderDeferred = true;
-                    return;
-                }
-                Log.Debug("SchedulePreRender");
-                // While playing, this pass takes over from the playback pass, so it has to
-                // render from the playhead, not from the part being edited.
-                // Install the new cancellation source under the gate too, or a holder arriving
-                // in between would cancel only the old one and leave this pass running.
-                var engine = new RenderEngine(
-                    DocManager.Inst.Project,
-                    focusPart: PlayingMaster ? null : preRenderFocusPart,
-                    focusTick: PlayingMaster ? DocManager.Inst.playPosTick : preRenderFocusTick);
-                engine.PreRenderProject(ref renderCancellation, MixPlanner);
+                if (shuttingDown || (!force && !Preferences.Default.PreRender)) return;
+                if (catchUp && preRenderSuspended) return;
+                preRenderSuspended = false;
+                preRenderDeferred = true;
+                // 新乐句陆续到齐只需补扫一次，不要让大工程的分句通知反复打断同一轮推理。
+                if (!catchUp) backgroundRender?.Cancel();
+                StartPreRenderIfReady();
             }
+        }
+
+        // 持有 preRenderGate。暂停和播放中均可补齐工程，但不能抢走冻结快照的唯一写入者。
+        void StartPreRenderIfReady() {
+            if (shuttingDown || preRenderSuspended || preRenderHolders > 0 || StartingToPlay ||
+                    renderCancellation is { IsRunning: true } || MixPlanner.HasPendingSlots) return;
+            preRenderDeferred = false;
+            var doc = DocManager.Inst;
+            if (doc.Project == null) return;
+            var engine = new RenderEngine(doc.Project,
+                focusPart: PlayingMaster ? null : preRenderFocusPart,
+                focusTick: PlayingMaster ? doc.playPosTick : preRenderFocusTick);
+            var render = backgroundRender = RenderCancellation.Replace(ref renderCancellation);
+            _ = engine.PreRenderProject(render, MixPlanner).ContinueWith(_ => RunDeferredPreRender(render),
+                CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
         }
 
         #region ICmdSubscriber
@@ -993,7 +1090,7 @@ namespace OpenUtau.Core {
             } else if (cmd is SeekPlayPosTickNotification) {
                 var _cmd = cmd as SeekPlayPosTickNotification;
                 int tick = _cmd!.playPosTick;
-                bool forceFresh = Preferences.Default.ExperimentalInvalidatePlaybackOnEdit && playbackMixDirty;
+                bool forceFresh = NeedsFreshMix;
                 // Playhead-only seek: keep a warm masterMix (same as Pause) so the next
                 // Play can resume without re-running RenderRequests. StopPlayback only
                 // when there is no mix or the mix is dirty after edits.
@@ -1042,10 +1139,21 @@ namespace OpenUtau.Core {
                     metronomeEngine.UpdateSchedule(DocManager.Inst.Project.timeAxis, DocManager.Inst.playPosTick);
                 }
             } else if (cmd is LoadProjectNotification) {
-                StopPlayback();
-                renderCancellation?.Cancel();
+                Interlocked.Increment(ref preRenderDebounceGen);
+                lock (preRenderGate) {
+                    preRenderDeferred = false;
+                    preRenderSuspended = false;
+                    pendingForcedParts.Clear();
+                    renderCancellation?.Cancel();
+                    backgroundRender = null;
+                }
+                Interlocked.Increment(ref playbackRenderGeneration);
+                StopPlaybackCore();
                 exportCancellation?.Cancel();
                 MixPlanner.Clear();
+                // Revoke the old writer before the final waveform reset.
+                RenderEngine.InvalidateBlends();
+                PhraseWaveformCache.Clear();
                 preRenderFocusPart = null;
                 preRenderFocusTick = -1;
                 DocManager.Inst.ExecuteCmd(new SetPlayPosTickNotification(0));
@@ -1067,24 +1175,46 @@ namespace OpenUtau.Core {
                 }
             }
             if (cmd is LoadProjectNotification) {
-                if (Util.Preferences.Default.PreRender) {
-                    SchedulePreRender();
+                SchedulePreRender();
+            } else if (cmd is PhrasesUpdatedNotification { LivePitchOnly: false, part: UVoicePart ready } &&
+                    DocManager.Inst.Project?.parts.Contains(ready) == true) {
+                if (mixEndTick > 0 && (StartingToPlay || masterMix != null) &&
+                        (mixTrackNo == -1 || mixTrackNo == ready.trackNo) &&
+                        !MixPlanner.MatchesLoopLayout(ready, mixStartTick, mixEndTick)) {
+                    playbackMixDirty = true;
+                }
+                lock (preRenderGate) {
+                    bool forced = pendingForcedParts.Remove(ready);
+                    if (forced || !DocManager.Inst.HasOpenUndoGroup) SchedulePreRender(catchUp: true, force: forced);
                 }
             } else if (cmd is PreRenderNotification pre) {
-                if (!(pre.force || Util.Preferences.Default.PreRender)) {
-                    return;
-                }
-                if (pre.force) {
-                    SchedulePreRender();
-                    return;
-                }
-                // Coalesce rapid EndUndoGroup storms into one pass.
+                if (!(pre.force || Preferences.Default.PreRender)) return;
                 int gen = Interlocked.Increment(ref preRenderDebounceGen);
-                Task.Delay(50).ContinueWith(_ => {
+                if (pre.force) {
+                    lock (preRenderGate) {
+                        // 关闭自动预渲染时，重录仍要等目标分句落地一次。不能让其他迟到的分句重启后台渲染。
+                        if (!Preferences.Default.PreRender && DocManager.Inst.Project is { } project) {
+                            foreach (var part in project.parts.OfType<UVoicePart>()) {
+                                if (pre.part != null && pre.part != part) continue;
+                                if (!part.PhonemesUpToDate || !part.WaitPhraseSource(TimeSpan.Zero)) pendingForcedParts.Add(part);
+                            }
+                            if (pre.part is UVoicePart target && pendingForcedParts.Contains(target)) {
+                                preRenderSuspended = false;
+                                return;
+                            }
+                        }
+                        SchedulePreRender(force: true);
+                    }
+                    return;
+                }
+                // 只合并实际编辑；打开工程和空闲调档没有这段等待。
+                Task.Delay(80).ContinueWith(_ => {
                     if (gen != Volatile.Read(ref preRenderDebounceGen)) {
                         return;
                     }
-                    DocManager.Inst.PostOnUIThread?.Invoke(SchedulePreRender);
+                    DocManager.Inst.PostOnUIThread?.Invoke(() => {
+                        if (gen == Volatile.Read(ref preRenderDebounceGen)) SchedulePreRender();
+                    });
                 });
             }
         }

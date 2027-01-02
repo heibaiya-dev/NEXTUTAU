@@ -203,6 +203,29 @@ namespace OpenUtau.UiTest {
         }
 
         [Fact]
+        public async Task OnlyTimedOutHotfixRoutesRetryAndVerifiedHostLeadsNextRace() {
+            int attempts = 0;
+            var handler = new Packages(uri => {
+                if (uri.Host != "gh-proxy.com") return Full[..^1];
+                if (++attempts == 1) throw new TimeoutException();
+                return Full;
+            });
+            using var http = new HttpClient(handler);
+            var downloader = new FastMirrorDownload(http);
+            var patch = Patch();
+            var path = Path.Combine(folder.FullName, patch.Package!.Full.FileName);
+            Task Download() => downloader.DownloadHotfixAsync(patch, false, path, _ => { }, _ => { }, Token);
+            await Download();
+            Assert.Equal(5, handler.Requests.Count);
+            Assert.Equal(2, attempts);
+            Assert.Equal(Full, File.ReadAllBytes(path));
+            handler.Requests.Clear();
+            await Download();
+            Assert.StartsWith("https://gh-proxy.com/" + Origin, Assert.Single(handler.Requests));
+            Assert.Empty(folder.GetFiles("*.partial"));
+        }
+
+        [Fact]
         public async Task NoValidMirrorLeavesNoPackageToApply() {
             var handler = new Packages(uri => uri.Host == "github.com" ? Full[..^1] : new byte[Full.Length]);
             using var http = new HttpClient(handler);

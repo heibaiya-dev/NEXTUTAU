@@ -847,7 +847,7 @@ namespace OpenUtau.App.ViewModels {
             this.WhenAnyValue(vm => vm.PreRender)
                 .Skip(1)
                 .Subscribe(preRender => {
-                    Preferences.Default.PreRender = preRender;
+                    PlaybackManager.Inst.SetAutoPreRender(preRender);
                     Preferences.Save();
                 });
             this.WhenAnyValue(vm => vm.Language)

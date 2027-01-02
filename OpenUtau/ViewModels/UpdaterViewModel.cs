@@ -30,7 +30,6 @@ namespace OpenUtau.App.ViewModels {
             get => Preferences.Default.CheckForUpdatesOnStartup;
             set {
                 if (value == AutoCheck) return;
-                Preferences.Default.HotfixesEnabled ??= HotfixService.Settings.Enabled;
                 Preferences.Default.CheckForUpdatesOnStartup = value;
                 Preferences.Save();
             }

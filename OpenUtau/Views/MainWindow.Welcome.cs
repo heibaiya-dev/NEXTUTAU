@@ -33,6 +33,8 @@ namespace OpenUtau.App.Views {
                     Log.Error(error, "Could not show startup performance setup");
                 } finally {
                     showingStartupNotices = false;
+                    // A project or another dialog can preempt the first-run guide.
+                    StartHotfixChecks(firstRun: false);
                     TryShowSponsorThanks();
                 }
             }, DispatcherPriority.Background);
@@ -41,7 +43,7 @@ namespace OpenUtau.App.Views {
         async Task ShowUpdateNoticeAsync() {
             if (Preferences.Default.CanaryV5NoticeShown) return;
             try {
-                await MessageBox.Show(this, CanaryV5Notice, "NEXTUTAU · CanaryV5 更新提示", MessageBox.MessageBoxButtons.Ok);
+                await MessageBox.Show(this, CanaryV5Notice, "NEXTUTAU · 模型服务提示", MessageBox.MessageBoxButtons.Ok);
                 Preferences.Default.CanaryV5NoticeShown = true;
                 Preferences.Save();
             } catch (Exception e) {

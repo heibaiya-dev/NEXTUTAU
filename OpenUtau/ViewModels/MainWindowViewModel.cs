@@ -34,6 +34,7 @@ namespace OpenUtau.App.ViewModels {
         public ReactiveCommand<UPart, RxVoid>? PartMergeCommand { get; set; }
         public ReactiveCommand<UPart, RxVoid>? PartSplitCommand { get; set; }
         public IEnumerable<MenuItemViewModel> PartApplyPitchMenuItems { get; set; } = new List<MenuItemViewModel>();
+        public IEnumerable<MenuItemViewModel> PartPitchTargetMenuItems { get; set; } = [];
     }
 
     public partial class RecentFileInfo {
@@ -75,6 +76,7 @@ namespace OpenUtau.App.ViewModels {
     }
 
     public partial class MainWindowViewModel : ViewModelBase, ICmdSubscriber, IDisposable {
+        ProgressBarNotification? pendingProgress;
         DispatcherTimer? progressTextClearTimer;
         DispatcherTimer? progressSmoothTimer;
         double progressTarget;
@@ -203,6 +205,7 @@ namespace OpenUtau.App.ViewModels {
         }
 
         public void Dispose() {
+            pendingProgress = null;
             progressSmoothTimer?.Stop();
             progressTextClearTimer?.Stop();
             OpenRequest++;
@@ -688,11 +691,18 @@ namespace OpenUtau.App.ViewModels {
                 OpenRequest++;
                 openingPath = null;
             }
-            if (cmd is ProgressBarNotification progressBarNotification) {
-                Dispatcher.UIThread.InvokeAsync(() => {
-                    ApplyProgressNotification(progressBarNotification);
-                }, DispatcherPriority.Background);
-            } else if (cmd is WarningNotification || cmd is ClearWarningsNotification) {
+            if (cmd is ProgressBarNotification progress) {
+                if (pendingProgress == null) {
+                    Dispatcher.UIThread.Post(() => {
+                        var latest = pendingProgress;
+                        pendingProgress = null;
+                        if (latest != null) ApplyProgressNotification(latest);
+                    }, DispatcherPriority.Background);
+                }
+                pendingProgress = progress;
+            }
+            if (cmd is UNotification { IsRenderUpdate: true }) return;
+            if (cmd is WarningNotification || cmd is ClearWarningsNotification) {
                 RefreshWarnings();
             } else if (cmd is PackagesChangedNotification) {
                 App.ReloadPackages();

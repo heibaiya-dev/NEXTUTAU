@@ -30,8 +30,7 @@ namespace OpenUtau.App.Updates {
         internal UpdateOffer? Offer { get; private set; }
         internal event Action? Changed;
         internal event Action<int, int>? Progress;
-        internal static HotfixSettings Settings => new(Preferences.Default.HotfixesEnabled ?? Preferences.Default.CheckForUpdatesOnStartup,
-            Preferences.Default.HotfixFeatures, Preferences.Default.HotfixBeta);
+        static HotfixSettings Settings => new(Preferences.Default.HotfixFeatures, Preferences.Default.HotfixBeta);
 
         internal HotfixService() : this(new HotfixStore(new HotfixSource(UpdateChecks.Metadata),
             Path.Combine(PathManager.Inst.DataPath, "Hotfixes"), AppReleaseVersion.PackageVersion, OS.GetUpdaterRid()), HotfixDevice.Current) { }
@@ -55,7 +54,7 @@ namespace OpenUtau.App.Updates {
 
         // Interface changes only invalidate eligibility; interface addresses are never used to infer location.
         void OnNetworkChange(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() => {
-            if (lifetime.IsCancellationRequested || !Settings.Enabled || device == null || snapshot == null ||
+            if (lifetime.IsCancellationRequested || device == null || snapshot == null ||
                     store.RegionalRules(snapshot.Catalog, Settings, device, DateTimeOffset.Now).Length == 0) return;
             checking?.Cancel();
             snapshot = snapshot with { Location = null };
@@ -91,18 +90,18 @@ namespace OpenUtau.App.Updates {
             if (snapshot != null) snapshot = snapshot with { Location = null };
             Plan = device == null ? HotfixPlan.Empty : store.Apply(snapshot, Settings, device, DateTimeOffset.UtcNow);
             Changed?.Invoke();
-            if (Settings.Enabled) _ = SyncAsync(true);
+            _ = SyncAsync(true);
         }
 
         internal async Task SyncAsync(bool force) {
-            if (!Settings.Enabled || lifetime.IsCancellationRequested) return;
+            if (lifetime.IsCancellationRequested) return;
             var life = lifetime.Token;
             try {
                 await gate.WaitAsync(life);
             } catch (OperationCanceledException) { return; }
             using var cancel = CancellationTokenSource.CreateLinkedTokenSource(life);
             try {
-                if (!Settings.Enabled || life.IsCancellationRequested) return;
+                if (life.IsCancellationRequested) return;
                 checking = cancel;
                 var token = cancel.Token;
                 var settings = Settings;

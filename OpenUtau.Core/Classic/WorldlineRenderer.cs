@@ -21,6 +21,12 @@ namespace OpenUtau.Classic {
         readonly int hopSize;
         readonly double frameMs;
         static readonly ConcurrentDictionary<string, TaskCompletionSource> rendering = new();
+        // WORLD materializes two full double spectra (three for R1.1) before
+        // the native synthesis lock. Don't queue several such buffers in memory.
+        static readonly SemaphoreSlim largePhrase = new(1, 1);
+
+        internal bool NeedsLargePhraseSlot(double lengthMs) =>
+            Math.Ceiling(lengthMs / frameMs) * 1025 * sizeof(double) * (version == 11 ? 3 : 2) >= 256L << 20;
 
         /// <param name="version">
         /// 10 (Worldline-R): WORLD synthesis, 10 ms frames. 11 (Worldline-R1.1): hnsep
@@ -101,7 +107,13 @@ namespace OpenUtau.Classic {
                         string? melPath = version == 20
                             ? await ModelAssets.EnsureAsync(ModelCatalog.Mel, null, token).ConfigureAwait(false)
                             : null;
-                        result.samples = Synthesize(phrase, result.estimatedLengthMs, melPath, token);
+                        bool large = NeedsLargePhraseSlot(result.estimatedLengthMs);
+                        if (large) await largePhrase.WaitAsync(token).ConfigureAwait(false);
+                        try {
+                            result.samples = Synthesize(phrase, result.estimatedLengthMs, melPath, token);
+                        } finally {
+                            if (large) largePhrase.Release();
+                        }
                         token.ThrowIfCancellationRequested();
                         // Preserve peaks above unity until each render applies its own dynamics.
                         try {

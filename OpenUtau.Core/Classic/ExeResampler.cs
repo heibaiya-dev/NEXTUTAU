@@ -94,9 +94,17 @@ namespace OpenUtau.Classic {
             return new float[0];
         }
 
-        public string DoResamplerReturnsFile(ResamplerItem args, ILogger logger) {
+        public string DoResamplerReturnsFile(ResamplerItem args, ILogger logger) =>
+            DoResamplerReturnsFile(args, logger, CancellationToken.None);
+
+        internal string DoResamplerReturnsFile(ResamplerItem args, ILogger logger, CancellationToken token) {
             if (!_isLegalPlugin) {
                 return null;
+            }
+            if (NativeTool.IsSharedObject(FilePath)) {
+                NativeTool.Run(FilePath, "resampler", NativeArguments.Resample(args), token);
+                NativeTool.CheckOutput(args.outputFile);
+                return args.outputFile;
             }
             var threadId = Thread.CurrentThread.ManagedThreadId;
             string tmpFile = args.outputFile;
@@ -122,7 +130,7 @@ namespace OpenUtau.Classic {
         private static extern int chmod(string pathname, int mode);
 
         public void CheckPermissions() {
-            if (OS.IsWindows() || !File.Exists(FilePath)) {
+            if (OS.IsWindows() || NativeTool.IsSharedObject(FilePath) || !File.Exists(FilePath)) {
                 return;
             }
             int mode = (7 << 6) | (5 << 3) | 5;

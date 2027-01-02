@@ -7,6 +7,8 @@ using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
+using OpenUtau.Core.Assistant.Tools;
+using OpenUtau.Core.Editing;
 using OpenUtau.Core.Ustx;
 using OpenUtau.Core.Util;
 using Serilog;
@@ -212,59 +214,87 @@ public class RmvpeResult {
     }
 
     public RmvpeApplySummary ApplyToPart(UProject project, UVoicePart part, double offsetMs = 0) {
-        var command = BuildApplyCommandWithSummary(project, part, offsetMs, out var summary);
+        double originMs = project.timeAxis.TickPosToMsPos(part.position) + offsetMs;
+        var command = BuildPitchCommand(project, part, originMs, double.PositiveInfinity, out var summary);
         if (command != null) DocManager.Inst.ExecuteCmd(command);
         return summary;
     }
 
-    internal MergedSetCurveCommand? BuildApplyCommand(UProject project, UVoicePart part,
-            double offsetMs = 0) => BuildApplyCommandWithSummary(project, part, offsetMs, out _);
+    /// <summary>按工程绝对时间把同一次分析写入指定轨道。反向菜单可限定为单个片段。</summary>
+    public int ApplyToTrack(UProject project, UTrack track, double originMs, double endMs,
+            UVoicePart? onlyPart = null) {
+        var doc = DocManager.Inst;
+        int trackNo = project.tracks.IndexOf(track);
+        if (doc.Project != project || doc.HasOpenUndoGroup || trackNo < 0 || endMs <= originMs) return 0;
+        var commands = new List<UCommand>();
+        foreach (var part in project.parts.OfType<UVoicePart>()) {
+            if (part.trackNo != trackNo || onlyPart != null && part != onlyPart || part.notes.Count == 0
+                    || project.timeAxis.TickPosToMsPos(part.End) <= originMs
+                    || project.timeAxis.TickPosToMsPos(part.position) >= endMs) continue;
+            var command = BuildPitchCommand(project, part, originMs, endMs, out _);
+            if (command != null) commands.Add(command);
+        }
+        if (commands.Count == 0) return 0;
+        doc.StartUndoGroup("context.part.applypitch", deferValidate: true);
+        try {
+            foreach (var command in commands) doc.ExecuteCmd(command);
+        } catch {
+            doc.RollBackUndoGroup();
+            throw;
+        } finally {
+            doc.EndUndoGroup();
+        }
+        return commands.Count;
+    }
 
-    MergedSetCurveCommand? BuildApplyCommandWithSummary(UProject project, UVoicePart part,
-            double offsetMs, out RmvpeApplySummary summary) {
+    UCommand? BuildPitchCommand(UProject project, UVoicePart part, double originMs,
+            double endMs, out RmvpeApplySummary summary) {
         summary = default;
-        var notes = part.notes.OrderBy(note => note.position).ToArray();
-        if (MidiPitch.Length == 0 || notes.Length == 0
+        if (MidiPitch.Length == 0 || part.notes.Count == 0 || !double.IsFinite(originMs)
                 || !double.IsFinite(TimeStepSeconds) || TimeStepSeconds <= 0
-                || !project.expressions.TryGetValue(Format.Ustx.PITD, out var descriptor)) {
+                || !project.tracks[part.trackNo].TryGetExpDescriptor(project, Format.Ustx.PITD, out var descriptor)) {
             return null;
         }
-        var existing = part.curves.FirstOrDefault(curve => curve.abbr == Format.Ustx.PITD);
-        var points = new SortedDictionary<int, int>();
-        if (existing != null) {
-            for (int i = 0; i < existing.xs.Count; i++) points[existing.xs[i]] = existing.ys[i];
-        }
-        int startTick = notes[0].position;
-        int endTick = notes.Max(note => note.End);
-        var baseline = BuildNoteBaseline(project, part, notes, startTick, endTick);
-        double origin = project.timeAxis.TickPosToMsPos(part.position) + offsetMs;
         double frameMs = TimeStepSeconds * 1000;
-        int count = 0, clamped = 0;
-        int? previousTick = null;
+        endMs = Math.Min(endMs, originMs + MidiPitch.Length * frameMs);
+        var axis = project.timeAxis;
+        var notes = part.notes.ToArray();
+        int startTick = Math.Max(notes[0].position, axis.MsPosToTickPos(originMs) - part.position - 1);
+        int endTick = Math.Min(notes.Max(n => n.End), axis.MsPosToTickPos(endMs) - part.position + 1);
+        if (endTick <= startTick) return null;
+        var baseline = BuildNoteBaseline(project, part, notes, startTick, endTick);
+        var shapes = new List<ExpressionCurveShape>();
+        int count = 0, clamped = 0, last = int.MinValue;
+        PitchLineBuilder? line = null;
         foreach (var note in notes) {
-            for (int tick = note.position; tick < note.End; tick++) {
-                double time = project.timeAxis.TickPosToMsPos(part.position + tick);
-                if (!TrySamplePitch((time - origin) / frameMs, out double pitch)) continue;
-                if (!previousTick.HasValue || tick != previousTick.Value + 1) {
-                    if (previousTick.HasValue) PreserveBoundary(previousTick.Value + 1);
-                    PreserveBoundary(tick - 1);
-                }
+            int from = Math.Max(Math.Max(startTick, note.position), last + 1);
+            int to = Math.Min(endTick, note.End);
+            for (int tick = from; tick < to; tick++) {
+                double time = axis.TickPosToMsPos(part.position + tick);
+                if (time >= endMs || !TrySamplePitch((time - originMs) / frameMs, out double pitch)) continue;
+                if (tick != last + 1) FinishLine();
                 double deviation = pitch * 100 - baseline[tick - startTick];
                 if (deviation < descriptor.min || deviation > descriptor.max) clamped++;
-                points[tick] = (int)Math.Round(Math.Clamp(deviation, descriptor.min, descriptor.max));
-                previousTick = tick;
+                line ??= new PitchLineBuilder(.49);
+                line.Add(tick, (int)Math.Round(Math.Clamp(deviation, descriptor.min, descriptor.max)));
+                last = tick;
                 count++;
             }
         }
-        if (previousTick.HasValue) PreserveBoundary(previousTick.Value + 1);
+        FinishLine();
         summary = new RmvpeApplySummary(count, clamped);
         if (count == 0) return null;
-        Log.Information("RMVPE applied continuous pitch. samples={Samples} clamped={Clamped}",
-            count, clamped);
-        return CreateApplyCommand(project, part, existing, points);
+        var existing = part.curves.Find(curve => curve.abbr == Format.Ustx.PITD);
+        int empty = ExpressionDefaultResolver.GetEffectiveDefaultInt(project, project.tracks[part.trackNo], descriptor.abbr);
+        var result = ExpressionCurveEdit.OverlayShapes(descriptor, existing, shapes, empty);
+        return ExpressionCurveEdit.Replace(part, existing, result, shapes[0].Start);
 
-        void PreserveBoundary(int tick) {
-            points[tick] = existing?.Sample(tick) ?? (int)descriptor.defaultValue;
+        // 只替换连续发声区间；保留原有的休止、擦除断点和区间外的插值。
+        void FinishLine() {
+            if (line == null) return;
+            var points = line.Finish();
+            shapes.Add(new ExpressionCurveShape(points[0].X, last + 1, points));
+            line = null;
         }
     }
 
@@ -294,12 +324,14 @@ public class RmvpeResult {
         int left = (int)Math.Floor(frame);
         int right = Math.Min(left + 1, MidiPitch.Length - 1);
         double fraction = frame - left;
-        if (!float.IsFinite(MidiPitch[left])) return false;
+        bool Voiced(int i) => float.IsFinite(MidiPitch[i])
+            && (VoicedFrames == null || i < VoicedFrames.Length && VoicedFrames[i]);
+        if (!Voiced(left)) return false;
         if (fraction <= 1e-7 || left == right) {
             pitch = MidiPitch[left];
             return true;
         }
-        if (!float.IsFinite(MidiPitch[right])) return false;
+        if (!Voiced(right)) return false;
         pitch = MidiPitch[left] + (MidiPitch[right] - MidiPitch[left]) * fraction;
         return true;
     }
@@ -311,14 +343,15 @@ public class RmvpeResult {
         var pitches = new float[endTick - startTick];
         int cursor = startTick;
         foreach (var note in notes) {
-            while (cursor < note.End) pitches[cursor++ - startTick] = note.AdjustedTone * 100;
+            int end = Math.Min(note.End, endTick);
+            while (cursor < end) pitches[cursor++ - startTick] = note.AdjustedTone * 100;
         }
         foreach (var note in notes) {
             if (note.vibrato.length <= 0) continue;
             double durationMs = project.timeAxis.MsBetweenTickPos(
                 part.position + note.position, part.position + note.End);
             float period = (float)(note.vibrato.period / durationMs);
-            for (int tick = note.position; tick + UCurve.interval <= note.End; tick++) {
+            for (int tick = Math.Max(startTick, note.position); tick < endTick && tick + UCurve.interval <= note.End; tick++) {
                 float position = (float)(tick - note.position) / note.duration;
                 pitches[tick - startTick] = note.vibrato.Evaluate(position, period, note).Y * 100;
             }
@@ -367,7 +400,7 @@ public class RmvpeResult {
                     int first = Math.Max(notes[groupStart].position,
                         (int)left.X - (i == 0 ? UCurve.interval - 1 : 0));
                     int last = Math.Min(notes[groupEnd - 1].End, (int)right.X);
-                    for (int tick = first; tick < last; tick++) {
+                    for (int tick = Math.Max(first, startTick); tick < Math.Min(last, endTick); tick++) {
                         float value = (float)(spline != null ? spline.GetY(tick)
                             : MusicMath.InterpolateShape(left.X, right.X, left.Y, right.Y,
                                 tick, left.shape));

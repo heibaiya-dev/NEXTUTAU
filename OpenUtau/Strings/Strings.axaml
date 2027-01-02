@@ -81,6 +81,10 @@
   <system:String x:Key="context.part.nopitchdetected">No pitch detected from the source wave part.</system:String>
   <system:String x:Key="context.part.nopitchregion">There is no overlapping region between the source wave part and the target note part.</system:String>
   <system:String x:Key="context.part.nopitchsource">No wave part available</system:String>
+  <system:String x:Key="context.part.extractpitchto">Extract pitch (PIT) to track…</system:String>
+  <system:String x:Key="context.part.nopitchtarget">No track with overlapping notes</system:String>
+  <system:String x:Key="context.part.pitchchanged">The project changed during pitch extraction. Nothing was written. Please try again.</system:String>
+  <system:String x:Key="context.part.pitchwritten">Wrote pitch to {0} ({1} parts). Undo restores the previous curves.</system:String>
   <system:String x:Key="context.part.removevocals">Remove vocals</system:String>
   <system:String x:Key="context.part.removeaccompaniment">Remove accompaniment</system:String>
   <system:String x:Key="context.part.separation.vocals">Vocals</system:String>
@@ -206,7 +210,17 @@ OpenUtau aims to be an open source editing environment for UTAU community, with 
   <system:String x:Key="dialogs.importtracks.importtempo">The imported project contains the following tempo markers. Do you want to use them?</system:String>
   <system:String x:Key="dialogs.installdependency.caption">Installing dependency</system:String>
   <system:String x:Key="dialogs.installdependency.message">Installing </system:String>
-  <system:String x:Key="dialogs.installdll.caption">Installing phonemizer</system:String>
+  <system:String x:Key="singerplugin.menu">Singer Plugins</system:String>
+  <system:String x:Key="singerplugin.install">Install Plugin (.dll)...</system:String>
+  <system:String x:Key="singerplugin.trust">This plugin can run code with your permissions. Install only if you trust its source. Continue?</system:String>
+  <system:String x:Key="singerplugin.replace">A plugin with this filename already exists. Replace it?</system:String>
+  <system:String x:Key="singerplugin.restart">Restart the app to load the installed plugins.</system:String>
+  <system:String x:Key="singerplugin.settings">Plugin settings</system:String>
+  <system:String x:Key="singerplugin.browser">Settings opened in your browser. Click OK when finished to stop the local service and refresh singers.</system:String>
+  <system:String x:Key="singerplugin.standard">Standard singer installer</system:String>
+  <system:String x:Key="singerplugin.warning">{0}: {1}</system:String>
+  <system:String x:Key="singerplugin.warning.detail">{2}</system:String>
+  <system:String x:Key="dialogs.installdll.caption">Installing plugin</system:String>
   <system:String x:Key="dialogs.installdll.message">Installing </system:String>
   <system:String x:Key="dialogs.merge.caption">Merging Parts</system:String>
   <system:String x:Key="dialogs.merge.multitracks">Parts on different tracks cannot be merged.</system:String>
@@ -305,16 +319,16 @@ Do you want to continue by splitting at the nearest position after current playh
   <system:String x:Key="errors.resampler.failed.message">Resampler failed to create output file(s). Resampler errors like this are often caused by oto.ini configuration issues. Consider generating a singer error report to check for such issues.</system:String>
   <system:String x:Key="errors.toast.details">(Click here for details)</system:String>
 
-  <system:String x:Key="exesetup.installing">Installing "{0}"...</system:String>
-  <system:String x:Key="exesetup.linux">To use exe resamplers or wavtools on Linux:
-1. Install wine from {0}
-2. Set wine path in Preferences > Advanced > Wine Path</system:String>
-  <system:String x:Key="exesetup.mac">To use exe resamplers or wavtools on MacOS:
-1. Install wine using following commands
-2. Set wine path in Preferences > Advanced > Wine Path</system:String>
+  <system:String x:Key="exesetup.failed">Could not install the tool.</system:String>
+  <system:String x:Key="exesetup.installed">Installed "{0}".</system:String>
+  <system:String x:Key="exesetup.installing">Choose how to install "{0}":</system:String>
+  <system:String x:Key="exesetup.linux">To use .exe tools on Linux, install Wine from {0} and set its path in Preferences > Advanced > Wine Path.</system:String>
+  <system:String x:Key="exesetup.renderer">Install as renderer</system:String>
   <system:String x:Key="exesetup.resampler">Install as resampler</system:String>
-  <system:String x:Key="exesetup.title">Installing Exe File</system:String>
+  <system:String x:Key="exesetup.title">Install Rendering Tool</system:String>
+  <system:String x:Key="exesetup.warning">This tool can run native code with your account’s permissions. Install it only if you trust its source.</system:String>
   <system:String x:Key="exesetup.wavtool">Install as wavtool</system:String>
+  <system:String x:Key="exesetup.wsl">To use a Linux .so file on Windows, first configure WSL and install Python 3 in your WSL distribution.</system:String>
 
   <system:String x:Key="expressiongraph.category.input">Inputs</system:String>
   <system:String x:Key="expressiongraph.category.math">Math</system:String>
@@ -538,7 +552,7 @@ Do you want to continue by splitting at the nearest position after current playh
   <system:String x:Key="menu.tools.singer.install">Install Singer...</system:String>
   <system:String x:Key="menu.tools.singer.installadv">Install Singer (Advanced)...</system:String>
   <system:String x:Key="menu.tools.singers">Singers...</system:String>
-  <system:String x:Key="menu.tools.wavtoolresampler.install">Install Wavtool/Resampler (.exe)...</system:String>
+  <system:String x:Key="menu.tools.wavtoolresampler.install">Install Renderer, Resampler or Wavtool (.exe, .so)...</system:String>
   <system:String x:Key="menu.view">View</system:String>
 
   <system:String x:Key="mergevoicebank.back">Back</system:String>

@@ -41,7 +41,8 @@ namespace OpenUtau.Core.DiffSinger {
 
         // 同一份声学输入只允许一个写入者。用固定数量的锁，避免每次编辑都永久保留一个缓存键。
         static readonly SemaphoreSlim[] renderLocks = Enumerable.Range(0, 128).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
-        static readonly SemaphoreSlim modelSlots = new(Environment.ProcessorCount >= 16 ? 3 : 2);
+        internal static int ModelConcurrency => Environment.ProcessorCount >= 16 ? 3 : 2;
+        static readonly SemaphoreSlim modelSlots = new(ModelConcurrency, ModelConcurrency);
 
         public USingerType SingerType => USingerType.DiffSinger;
 

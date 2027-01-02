@@ -29,11 +29,17 @@ namespace OpenUtau.Core.Assistant.Transcribe {
         public static Task SeparateAsync(string input, string destination, bool vocalsOnly, IProgress<double>? progress, CancellationToken token) =>
             SeparateModelAsync(ModelPath, input, destination, vocalsOnly, progress, token);
 
+        // Stem exports are final outputs; analysis intermediates and stems returned to the project are not.
+        public static Task ExportInstrumentalAsync(string input, string destination, IProgress<double>? progress, CancellationToken token) =>
+            Task.Run(() => Separate(ModelPath, input, destination, false, progress, token,
+                PlaybackManager.OutputMark?.CreateStream(SampleRate, 2)), token);
+
         internal static Task SeparateModelAsync(string model, string input, string destination, bool vocalsOnly,
                 IProgress<double>? progress, CancellationToken token) =>
             Task.Run(() => Separate(model, input, destination, vocalsOnly, progress, token), token);
 
-        static void Separate(string model, string input, string destination, bool vocalsOnly, IProgress<double>? progress, CancellationToken token) {
+        static void Separate(string model, string input, string destination, bool vocalsOnly, IProgress<double>? progress,
+                CancellationToken token, NextUTAU.Watermarks.AudioMark.Stream? mark = null) {
             if (string.Equals(Path.GetFullPath(input), Path.GetFullPath(destination), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new ArgumentException("输出文件不能覆盖源音频。");
             using var reader = Wave.OpenFile(input);
@@ -83,6 +89,7 @@ namespace OpenUtau.Core.Assistant.Transcribe {
                                 output[i] = float.IsFinite(estimate) ? (vocalsOnly ? wav[margin * 2 + i] - estimate : estimate) : 0;
                             }
                         }
+                        mark?.Process(output.AsSpan(0, emitted));
                         writer.WriteSamples(output, 0, emitted);
                         written += emitted;
                         if (written > 12 * 60 * SampleRate * 2) throw new InvalidDataException("音频超过 12 分钟。");

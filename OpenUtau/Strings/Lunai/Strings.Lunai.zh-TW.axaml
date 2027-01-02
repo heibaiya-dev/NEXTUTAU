@@ -37,6 +37,7 @@
   <system:String x:Key="dialogs.about.github.nextutau">NEXTUTAU 開源儲存庫</system:String>
   <system:String x:Key="dialogs.about.github.upstream">GitHub 上的 OpenUtau</system:String>
   <system:String x:Key="dialogs.about.license">OpenUtau 與 OpenUtau Lunai 皆為採用 MIT 授權的免費開源軟體。</system:String>
+  <system:String x:Key="watermark.notice">螢幕截圖含可識別裝置的獨立浮水印。專案播放和匯出音訊的浮水印可讀出應用程式裝置碼（非硬體編號）。浮水印均在本機產生，不會上傳。</system:String>
   <system:String x:Key="dialogs.about.lunai.message">您正在執行 OpenUtau Lunai，這是一個旨在讓 DiffSinger 更易用、更愉快的分支。經典 UTAU 音源以及 OpenUtau 已支援的其他類型音源均可照常使用。此外還包含許多尚未發布或合併到原始 OpenUtau 的上游拉取請求中的功能。</system:String>
   <system:String x:Key="dialogs.about.message">OpenUtau 致力於成為面向 UTAU 社群的開源編輯環境，提供現代化的使用體驗與智慧音韻支援。歡迎造訪我們的 GitHub。</system:String>
   <system:String x:Key="dialogs.about.upstream.message">OpenUtau 致力於成為面向 UTAU 社群的開源編輯環境，提供現代化的使用體驗與智慧音韻支援。</system:String>
@@ -44,6 +45,7 @@
   <system:String x:Key="dialogs.dropproject.import">匯入音軌</system:String>
   <system:String x:Key="dialogs.dropproject.message">要開啟拖入的專案檔案，還是將其音軌匯入到目前專案？</system:String>
   <system:String x:Key="dialogs.dropproject.open">開啟專案</system:String>
+  <system:String x:Key="dialogs.export.overwrite">以下檔案已存在，是否覆寫？</system:String>
   <system:String x:Key="dialogs.exportds.caption">匯出 DiffSinger 指令碼</system:String>
   <system:String x:Key="dialogs.exportds.variance">Variance 參數</system:String>
   <system:String x:Key="dialogs.exportds.variance.hint">請在偏好設定中啟用 DiffSinger 張量快取，以匯出 variance 參數曲線。</system:String>

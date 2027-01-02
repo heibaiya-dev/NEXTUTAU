@@ -1,6 +1,7 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:vm="using:OpenUtau.App.ViewModels">
+        xmlns:vm="using:OpenUtau.App.ViewModels"
+        xmlns:controls="using:OpenUtau.App.Controls">
   <Style Selector="Control">
     <Style.Resources>
       <CornerRadius x:Key="ControlCornerRadius">6</CornerRadius>
@@ -1900,6 +1901,8 @@
                                 VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
             </LayoutTransformControl>
           </VisualLayerManager>
+          <!-- 主窗和独立窗口共用的物理像素层，不随应用 UI 缩放，不参与输入。 -->
+          <controls:ScreenMark IsHitTestVisible="False" Focusable="False" />
         </Panel>
       </ControlTemplate>
     </Setter>

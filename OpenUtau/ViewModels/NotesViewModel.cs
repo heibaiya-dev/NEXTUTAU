@@ -1582,17 +1582,15 @@ namespace OpenUtau.App.ViewModels {
         }
 
         public void ClearPhraseCache() {
-            if (Part != null && !Selection.IsEmpty) {
+            if (Part is { } part && !Selection.IsEmpty) {
                 DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, ThemeManager.GetString("progress.clearingcache")));
-                var selected = Selection.Select(note => (Part.position + note.position, note.duration)).ToHashSet();
-                var phrases = Part.renderPhrases.Where(phrase =>
-                    phrase.notes.Any(note => selected.Contains((phrase.position + note.position, note.duration))));
-                foreach (var phrase in phrases) {
-                    phrase.DeleteCacheFiles();
-                    DocManager.Inst.ExecuteCmd(new PhraseRenderStateNotification(Part, phrase, false));
+                var selected = Selection.Select(note => (part.position + note.position, note.duration)).ToHashSet();
+                Core.Render.RenderPhrase[] phrases;
+                lock (part) {
+                    phrases = part.renderPhrases.Where(phrase =>
+                        phrase.notes.Any(note => selected.Contains((phrase.position + note.position, note.duration)))).ToArray();
                 }
-                // The slot registry's per-part cache and session slots go back to pending.
-                PlaybackManager.Inst.MixPlanner.EvictPart(Part);
+                PlaybackManager.Inst.ClearPhraseCache(part, phrases);
                 DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, ThemeManager.GetString("progress.cachecleared")));
             }
         }

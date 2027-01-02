@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using OpenUtau.Core.Analysis;
 using OpenUtau.Core.Ustx;
 using Serilog;
 
@@ -40,9 +41,11 @@ namespace OpenUtau.Core.Assistant.Transcribe {
         public async Task<AssistantTranscribeResult> RunAndApplyAsync(AssistantTranscribeRequest request,
                 UProject project, UVoicePart? selectedPart, IProgress<double>? progress,
                 CancellationToken cancellationToken) {
+            var revision = DocManager.Inst.Revision;
             var (result, run) = await TranscribeCoreAsync(request, project, progress, cancellationToken);
-            if (!result.Ok || result.Notes.Count == 0) {
-                return result;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (request.Target == TranscribeTarget.PitchOnly && DocManager.Inst.Revision != revision) {
+                return new(false, "提取期间工程已更改，未写入 PIT。请重试。", []);
             }
             return Apply(request, run, result, project, selectedPart);
         }
@@ -62,13 +65,33 @@ namespace OpenUtau.Core.Assistant.Transcribe {
             ArgumentNullException.ThrowIfNull(request);
             ArgumentNullException.ThrowIfNull(transcribed);
             ArgumentNullException.ThrowIfNull(project);
-            if (!transcribed.Ok || transcribed.Notes.Count == 0) {
+            if (!transcribed.Ok || request.Target != TranscribeTarget.PitchOnly && transcribed.Notes.Count == 0) {
                 return transcribed;
             }
             var doc = DocManager.Inst;
             if (!ReferenceEquals(project, doc.Project)) {
                 return new AssistantTranscribeResult(
                     false, "要写入的工程不是当前打开的工程，已取消写入。", transcribed.Notes);
+            }
+
+            if (request.Target == TranscribeTarget.PitchOnly) {
+                var destination = request.PitchTarget;
+                if (destination == null || !project.tracks.Contains(destination)) {
+                    return new(false, "请选择当前工程中已有音符的目标轨道。", []);
+                }
+                if ((run?.Track ?? transcribed.PitchTrack) is not { } frames || !double.IsFinite(request.OffsetSeconds)) {
+                    return new(false, "没有可写入的音高，或时间偏移无效。", []);
+                }
+                if (doc.HasOpenUndoGroup) return new(false, "请先结束当前编辑，再写入 PIT。", []);
+                var result = new RmvpeResult {
+                    TimeStepSeconds = frames.FrameSeconds, MidiPitch = frames.MidiPitch, VoicedFrames = frames.VoicedFrames,
+                };
+                double start = request.OffsetSeconds * 1000;
+                double duration = run?.AudioDurationSeconds ?? frames.DurationSeconds;
+                int count = result.ApplyToTrack(project, destination, start, start + duration * 1000);
+                return count == 0
+                    ? new(false, "音高与目标轨道的音符没有有效重叠。请检查轨道和时间偏移。", [])
+                    : new(true, $"已将 PIT 写入「{destination.TrackName}」的 {count} 个片段，未改动音符。可一次撤销。", []);
             }
 
             string lyric = string.IsNullOrWhiteSpace(request.DefaultLyric)
@@ -188,7 +211,11 @@ namespace OpenUtau.Core.Assistant.Transcribe {
                 Log.Error(e, "RMVPE 扒谱失败：{Path}", request.AudioPath);
                 return (new AssistantTranscribeResult(false, $"RMVPE 推理失败：{e.Message}", empty), null);
             }
-            return (engine.BuildResult(run, request) with { PitchTrack = request.PitchCurveAmount > 0 ? run.Track : null }, run);
+            var result = engine.BuildResult(run, request);
+            if (result.Ok && result.PitchTrack == null && request.PitchCurveAmount > 0) {
+                result = result with { PitchTrack = run.Track };
+            }
+            return (result, run);
         }
 
         /// <summary>

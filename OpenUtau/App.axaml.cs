@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -45,6 +47,7 @@ namespace OpenUtau.App {
             WorkspaceScrollbarHelper.RegisterClassHandlers();
             if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) {
                 desktop.Exit += OnDesktopExit;
+                RegisterRenderInput();
                 AgentModelCatalog.ImportShippedProviderPreset();
                 AgentModelSync.Start();
                 if (OperatingSystem.IsWindows()) {
@@ -57,6 +60,19 @@ namespace OpenUtau.App {
             }
 
             base.OnFrameworkInitializationCompleted();
+        }
+
+        static void RegisterRenderInput() {
+            // 在顶层的隧道路由收取输入，覆盖分离的钢琴卷帘和已由控件处理的快捷键。
+            static void Input(TopLevel _, RoutedEventArgs e) => Core.Render.RenderActivity.ReportInput();
+            Core.Render.RenderActivity.ReportInput();
+            InputElement.KeyDownEvent.AddClassHandler<TopLevel>(Input, RoutingStrategies.Tunnel, true);
+            InputElement.KeyUpEvent.AddClassHandler<TopLevel>(Input, RoutingStrategies.Tunnel, true);
+            InputElement.TextInputEvent.AddClassHandler<TopLevel>(Input, RoutingStrategies.Tunnel, true);
+            InputElement.PointerPressedEvent.AddClassHandler<TopLevel>(Input, RoutingStrategies.Tunnel, true);
+            InputElement.PointerReleasedEvent.AddClassHandler<TopLevel>(Input, RoutingStrategies.Tunnel, true);
+            InputElement.PointerMovedEvent.AddClassHandler<TopLevel>(Input, RoutingStrategies.Tunnel, true);
+            InputElement.PointerWheelChangedEvent.AddClassHandler<TopLevel>(Input, RoutingStrategies.Tunnel, true);
         }
 
         void OnDesktopExit(object? sender, EventArgs e) {

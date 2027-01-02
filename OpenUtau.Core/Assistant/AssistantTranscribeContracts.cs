@@ -10,6 +10,8 @@ namespace OpenUtau.Core.Assistant {
         SelectedTrack,
         /// <summary>Create a new part on the selected track.</summary>
         NewPartOnSelectedTrack,
+        /// <summary>仅将 PITD 写入指定轨道已有音符，不切分或添加音符。</summary>
+        PitchOnly,
     }
 
     public sealed record AssistantTranscribeRequest {
@@ -29,6 +31,7 @@ namespace OpenUtau.Core.Assistant {
         /// <summary>Lyric written into every generated note before the user edits it.</summary>
         public string DefaultLyric { get; init; } = "a";
         public TranscribeTarget Target { get; init; } = TranscribeTarget.NewTrack;
+        public Ustx.UTrack? PitchTarget { get; init; }
         /// <summary>0 keeps the pitch curve straight; &gt;0 traces the detected f0 onto pitch points.</summary>
         public double PitchCurveAmount { get; init; } = 0.0;
         /// <summary>

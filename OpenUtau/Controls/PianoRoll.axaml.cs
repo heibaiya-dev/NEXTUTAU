@@ -2568,6 +2568,11 @@ namespace OpenUtau.App.Controls {
             }
 
             string? action = GetActionIdForShortcut(args.Key, args.KeyModifiers);
+            // 退格仅作为默认 Delete 的别名，不覆盖用户对任一按键的改绑。
+            if (action == null && isNone && args.Key == Key.Back && !notesVm.Selection.IsEmpty &&
+                    GetActionIdForShortcut(Key.Delete, KeyModifiers.None) == "DeleteNotes") {
+                action = "DeleteNotes";
+            }
 
             switch (action) {
                 // Playback & Selection

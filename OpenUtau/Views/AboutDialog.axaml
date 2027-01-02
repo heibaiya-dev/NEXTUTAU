@@ -35,6 +35,7 @@
             <StackPanel Spacing="10">
               <TextBlock Text="{DynamicResource dialogs.about.upstream.message}" TextWrapping="Wrap" Opacity="0.9"/>
               <TextBlock Text="{DynamicResource dialogs.about.lunai.message}" TextWrapping="Wrap" Opacity="0.9"/>
+              <TextBlock Text="{DynamicResource watermark.notice}" TextWrapping="Wrap"/>
               <TextBlock Text="{DynamicResource dialogs.about.license}" TextWrapping="Wrap" Opacity="0.75" FontSize="11"/>
             </StackPanel>
           </Border>

@@ -62,7 +62,7 @@ namespace OpenUtau.Core.Render {
                 result.samples = Synthesize(phrase, result, totalSamples, cancellation.Token);
                 progress.Complete(phrase.phones.Length, progressInfo);
                 Renderers.ApplyDynamics(phrase, result);
-                DocManager.Inst.ExecuteCmd(new WaveformReadyNotification());
+                // RenderEngine refreshes once PCM is published, not once per note.
                 return result;
             });
         }

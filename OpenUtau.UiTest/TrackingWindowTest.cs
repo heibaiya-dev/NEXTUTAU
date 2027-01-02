@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using OpenUtau.App.Controls;
 using OpenUtau.App.ViewModels;
 using OpenUtau.App.Views;
@@ -272,20 +273,42 @@ namespace OpenUtau.UiTest {
             Assert.Same(main, TopLevel.GetTopLevel(panel));
         });
 
-        [Fact]
-        public void AnimatedReflowCanBeRetargetedAndExitStopsItsClock() => WithProject((main, panel, parts) => {
-            Preferences.Default.ReduceAnimations = false;
+        static void WaitForReflow(MainWindow main, Window agent, Window first, string phase) {
+            bool WindowsVisible() => main.IsVisible && agent.IsVisible && first.IsVisible;
+            if (WindowsVisible() && !main.TrackingAnimationRunning) return;
+
+            // RunJobs alone doesn't advance the headless platform's dispatcher timers.
+            var frame = new DispatcherFrame();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            using var stop = timeout.Token.Register(() => frame.Continue = false);
+            using var poll = DispatcherTimer.Run(() => {
+                if (WindowsVisible() && main.TrackingAnimationRunning) return true;
+                frame.Continue = false;
+                return false;
+            }, TimeSpan.FromMilliseconds(16), DispatcherPriority.Render);
+            Dispatcher.UIThread.PushFrame(frame);
+            Assert.True(!timeout.IsCancellationRequested && WindowsVisible() && !main.TrackingAnimationRunning,
+                $"{phase}: timed out={timeout.IsCancellationRequested}, position={first.Position}, " +
+                $"TrackingAnimationRunning={main.TrackingAnimationRunning}, windows visible={WindowsVisible()}, " +
+                $"reduced motion={FluentMotion.ReducedMotion}");
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AnimatedReflowCanBeRetargetedAndExitStopsItsClock(bool reduceAnimations) => WithProject((main, panel, parts) => {
+            Preferences.Default.ReduceAnimations = reduceAnimations;
             var agent = Start(panel);
             Inspect(0);
             Inspect(1);
             Inspect(2);
-            Assert.True(SpinWait.SpinUntil(() => { HeadlessUi.Flush(); return !main.TrackingAnimationRunning; }, TimeSpan.FromSeconds(4)));
             var first = main.FindPianoRoll(parts[0]).Window!;
+            WaitForReflow(main, agent, first, "Initial reflow");
             var position = first.Position;
             first.Position = new PixelPoint(position.X + 90, position.Y + 65);
             Click(agent.FindControl<Button>("ArrangeButton")!);
-            if (!FluentMotion.ReducedMotion) Assert.True(main.TrackingAnimationRunning);
-            Assert.True(SpinWait.SpinUntil(() => { HeadlessUi.Flush(); return !main.TrackingAnimationRunning; }, TimeSpan.FromSeconds(4)));
+            Assert.Equal(!FluentMotion.ReducedMotion, main.TrackingAnimationRunning);
+            WaitForReflow(main, agent, first, "Retargeted reflow");
             Assert.Equal(position, first.Position);
             main.FindPianoRoll(parts[1]).Window!.Close();
             HeadlessUi.Flush();

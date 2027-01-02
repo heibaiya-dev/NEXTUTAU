@@ -63,6 +63,13 @@ namespace OpenUtau.App {
         public static FilePickerFileType EXE { get; } = new("EXE") {
             Patterns = new[] { "*.exe" },
         };
+        public static FilePickerFileType RenderTools { get; } = new("EXE / SO") {
+            // Unix file pickers can match patterns case-sensitively.
+            Patterns = new[] {
+                "*.exe", "*.Exe", "*.eXe", "*.exE", "*.EXe", "*.ExE", "*.eXE", "*.EXE",
+                "*.so", "*.So", "*.sO", "*.SO",
+            },
+        };
         public static FilePickerFileType APP { get; } = new("APP") {
             AppleUniformTypeIdentifiers = new[] { 
                 "com.apple.application-bundle", 
@@ -236,10 +243,16 @@ namespace OpenUtau.App {
             return await SaveFile(window, titleKey, null, null, types);
         }
 
-        public async static Task<string?> SaveFileAboutProject
-            (Window window, string titleKey, params FilePickerFileType[] types) {
-            var path = await SaveFile(window, titleKey, Preferences.Default.RecentOpenProjectDirectory, 
-                Path.GetFileName(Path.ChangeExtension(DocManager.Inst.Project.FilePath, null)), types);
+        public static Task<string?> SaveFileAboutProject(Window window, string titleKey, params FilePickerFileType[] types) =>
+            SaveFileAboutProject(window, titleKey, types, showOverwritePrompt: true);
+
+        // The selected prefix is never written. Confirm the actual batch destinations instead.
+        public static Task<string?> PickExportPrefix(Window window, string titleKey, FilePickerFileType type) =>
+            SaveFileAboutProject(window, titleKey, [type], showOverwritePrompt: false);
+
+        static async Task<string?> SaveFileAboutProject(Window window, string titleKey, FilePickerFileType[] types, bool showOverwritePrompt) {
+            var path = await SaveFile(window, titleKey, Preferences.Default.RecentOpenProjectDirectory,
+                Path.GetFileName(Path.ChangeExtension(DocManager.Inst.Project.FilePath, null)), types, showOverwritePrompt);
             var dir = Path.GetDirectoryName(path);
             if (dir != null) {
                 Preferences.Default.RecentOpenProjectDirectory = dir;
@@ -248,8 +261,12 @@ namespace OpenUtau.App {
             return path;
         }
 
-        public async static Task<string?> SaveFile
-            (Window window, string titleKey, string? startLocation, string? filename, params FilePickerFileType[] types) {
+        public static Task<string?> SaveFile
+            (Window window, string titleKey, string? startLocation, string? filename, params FilePickerFileType[] types) =>
+            SaveFile(window, titleKey, startLocation, filename, types, showOverwritePrompt: true);
+
+        static async Task<string?> SaveFile(Window window, string titleKey, string? startLocation, string? filename,
+                FilePickerFileType[] types, bool showOverwritePrompt) {
             var location = startLocation == null
                 ? null
                 : await window.StorageProvider.TryGetFolderFromPathAsync(startLocation);
@@ -258,7 +275,7 @@ namespace OpenUtau.App {
                  new FilePickerSaveOptions {
                      Title = ThemeManager.GetString(titleKey),
                      FileTypeChoices = types,
-                     ShowOverwritePrompt = true,
+                     ShowOverwritePrompt = showOverwritePrompt,
                      SuggestedStartLocation = location,
                      SuggestedFileName = filename,
                  });

@@ -288,7 +288,7 @@ namespace OpenUtau.UiTest {
                 host.ShowStartupNotices();
                 WaitFor(() => host.OwnedWindows.OfType<MessageBox>().Any());
                 var notice = Assert.Single(host.OwnedWindows.OfType<MessageBox>());
-                Assert.Equal("NEXTUTAU · CanaryV5 更新提示", notice.Title);
+                Assert.Equal("NEXTUTAU · 模型服务提示", notice.Title);
                 notice.Close();
                 WaitFor(() => prefs.CanaryV5NoticeShown);
                 Assert.Empty(host.OwnedWindows.OfType<WelcomeGuide>());

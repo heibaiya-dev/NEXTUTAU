@@ -9,6 +9,9 @@ namespace OpenUtau.Core.Render {
         bool cancelling;
 
         public CancellationTokenSource Source { get; } = new();
+        public bool IsRunning {
+            get { lock (gate) return !completed && !cancelling && !Source.IsCancellationRequested; }
+        }
 
         public static RenderCancellation Replace(ref RenderCancellation? current) {
             var next = new RenderCancellation();

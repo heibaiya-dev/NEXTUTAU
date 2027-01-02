@@ -95,6 +95,10 @@
             <MenuItem Header="{DynamicResource phoneticassistant.caption}" Click="OnMenuPhoneticAssistant"/>
             <MenuItem Header="{DynamicResource menu.tools.singers}" Click="OnMenuSingers"/>
             <MenuItem Header="{DynamicResource menu.tools.singer.install}" Click="OnMenuInstallSinger"/>
+            <MenuItem Name="SingerPluginsMenu" Header="{DynamicResource singerplugin.menu}">
+              <MenuItem Header="{DynamicResource singerplugin.install}" Click="OnInstallPlugin"/>
+              <MenuItem Header="{DynamicResource pianoroll.menu.plugin.openfolder}" Click="OnOpenPluginsFolder"/>
+            </MenuItem>
             <MenuItem Header="{DynamicResource menu.tools.wavtoolresampler.install}" Click="OnMenuInstallWavtoolResampler"/>
             <MenuItem Header="{DynamicResource menu.tools.packages}" Click="OnMenuPackageManager"/>
             <MenuItem Header="{DynamicResource menu.tools.singerhub}" Click="OnMenuSingerHub"/>
@@ -539,6 +543,10 @@
                           IsVisible="{Binding IsWavePart}"
                           Command="{Binding PartTranscribeCommand}"
                           CommandParameter="{Binding Part}"/>
+                <MenuItem Header="{DynamicResource context.part.extractpitchto}"
+                          IsVisible="{Binding IsWavePart}"
+                          ItemsSource="{Binding PartPitchTargetMenuItems}"
+                          Classes="MenuItemWithSubMenu"/>
                 <MenuItem Header="{DynamicResource context.part.rename}"
                           IsVisible="{Binding IsVoicePart}"
                           Command="{Binding PartRenameCommand}"

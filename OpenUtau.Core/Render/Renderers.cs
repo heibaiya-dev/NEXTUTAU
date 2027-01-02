@@ -8,6 +8,13 @@ using OpenUtau.Core.Ustx;
 using OpenUtau.Core.Util;
 
 namespace OpenUtau.Core.Render {
+    /// <summary>Binary contract used by external singer renderers.</summary>
+    [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
+    public sealed class RendererAttribute(string name, USingerType singerType) : Attribute {
+        public string Name { get; } = name;
+        public USingerType SingerType { get; } = singerType;
+    }
+
     public static class Renderers {
         public const string CLASSIC = "CLASSIC";
         public const string WORLDLINE_R = "WORLDLINE-R";
@@ -28,7 +35,7 @@ namespace OpenUtau.Core.Render {
         public static string[] GetSupportedRenderers(USingerType singerType) {
             switch (singerType) {
                 case USingerType.Classic:
-                    return classicRenderers;
+                    return [.. classicRenderers, .. ToolsManager.Inst.NativeRendererIds];
                 case USingerType.Enunu:
                     return enunuRenderers;
                 case USingerType.Vogen:
@@ -38,20 +45,18 @@ namespace OpenUtau.Core.Render {
                 case USingerType.Voicevox:
                     return voicevoxRenderers;
                 default:
-                    return noRenderers;
+                    return SingerManager.Inst.PluginHost?.GetRendererIds(singerType) ?? noRenderers;
             }
         }
 
         public static List<string> getRendererOptions() {
-            return classicRenderers.ToList();
+            return GetSupportedRenderers(USingerType.Classic).ToList();
         }
 
         public static string GetDefaultRenderer(USingerType singerType) {
-            if (singerType == USingerType.Classic && classicRenderers.Contains(Preferences.Default.DefaultRenderer)) {
-                return Preferences.Default.DefaultRenderer;
-            } else {
-                return GetSupportedRenderers(singerType)[0];
-            }
+            var options = GetSupportedRenderers(singerType);
+            return singerType == USingerType.Classic && options.Contains(Preferences.Default.DefaultRenderer)
+                ? Preferences.Default.DefaultRenderer : options.FirstOrDefault() ?? string.Empty;
         }
 
         /// <summary>
@@ -61,7 +66,9 @@ namespace OpenUtau.Core.Render {
             GetOrCreate(renderer)?.ExpressionGraphSlot ?? renderer;
 
         public static IRenderer CreateRenderer(string renderer) {
-            if (renderer == CLASSIC) {
+            if (NativeTool.IsSharedObject(renderer)) {
+                return ToolsManager.Inst.GetNativeRenderer(renderer)!;
+            } else if (renderer == CLASSIC) {
                 return new ClassicRenderer();
             } else if (renderer == WORLDLINE_R2) {
                 return new WorldlineRenderer(version: 20);
@@ -79,7 +86,7 @@ namespace OpenUtau.Core.Render {
             } else if (renderer == VOICEVOX) {
                 return new Voicevox.VoicevoxRenderer();
             }
-            return null;
+            return string.IsNullOrEmpty(renderer) ? null : SingerManager.Inst.PluginHost?.GetRenderer(renderer);
         }
 
         // One instance per renderer id. Renderers are stateless or globally
@@ -90,6 +97,8 @@ namespace OpenUtau.Core.Render {
             new ConcurrentDictionary<string, IRenderer>();
 
         public static IRenderer GetOrCreate(string renderer) {
+            // Native tools can be installed or removed during a session, including after a cache miss.
+            if (NativeTool.IsSharedObject(renderer)) return CreateRenderer(renderer);
             return rendererCache.GetOrAdd(renderer ?? string.Empty, CreateRenderer);
         }
 

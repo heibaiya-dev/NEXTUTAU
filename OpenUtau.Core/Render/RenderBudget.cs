@@ -14,6 +14,8 @@ namespace OpenUtau.Core.Render {
         int target;
         internal int BuiltIn { get; private set; }
         internal int External { get; private set; }
+        // 乐句还可能持有声学张量、频谱和原生缓冲，不能按单个音素的成本估算。
+        internal int PhraseCapacity => memoryUnits < 16 ? 1 : BuiltIn;
 
         internal RenderBudget() : this(Environment.ProcessorCount) { }
 
