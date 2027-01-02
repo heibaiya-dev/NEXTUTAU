@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 
 namespace OpenUtau.Classic;
@@ -12,6 +13,14 @@ internal static class NativeLibraryEntry
 {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int ToolMain(int argc, IntPtr argv);
+
+    private const string ResamplerRun = "ou_resampler_run";
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int ResamplerAbi();
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private unsafe delegate int ResamplerRunV1(byte* command, byte* error, int capacity);
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new();
 
@@ -59,10 +68,28 @@ internal static class NativeLibraryEntry
         return false;
     }
 
-    internal static string[] Symbols(string role) => [$"nextutau_{role}_main", $"utau_{role}_main", $"{role}_main", "main"];
+    private static (string Symbol, IntPtr Entry) Resolve(IntPtr handle, string role)
+    {
+        string[] symbols = [$"nextutau_{role}_main", $"utau_{role}_main", $"{role}_main"];
+        foreach (string symbol in symbols)
+            if (NativeLibrary.TryGetExport(handle, symbol, out IntPtr entry)) return (symbol, entry);
+
+        // v1 接口不是 argc/argv，必须在确认角色与版本后按独立签名调用。
+        if (OperatingSystem.IsWindows() && role == "resampler" && NativeLibrary.TryGetExport(handle, ResamplerRun, out IntPtr run))
+        {
+            if (!NativeLibrary.TryGetExport(handle, "ou_resampler_abi", out IntPtr abi))
+                throw new EntryPointNotFoundException("Missing ou_resampler_abi for ou_resampler_run.");
+            int version = Marshal.GetDelegateForFunctionPointer<ResamplerAbi>(abi)();
+            if (version != 1) throw new NotSupportedException($"Unsupported ou_resampler_abi version {version}; expected 1.");
+            return (ResamplerRun, run);
+        }
+        if (NativeLibrary.TryGetExport(handle, "main", out IntPtr main)) return ("main", main);
+        string extra = OperatingSystem.IsWindows() && role == "resampler" ? $" / {ResamplerRun} (v1)" : string.Empty;
+        throw new EntryPointNotFoundException($"Expected {string.Join(" / ", symbols)} / main{extra}.");
+    }
 
     /// <summary>按库串行调用，避免旧式命令行引擎的全局状态在多线程渲染时互相干扰。</summary>
-    internal static void Invoke(string path, string[] symbols, string[] args, CancellationToken token)
+    internal static void Invoke(string path, string role, string[] args, CancellationToken token)
     {
         SemaphoreSlim gate = Gates.GetOrAdd(path, static _ => new SemaphoreSlim(1, 1));
         gate.Wait(token);
@@ -71,16 +98,16 @@ internal static class NativeLibraryEntry
             IntPtr handle = NativeLibrary.Load(path);
             try
             {
-                foreach (string symbol in symbols)
-                {
-                    if (!NativeLibrary.TryGetExport(handle, symbol, out IntPtr entry)) continue;
-                    token.ThrowIfCancellationRequested();
-                    int result = Call(Marshal.GetDelegateForFunctionPointer<ToolMain>(entry), [path, .. args]);
-                    token.ThrowIfCancellationRequested();
-                    if (result != 0) throw new InvalidOperationException($"{Path.GetFileName(path)}: {symbol} returned {result}.");
-                    return;
-                }
-                throw new EntryPointNotFoundException($"{Path.GetFileName(path)}: expected int ({string.Join(" / ", symbols)})(int, char **).");
+                token.ThrowIfCancellationRequested();
+                var (symbol, entry) = Resolve(handle, role);
+                token.ThrowIfCancellationRequested();
+                string error = string.Empty;
+                int result = symbol == ResamplerRun
+                    ? CallResampler(entry, args, out error)
+                    : Call(Marshal.GetDelegateForFunctionPointer<ToolMain>(entry), [path, .. args]);
+                token.ThrowIfCancellationRequested();
+                if (result != 0)
+                    throw new InvalidOperationException($"{Path.GetFileName(path)}: {symbol} returned {result}. {error}".TrimEnd());
             }
             finally
             {
@@ -91,6 +118,23 @@ internal static class NativeLibraryEntry
         {
             gate.Release();
         }
+    }
+
+    // v1 自行补入程序名；逐项加引号保留空 flags 和带空格的路径，不经 shell。
+    private static unsafe int CallResampler(IntPtr entry, string[] args, out string error)
+    {
+        foreach (string arg in args)
+            if (arg.AsSpan().ContainsAny("\"\0\r\n"))
+                throw new InvalidDataException("Invalid quote, newline or NUL in resampler argument.");
+        byte[] command = Encoding.UTF8.GetBytes("\"" + string.Join("\" \"", args) + "\"\0");
+        Span<byte> message = stackalloc byte[1024];
+        message.Clear();
+        int result;
+        fixed (byte* input = command, output = message)
+            result = Marshal.GetDelegateForFunctionPointer<ResamplerRunV1>(entry)(input, output, message.Length);
+        message[^1] = 0;
+        error = result == 0 ? string.Empty : Encoding.UTF8.GetString(message[..message.IndexOf((byte)0)]);
+        return result;
     }
 
     // argv[argc] 必须为空。独立保存原始指针，兼容会重排 argv 的参数解析器。

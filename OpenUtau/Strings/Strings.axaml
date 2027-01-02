@@ -328,7 +328,7 @@ Do you want to continue by splitting at the nearest position after current playh
   <system:String x:Key="exesetup.title">Install Rendering Tool</system:String>
   <system:String x:Key="exesetup.warning">This tool can run native code with your account’s permissions. Install it only if you trust its source.</system:String>
   <system:String x:Key="exesetup.wavtool">Install as wavtool</system:String>
-  <system:String x:Key="exesetup.wsl">To use a Linux .so file on Windows, first configure WSL and install Python 3 in your WSL distribution.</system:String>
+  <system:String x:Key="exesetup.windows">Choose a native library built for Windows {0}. Keep the .so extension.</system:String>
 
   <system:String x:Key="expressiongraph.category.input">Inputs</system:String>
   <system:String x:Key="expressiongraph.category.math">Math</system:String>

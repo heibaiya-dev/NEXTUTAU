@@ -8,7 +8,7 @@ using NAudio.Wave;
 
 namespace OpenUtau.Classic {
     public static class NativeTool {
-        enum Kind { Library, Executable, WslLibrary, WslExecutable }
+        enum Kind { Library, Executable }
 
         public static bool IsSharedObject(string? path) =>
             string.Equals(Path.GetExtension(path), ".so", StringComparison.OrdinalIgnoreCase);
@@ -17,16 +17,25 @@ namespace OpenUtau.Classic {
 
         static Kind Inspect(string path) {
             using var stream = File.OpenRead(path);
+            if (OperatingSystem.IsWindows()) {
+                if (IsWindowsLibrary(stream)) return Kind.Library;
+                throw new BadImageFormatException($"{Path.GetFileName(path)}: expected a native Windows {RuntimeInformation.ProcessArchitecture} PE DLL (.so).");
+            }
             Span<byte> magic = stackalloc byte[4];
             stream.ReadExactly(magic);
-            if (magic.SequenceEqual("\u007fELF"u8) && (OperatingSystem.IsLinux() || OperatingSystem.IsWindows())) {
-                bool wsl = OperatingSystem.IsWindows();
-                bool exe = NativeLibraryEntry.IsElfExecutable(stream, wsl ? RuntimeInformation.OSArchitecture : RuntimeInformation.ProcessArchitecture);
-                if (wsl) return exe ? Kind.WslExecutable : Kind.WslLibrary;
-                return exe ? Kind.Executable : Kind.Library;
+            if (OperatingSystem.IsLinux() && magic.SequenceEqual("\u007fELF"u8)) {
+                return NativeLibraryEntry.IsElfExecutable(stream, RuntimeInformation.ProcessArchitecture)
+                    ? Kind.Executable : Kind.Library;
             }
-            if (OperatingSystem.IsWindows() && magic.StartsWith("MZ"u8)) {
-                stream.Position = 0;
+            if (OperatingSystem.IsMacOS() && BitConverter.ToUInt32(magic) is 0xfeedfacf or 0xbebafeca or 0xbfbafeca) {
+                return Kind.Library;
+            }
+            throw new BadImageFormatException($"{Path.GetFileName(path)}: incompatible native library ({RuntimeInformation.RuntimeIdentifier}).");
+        }
+
+        // .so 是工具的文件后缀。扫描和安装时只读 PE 头，不执行库的初始化代码。
+        static bool IsWindowsLibrary(FileStream stream) {
+            try {
                 using var pe = new PEReader(stream);
                 var headers = pe.PEHeaders;
                 var arch = headers.CoffHeader.Machine switch {
@@ -35,22 +44,18 @@ namespace OpenUtau.Classic {
                     Machine.I386 => Architecture.X86,
                     _ => (Architecture?)null,
                 };
-                if (headers.IsDll && headers.CorHeader == null && arch == RuntimeInformation.ProcessArchitecture) return Kind.Library;
+                return headers.IsDll && headers.CorHeader == null && arch == RuntimeInformation.ProcessArchitecture
+                    && headers.PEHeader?.Magic == (Environment.Is64BitProcess ? PEMagic.PE32Plus : PEMagic.PE32);
+            } catch (BadImageFormatException) {
+                return false;
             }
-            if (OperatingSystem.IsMacOS() && BitConverter.ToUInt32(magic) is 0xfeedfacf or 0xbebafeca or 0xbfbafeca) {
-                return Kind.Library;
-            }
-            throw new BadImageFormatException($"{Path.GetFileName(path)}: incompatible native library ({RuntimeInformation.RuntimeIdentifier}).");
         }
 
         internal static void Run(string file, string role, string[] args, CancellationToken token) {
             token.ThrowIfCancellationRequested();
             file = Path.GetFullPath(file);
             var kind = Inspect(file);
-            var symbols = NativeLibraryEntry.Symbols(role);
-            if (kind is Kind.WslLibrary or Kind.WslExecutable) {
-                WslTool.Run(file, symbols, args, kind == Kind.WslExecutable, token);
-            } else if (kind == Kind.Executable && OperatingSystem.IsLinux()) {
+            if (kind == Kind.Executable && OperatingSystem.IsLinux()) {
                 File.SetUnixFileMode(file, File.GetUnixFileMode(file) | UnixFileMode.UserExecute);
                 var start = new ProcessStartInfo(file) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(file)! };
                 foreach (string arg in args) start.ArgumentList.Add(arg);
@@ -66,7 +71,7 @@ namespace OpenUtau.Classic {
                 }
                 if (process.ExitCode != 0) throw new InvalidOperationException($"{file}: exit code {process.ExitCode}.");
             } else {
-                NativeLibraryEntry.Invoke(file, symbols, args, token);
+                NativeLibraryEntry.Invoke(file, role, args, token);
             }
             token.ThrowIfCancellationRequested();
         }

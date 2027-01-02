@@ -224,7 +224,7 @@ OpenUtau 致力於為 UTAU 社群建立開源編輯環境，提供現代化使�
   <system:String x:Key="exesetup.title">安裝算繪工具</system:String>
   <system:String x:Key="exesetup.warning">此工具可使用你的帳號權限執行原生程式碼。請只安裝來自可信任來源的工具。</system:String>
   <system:String x:Key="exesetup.wavtool">安裝為 wavtool</system:String>
-  <system:String x:Key="exesetup.wsl">在 Windows 上使用 Linux 的 .so 檔案，需先設定 WSL，並在 WSL 的 Linux 發行版中安裝 Python 3。</system:String>
+  <system:String x:Key="exesetup.windows">請選擇為 Windows {0} 編譯的原生動態連結程式庫，保留 .so 副檔名即可。</system:String>
 
   <system:String x:Key="exps.abbr">縮寫</system:String>
   <system:String x:Key="exps.caption">表現</system:String>

@@ -2,13 +2,16 @@
 #define NEXTUTAU_TOOL_H
 
 /* NEXTUTAU 原生工具接口 v1。只需实现所提供的角色，导出名区分大小写。
- * Android 使用与进程同架构的 NDK 共享库；Linux 使用同架构 ELF；Windows
- * 可使用本机 PE 动态库或由 WSL 调用的 Linux ELF。不同平台应使用相同文件名。
+ * Windows 的 .so 是与宿主进程同架构的原生 PE 动态库，保留 .so 扩展名直接加载。
+ * Android 使用 NDK 共享库，Linux 使用 ELF。各平台分别编译，使用相同文件名。
  * 入口为同步 C 调用；成功返回 0，失败返回非零。禁止 exit、跨边界抛异常、
  * 在返回后保留指针或后台线程。每次调用可以重新加载库，不依赖全局状态。
  * argv[0] 是引擎绝对路径，argv[argc] == NULL；字符串为 UTF-8，数值用小数点。
  * 输出非空的 44100 Hz 单声道 WAV（推荐 PCM16）。应在返回前关闭所有文件。
  * 兼容同签名的 utau_<角色>_main、<角色>_main 和 main，按该顺序回退。
+ * Windows 重采样器在通用 main 之前也支持 ou_resampler_abi() == 1 的
+ * int ou_resampler_run(const char *command, char *error, int capacity)。
+ * command 为分别加双引号、以空格分隔的 13 个 UTF-8 参数，不含程序名。
  */
 #ifdef _WIN32
 #define NEXTUTAU_API __declspec(dllexport) int __cdecl

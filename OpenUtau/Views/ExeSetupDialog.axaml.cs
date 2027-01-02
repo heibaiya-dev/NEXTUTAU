@@ -26,7 +26,9 @@ namespace OpenUtau.App.Views {
                 ExeInstaller.Install(viewModel.FilePath, role);
             } catch (Exception e) {
                 Log.Error(e, "Failed to install {File} as {Role}", viewModel.FilePath, role);
-                _ = MessageBox.ShowError(this, e, $"{ThemeManager.GetString("exesetup.failed")}\n{e.Message}");
+                string reason = e is BadImageFormatException && viewModel.IsSharedLibrary && OS.IsWindows()
+                    ? ExeSetupViewModel.WindowsLibraryRequirement : e.Message;
+                _ = MessageBox.ShowError(this, e, $"{ThemeManager.GetString("exesetup.failed")}\n{reason}");
                 return;
             }
             var message = string.Format(ThemeManager.GetString("exesetup.installed"), Path.GetFileName(viewModel.FilePath));
