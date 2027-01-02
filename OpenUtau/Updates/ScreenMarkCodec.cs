@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// NextUTAU Mobile ScreenMarkCodec v2; desktop namespace only. See Assets/ScreenMark.LICENSE.txt.
+// Adapted from NextUTAU Mobile ScreenMarkCodec v2 for desktop contrast. See Assets/ScreenMark.LICENSE.txt.
 using System;
 using System.Buffers;
 using System.Numerics;
@@ -77,41 +77,33 @@ internal static class ScreenMarkCodec
             symbols[i] = Parity(register);
         }
 
-        // 同一张预乘位图一次绘制。相邻格之间柔化过渡，2×2 微块内保持等亮，不抵消旧层。
-        const int contrast = 8;
         Span<byte> luma = stackalloc byte[Side * Side];
         for (int i = 0; i < luma.Length; i++)
         {
             Cell chip = LumaCells[i];
             bool high = chip.Bit == Pilot || (symbols[chip.Bit / Rate] & (1 << (chip.Bit % Rate))) != 0;
-            luma[i] = high == (chip.Polarity > 0) ? (byte)contrast : (byte)0;
+            luma[i] = high == (chip.Polarity > 0) ? (byte)1 : (byte)0;
         }
         byte[] pixels = new byte[TileSize * TileSize * 4];
         for (int y = 0; y < TileSize; y++)
         {
             for (int x = 0; x < TileSize; x++)
             {
-                int row = y / Chip * Side, column = x / Chip;
-                int nearRow = Neighbor(y) * Side, nearColumn = Neighbor(x);
-                int light = (9 * luma[row + column] + 3 * luma[row + nearColumn] +
-                    3 * luma[nearRow + column] + luma[nearRow + nearColumn] + 8) / 16;
                 Cell cell = Cells[(y % Size / 2) * Side + x % Size / 2];
                 bool set = cell.Bit == Pilot || (message[cell.Bit / 8] & (1 << (cell.Bit % 8))) != 0;
                 bool magenta = (set == (cell.Polarity > 0)) ^ (((x ^ y) & 1) != 0);
+
+                // 每个 2×2 微块的两条对角线互补。只抬高暗分量，三通道均值一起从 1 变到 1.5，
+                // 既不偏色，也不会在纯色窗口上留下原来相差 8 级的明暗方块。
+                const byte peak = 2;
+                byte floor = luma[y / Chip * Side + x / Chip];
                 int offset = (y * TileSize + x) * 4;
-                pixels[offset] = pixels[offset + 2] = (byte)(light + (magenta ? 4 : 0));
-                pixels[offset + 1] = (byte)(light + (magenta ? 0 : 2));
-                pixels[offset + 3] = contrast + 4;
+                pixels[offset] = pixels[offset + 2] = magenta ? peak : floor;
+                pixels[offset + 1] = magenta ? floor : peak;
+                pixels[offset + 3] = peak;
             }
         }
         return pixels;
-
-        static int Neighbor(int pixel)
-        {
-            int x = pixel % Chip;
-            int delta = x < 2 ? -1 : x >= Chip - 2 ? 1 : 0;
-            return (pixel / Chip + delta + Side) % Side;
-        }
     }
 
     /// <summary>水印专用目标散列，前 64 位兼作校验；不生成标识符字符串。</summary>
